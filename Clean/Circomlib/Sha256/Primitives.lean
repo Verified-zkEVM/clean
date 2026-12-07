@@ -450,33 +450,50 @@ lemma h0_lt_two_pow_32 (x : Fin 8) : Specs.SHA256.H0[x] < 2 ^ 32 := by
 
 namespace ConstWord
 
-def main (c : ℕ) (_ : Unit) : Circuit (F p) (Vector (Expression (F p)) 32) := do
+def main (c : ℕ) (_ : Var unit (F p)) : Circuit (F p) (Var (fields 32) (F p)) := do
   let out <== constBits32 (p := p) c
   return out
 
+def Spec (c : ℕ) (_ : unit (F p)) (output : fields 32 (F p)) : Prop :=
+  AllBool output ∧ bitsVal output = c
+
+@[reducible]
+instance elaborated (c : ℕ) : ElaboratedCircuit (F p) unit (fields 32) (main (p := p) c) := by
+  elaborate_circuit_with { localLength _ := 32 }
+
+omit [Fact (p > 2)] in
+theorem soundness (c : ℕ) (hc : c < 2 ^ 32) :
+    Soundness (F p) (main (p := p) c) (fun _ => True) (Spec c) := by
+  circuit_proof_start
+  have h_eq : (Vector.mapRange 32 fun i => env.get (i₀ + i)) = constBits32Val c := by
+    rw [h_holds]
+    ext i hi
+    simp [constBits32, constBits32Val, circuit_norm]
+  rw [h_eq]
+  exact ⟨allBool_constBits32Val c, bitsVal_constBits32Val c hc⟩
+
+omit [Fact (p > 2)] in
+theorem completeness (c : ℕ) :
+    Completeness (F p) (main (p := p) c) (fun _ => True) := by
+  circuit_proof_start
+  ext i hi
+  simp only [Vector.getElem_mapRange, circuit_norm]
+  rw [h_env ⟨i, hi⟩]
+  simp [constBits32, circuit_norm]
+
 def circuit (c : ℕ) (hc : c < 2 ^ 32) : FormalCircuit (F p) unit (fields 32) where
   main := main c
-  Spec _ output := AllBool output ∧ bitsVal output = c
+  elaborated := elaborated c
+  Spec := Spec c
   computableWitnesses := by computable_witnesses [constBits32]
-  soundness := by
-    circuit_proof_start
-    have h_eq : (Vector.mapRange 32 fun i => env.get (i₀ + i)) = constBits32Val c := by
-      rw [h_holds]
-      ext i hi
-      simp [constBits32, constBits32Val, circuit_norm]
-    rw [h_eq]
-    exact ⟨allBool_constBits32Val c, bitsVal_constBits32Val c hc⟩
-  completeness := by
-    circuit_proof_start
-    ext i hi
-    simp only [Vector.getElem_mapRange, circuit_norm]
-    rw [h_env ⟨i, hi⟩]
-    simp [constBits32, circuit_norm]
+  soundness := soundness c hc
+  completeness := completeness c
 
 end ConstWord
 
 namespace H
 
+@[reducible]
 def circuit (x : Fin 8) : FormalCircuit (F p) unit (fields 32) :=
   ConstWord.circuit Specs.SHA256.H0[x] (h0_lt_two_pow_32 x)
 
@@ -484,6 +501,7 @@ end H
 
 namespace K
 
+@[reducible]
 def circuit (x : Fin 64) : FormalCircuit (F p) unit (fields 32) :=
   ConstWord.circuit Specs.SHA256.K[x].toNat Specs.SHA256.K[x].toNat_lt
 
@@ -613,6 +631,24 @@ lemma bitsVal_of_binSum_mod {ops : ℕ} (hp : 2 ^ nbits ((2 ^ 32 - 1) * ops) < p
   have := congrArg ZMod.val h_cast
   rwa [ZMod.val_natCast_of_lt h_out_lt, ZMod.val_natCast_of_lt h_sum_lt] at this
 
+lemma nbits_32_2 : nbits ((2 ^ 32 - 1) * 2) = 33 := by
+  unfold nbits
+  simp only [show (2 ^ 32 - 1) * 2 ≠ 0 by norm_num, ↓reduceIte]
+  have h : Nat.log2 ((2 ^ 32 - 1) * 2) = 32 := (Nat.log2_eq_iff (by norm_num)).mpr (by norm_num)
+  omega
+
+lemma nbits_32_4 : nbits ((2 ^ 32 - 1) * 4) = 34 := by
+  unfold nbits
+  simp only [show (2 ^ 32 - 1) * 4 ≠ 0 by norm_num, ↓reduceIte]
+  have h : Nat.log2 ((2 ^ 32 - 1) * 4) = 33 := (Nat.log2_eq_iff (by norm_num)).mpr (by norm_num)
+  omega
+
+lemma nbits_32_5 : nbits ((2 ^ 32 - 1) * 5) = 35 := by
+  unfold nbits
+  simp only [show (2 ^ 32 - 1) * 5 ≠ 0 by norm_num, ↓reduceIte]
+  have h : Nat.log2 ((2 ^ 32 - 1) * 5) = 34 := (Nat.log2_eq_iff (by norm_num)).mpr (by norm_num)
+  omega
+
 /-! ## SigmaPlus (`sha256/sigmaplus.circom`) -/
 
 namespace SigmaPlus
@@ -625,74 +661,89 @@ structure Inputs (F : Type) where
 deriving ProvableStruct
 
 def main (hp : 2 ^ nbits ((2 ^ 32 - 1) * 4) < p) (input : Var Inputs (F p)) :
-    Circuit (F p) (Vector (Expression (F p)) 32) := do
+    Circuit (F p) (Var (fields 32) (F p)) := do
   let s1 ← SmallSigma.circuit 17 19 10 input.in2
   let s0 ← SmallSigma.circuit 7 18 3 input.in15
   let sum ← BinSum.circuit 32 4 hp #v[s1, input.in7, s0, input.in16]
-  return Vector.mapFinRange 32 fun i => sum[i.val]'(Nat.lt_of_lt_of_le i.isLt (by decide))
+  return Vector.mapFinRange 32 fun i => sum[i.val]'(Nat.lt_of_lt_of_le i.isLt (by rw [nbits_32_4]; omega))
+
+def Assumptions (input : Inputs (F p)) : Prop :=
+  AllBool input.in2 ∧ AllBool input.in7 ∧ AllBool input.in15 ∧ AllBool input.in16
+
+def Spec (input : Inputs (F p)) (output : Vector (F p) 32) : Prop :=
+  AllBool output
+  ∧ bitsVal output =
+      add32 (add32 (Specs.SHA256.lowerSigma1 (bitsVal input.in2)) (bitsVal input.in7))
+            (add32 (Specs.SHA256.lowerSigma0 (bitsVal input.in15)) (bitsVal input.in16))
+
+@[reducible]
+instance elaborated (hp : 2 ^ nbits ((2 ^ 32 - 1) * 4) < p) :
+    ElaboratedCircuit (F p) Inputs (fields 32) (main hp) := by
+  elaborate_circuit_with { localLength _ := 354 } using by
+    simp only [circuit_norm, nbits_32_4]
+
+omit [Fact (p > 2)] in
+theorem soundness (hp : 2 ^ nbits ((2 ^ 32 - 1) * 4) < p) :
+    Soundness (F p) (main hp) Assumptions Spec := by
+  circuit_proof_start [SmallSigma.circuit, BinSum.circuit]
+  obtain ⟨h2, h7, h15, h16⟩ := h_assumptions
+  obtain ⟨hs1, hs0, hsum⟩ := h_holds
+  have hs1' := hs1 h2
+  have hs0' := hs0 h15
+  have h_bin_in : ∀ j k (hj : j < 4) (hk : k < 32),
+      IsBool (#v[Vector.mapRange 32 fun i => env.get (i₀ + 32 + 32 + 32 + 32 + i),
+        input_in7,
+        Vector.mapRange 32 fun i => env.get (i₀ + 160 + 32 + 32 + 32 + 32 + i),
+        input_in16])[j][k] := by
+    intro j k hj hk
+    rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl
+    · exact hs1'.1 k hk
+    · exact h7 k hk
+    · exact hs0'.1 k hk
+    · exact h16 k hk
+  obtain ⟨hsum_bool, hsum_eq⟩ := hsum h_bin_in
+  have hsum_all : AllBool (Vector.mapRange (nbits ((2 ^ 32 - 1) * 4)) fun i => env.get (i₀ + 160 + 160 + i)) := by
+    intro i hi
+    simp only [Vector.getElem_mapRange]
+    exact hsum_bool i hi
+  have hall : AllBool (Vector.mapFinRange 32 fun i => env.get (i₀ + 160 + 160 + i.val)) := by
+    intro i hi
+    simp only [Vector.getElem_mapFinRange]
+    exact hsum_bool i (Nat.lt_of_lt_of_le hi (by rw [nbits_32_4]; omega))
+  refine ⟨hall, ?_⟩
+  have htake := bitsVal_take32_of_fieldFromBits (show 32 ≤ nbits ((2 ^ 32 - 1) * 4) by rw [nbits_32_4]; omega) hsum_all
+  have hbv := bitsVal_of_binSum_mod hp h_bin_in hsum_all hsum_eq
+  simp only [Vector.getElem_mapRange] at htake
+  rw [htake, hbv]
+  simp only [Fin.sum_univ_four, Fin.isValue, Fin.getElem_fin, Fin.val_zero, Fin.val_one,
+    Fin.val_two, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
+    List.getElem_cons_succ, hs1'.2, hs0'.2]
+  unfold add32 Specs.SHA256.lowerSigma1 Specs.SHA256.lowerSigma0
+  simp only [Nat.add_mod_mod, Nat.mod_add_mod]
+  ac_rfl
+
+omit [Fact (p > 2)] in
+theorem completeness (hp : 2 ^ nbits ((2 ^ 32 - 1) * 4) < p) :
+    Completeness (F p) (main hp) Assumptions := by
+  circuit_proof_start [SmallSigma.circuit]
+  obtain ⟨h2, h7, h15, h16⟩ := h_assumptions
+  obtain ⟨hs1, hs0, _⟩ := h_env
+  refine ⟨h2, h15, ?_⟩
+  simp only [BinSum.circuit, circuit_norm]
+  intro j k hj hk
+  rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl
+  · exact (hs1 h2).1 k hk
+  · exact h7 k hk
+  · exact (hs0 h15).1 k hk
+  · exact h16 k hk
 
 def circuit (hp : 2 ^ nbits ((2 ^ 32 - 1) * 4) < p) : FormalCircuit (F p) Inputs (fields 32) where
   main := main hp
-
-  Assumptions input :=
-    AllBool input.in2 ∧ AllBool input.in7 ∧ AllBool input.in15 ∧ AllBool input.in16
-
-  Spec input output :=
-    AllBool output
-    ∧ bitsVal output =
-        add32 (add32 (Specs.SHA256.lowerSigma1 (bitsVal input.in2)) (bitsVal input.in7))
-              (add32 (Specs.SHA256.lowerSigma0 (bitsVal input.in15)) (bitsVal input.in16))
-
-  soundness := by
-    circuit_proof_start [SmallSigma.circuit, BinSum.circuit]
-    obtain ⟨h2, h7, h15, h16⟩ := h_assumptions
-    obtain ⟨hs1, hs0, hsum⟩ := h_holds
-    have hs1' := hs1 h2
-    have hs0' := hs0 h15
-    have h_bin_in : ∀ j k (hj : j < 4) (hk : k < 32),
-        IsBool (#v[Vector.mapRange 32 fun i => env.get (i₀ + 32 + 32 + 32 + 32 + i),
-          input_in7,
-          Vector.mapRange 32 fun i => env.get (i₀ + 160 + 32 + 32 + 32 + 32 + i),
-          input_in16])[j][k] := by
-      intro j k hj hk
-      rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl
-      · exact hs1'.1 k hk
-      · exact h7 k hk
-      · exact hs0'.1 k hk
-      · exact h16 k hk
-    obtain ⟨hsum_bool, hsum_eq⟩ := hsum h_bin_in
-    have hsum_all : AllBool (Vector.mapRange (nbits ((2 ^ 32 - 1) * 4)) fun i => env.get (i₀ + 160 + 160 + i)) := by
-      intro i hi
-      simp only [Vector.getElem_mapRange]
-      exact hsum_bool i hi
-    have hall : AllBool (Vector.mapFinRange 32 fun i => env.get (i₀ + 160 + 160 + i.val)) := by
-      intro i hi
-      simp only [Vector.getElem_mapFinRange]
-      exact hsum_bool i (Nat.lt_of_lt_of_le hi (by decide))
-    refine ⟨hall, ?_⟩
-    have htake := bitsVal_take32_of_fieldFromBits (show 32 ≤ nbits ((2 ^ 32 - 1) * 4) by decide) hsum_all
-    have hbv := bitsVal_of_binSum_mod hp h_bin_in hsum_all hsum_eq
-    simp only [Vector.getElem_mapRange] at htake
-    rw [htake, hbv]
-    simp only [Fin.sum_univ_four, Fin.isValue, Fin.getElem_fin, Fin.val_zero, Fin.val_one,
-      Fin.val_two, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
-      List.getElem_cons_succ, hs1'.2, hs0'.2]
-    unfold add32 Specs.SHA256.lowerSigma1 Specs.SHA256.lowerSigma0
-    simp only [Nat.add_mod_mod, Nat.mod_add_mod]
-    ac_rfl
-
-  completeness := by
-    circuit_proof_start [SmallSigma.circuit]
-    obtain ⟨h2, h7, h15, h16⟩ := h_assumptions
-    obtain ⟨hs1, hs0, _⟩ := h_env
-    refine ⟨h2, h15, ?_⟩
-    simp only [BinSum.circuit, circuit_norm]
-    intro j k hj hk
-    rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl
-    · exact (hs1 h2).1 k hk
-    · exact h7 k hk
-    · exact (hs0 h15).1 k hk
-    · exact h16 k hk
+  elaborated := elaborated hp
+  Assumptions := Assumptions
+  Spec := Spec
+  soundness := soundness hp
+  completeness := completeness hp
 
 end SigmaPlus
 
@@ -710,78 +761,93 @@ structure Inputs (F : Type) where
 deriving ProvableStruct
 
 def main (hp : 2 ^ nbits ((2 ^ 32 - 1) * 5) < p) (input : Var Inputs (F p)) :
-    Circuit (F p) (Vector (Expression (F p)) 32) := do
+    Circuit (F p) (Var (fields 32) (F p)) := do
   let ch ← Ch_t.circuit 32 { a := input.e, b := input.f, c := input.g }
   let bigsigma1 ← BigSigma.circuit 6 11 25 input.e
   let sum ← BinSum.circuit 32 5 hp #v[input.h, bigsigma1, ch, input.k, input.w]
-  return Vector.mapFinRange 32 fun i => sum[i.val]'(Nat.lt_of_lt_of_le i.isLt (by decide))
+  return Vector.mapFinRange 32 fun i => sum[i.val]'(Nat.lt_of_lt_of_le i.isLt (by rw [nbits_32_5]; omega))
 
-def circuit (hp : 2 ^ nbits ((2 ^ 32 - 1) * 5) < p) : FormalCircuit (F p) Inputs (fields 32) where
-  main := main hp
+def Assumptions (input : Inputs (F p)) : Prop :=
+  AllBool input.h ∧ AllBool input.e ∧ AllBool input.f ∧ AllBool input.g
+  ∧ AllBool input.k ∧ AllBool input.w
 
-  Assumptions input :=
-    AllBool input.h ∧ AllBool input.e ∧ AllBool input.f ∧ AllBool input.g
-    ∧ AllBool input.k ∧ AllBool input.w
+def Spec (input : Inputs (F p)) (output : Vector (F p) 32) : Prop :=
+  AllBool output
+  ∧ bitsVal output =
+      add32 (add32 (add32 (add32 (bitsVal input.h) (Specs.SHA256.upperSigma1 (bitsVal input.e)))
+        (Specs.SHA256.Ch (bitsVal input.e) (bitsVal input.f) (bitsVal input.g)))
+        (bitsVal input.k)) (bitsVal input.w)
 
-  Spec input output :=
-    AllBool output
-    ∧ bitsVal output =
-        add32 (add32 (add32 (add32 (bitsVal input.h) (Specs.SHA256.upperSigma1 (bitsVal input.e)))
-          (Specs.SHA256.Ch (bitsVal input.e) (bitsVal input.f) (bitsVal input.g)))
-          (bitsVal input.k)) (bitsVal input.w)
+@[reducible]
+instance elaborated (hp : 2 ^ nbits ((2 ^ 32 - 1) * 5) < p) :
+    ElaboratedCircuit (F p) Inputs (fields 32) (main hp) := by
+  elaborate_circuit_with { localLength _ := 227 } using by
+    simp only [circuit_norm, nbits_32_5]
 
-  soundness := by
-    circuit_proof_start [Ch_t.circuit, BigSigma.circuit, BinSum.circuit]
-    obtain ⟨hh, he, hf, hg, hk, hw⟩ := h_assumptions
-    obtain ⟨hch, hbs, hsum⟩ := h_holds
-    have hch' := hch ⟨he, hf, hg⟩
-    have hbs' := hbs he
-    have h_bin_in : ∀ j k (hj : j < 5) (hk' : k < 32),
-        IsBool (#v[input_h,
-          Vector.mapRange 32 fun i => env.get (i₀ + 32 + 32 + 32 + 32 + 32 + i),
-          Vector.mapRange 32 fun i => env.get (i₀ + i),
-          input_k, input_w])[j][k] := by
-      intro j k hj hk'
-      rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4) with rfl | rfl | rfl | rfl | rfl
-      · exact hh k hk'
-      · exact hbs'.1 k hk'
-      · exact hch'.1 k hk'
-      · exact hk k hk'
-      · exact hw k hk'
-    obtain ⟨hsum_bool, hsum_eq⟩ := hsum h_bin_in
-    have hsum_all : AllBool (Vector.mapRange (nbits ((2 ^ 32 - 1) * 5)) fun i => env.get (i₀ + 32 + 160 + i)) := by
-      intro i hi
-      simp only [Vector.getElem_mapRange]
-      exact hsum_bool i hi
-    have hall : AllBool (Vector.mapFinRange 32 fun i => env.get (i₀ + 32 + 160 + i.val)) := by
-      intro i hi
-      simp only [Vector.getElem_mapFinRange]
-      exact hsum_bool i (Nat.lt_of_lt_of_le hi (by decide))
-    refine ⟨hall, ?_⟩
-    have htake := bitsVal_take32_of_fieldFromBits (show 32 ≤ nbits ((2 ^ 32 - 1) * 5) by decide) hsum_all
-    have hbv := bitsVal_of_binSum_mod hp h_bin_in hsum_all hsum_eq
-    simp only [Vector.getElem_mapRange] at htake
-    rw [htake, hbv]
-    simp only [Fin.sum_univ_five, Fin.isValue, Fin.getElem_fin, Fin.val_zero, Fin.val_one,
-      Fin.val_two, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
-      List.getElem_cons_succ, hbs'.2, hch'.2]
-    unfold add32 Specs.SHA256.upperSigma1 Specs.SHA256.Ch Specs.SHA256.not32
-    simp only [Nat.mod_add_mod]
-    rfl
-
-  completeness := by
-    circuit_proof_start [Ch_t.circuit, BigSigma.circuit]
-    obtain ⟨hh, he, hf, hg, hk, hw⟩ := h_assumptions
-    obtain ⟨hch, hbs, _⟩ := h_env
-    refine ⟨⟨he, hf, hg⟩, he, ?_⟩
-    simp only [BinSum.circuit, circuit_norm]
+omit [Fact (p > 2)] in
+theorem soundness (hp : 2 ^ nbits ((2 ^ 32 - 1) * 5) < p) :
+    Soundness (F p) (main hp) Assumptions Spec := by
+  circuit_proof_start [Ch_t.circuit, BigSigma.circuit, BinSum.circuit]
+  obtain ⟨hh, he, hf, hg, hk, hw⟩ := h_assumptions
+  obtain ⟨hch, hbs, hsum⟩ := h_holds
+  have hch' := hch ⟨he, hf, hg⟩
+  have hbs' := hbs he
+  have h_bin_in : ∀ j k (hj : j < 5) (hk' : k < 32),
+      IsBool (#v[input_h,
+        Vector.mapRange 32 fun i => env.get (i₀ + 32 + 32 + 32 + 32 + 32 + i),
+        Vector.mapRange 32 fun i => env.get (i₀ + i),
+        input_k, input_w])[j][k] := by
     intro j k hj hk'
     rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4) with rfl | rfl | rfl | rfl | rfl
     · exact hh k hk'
-    · exact (hbs he).1 k hk'
-    · exact (hch ⟨he, hf, hg⟩).1 k hk'
+    · exact hbs'.1 k hk'
+    · exact hch'.1 k hk'
     · exact hk k hk'
     · exact hw k hk'
+  obtain ⟨hsum_bool, hsum_eq⟩ := hsum h_bin_in
+  have hsum_all : AllBool (Vector.mapRange (nbits ((2 ^ 32 - 1) * 5)) fun i => env.get (i₀ + 32 + 160 + i)) := by
+    intro i hi
+    simp only [Vector.getElem_mapRange]
+    exact hsum_bool i hi
+  have hall : AllBool (Vector.mapFinRange 32 fun i => env.get (i₀ + 32 + 160 + i.val)) := by
+    intro i hi
+    simp only [Vector.getElem_mapFinRange]
+    exact hsum_bool i (Nat.lt_of_lt_of_le hi (by rw [nbits_32_5]; omega))
+  refine ⟨hall, ?_⟩
+  have htake := bitsVal_take32_of_fieldFromBits (show 32 ≤ nbits ((2 ^ 32 - 1) * 5) by rw [nbits_32_5]; omega) hsum_all
+  have hbv := bitsVal_of_binSum_mod hp h_bin_in hsum_all hsum_eq
+  simp only [Vector.getElem_mapRange] at htake
+  rw [htake, hbv]
+  simp only [Fin.sum_univ_five, Fin.isValue, Fin.getElem_fin, Fin.val_zero, Fin.val_one,
+    Fin.val_two, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
+    List.getElem_cons_succ, hbs'.2, hch'.2]
+  unfold add32 Specs.SHA256.upperSigma1 Specs.SHA256.Ch Specs.SHA256.not32
+  simp only [Nat.mod_add_mod]
+  rfl
+
+omit [Fact (p > 2)] in
+theorem completeness (hp : 2 ^ nbits ((2 ^ 32 - 1) * 5) < p) :
+    Completeness (F p) (main hp) Assumptions := by
+  circuit_proof_start [Ch_t.circuit, BigSigma.circuit]
+  obtain ⟨hh, he, hf, hg, hk, hw⟩ := h_assumptions
+  obtain ⟨hch, hbs, _⟩ := h_env
+  refine ⟨⟨he, hf, hg⟩, he, ?_⟩
+  simp only [BinSum.circuit, circuit_norm]
+  intro j k hj hk'
+  rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4) with rfl | rfl | rfl | rfl | rfl
+  · exact hh k hk'
+  · exact (hbs he).1 k hk'
+  · exact (hch ⟨he, hf, hg⟩).1 k hk'
+  · exact hk k hk'
+  · exact hw k hk'
+
+def circuit (hp : 2 ^ nbits ((2 ^ 32 - 1) * 5) < p) : FormalCircuit (F p) Inputs (fields 32) where
+  main := main hp
+  elaborated := elaborated hp
+  Assumptions := Assumptions
+  Spec := Spec
+  soundness := soundness hp
+  completeness := completeness hp
 
 end T1
 
@@ -796,65 +862,81 @@ structure Inputs (F : Type) where
 deriving ProvableStruct
 
 def main (hp : 2 ^ nbits ((2 ^ 32 - 1) * 2) < p) (input : Var Inputs (F p)) :
-    Circuit (F p) (Vector (Expression (F p)) 32) := do
+    Circuit (F p) (Var (fields 32) (F p)) := do
   let bigsigma0 ← BigSigma.circuit 2 13 22 input.a
   let maj ← Maj_t.circuit 32 { a := input.a, b := input.b, c := input.c }
   let sum ← BinSum.circuit 32 2 hp #v[bigsigma0, maj]
-  return Vector.mapFinRange 32 fun i => sum[i.val]'(Nat.lt_of_lt_of_le i.isLt (by decide))
+  return Vector.mapFinRange 32 fun i => sum[i.val]'(Nat.lt_of_lt_of_le i.isLt (by rw [nbits_32_2]; omega))
+
+def Assumptions (input : Inputs (F p)) : Prop :=
+  AllBool input.a ∧ AllBool input.b ∧ AllBool input.c
+
+def Spec (input : Inputs (F p)) (output : Vector (F p) 32) : Prop :=
+  AllBool output
+  ∧ bitsVal output =
+      add32 (Specs.SHA256.upperSigma0 (bitsVal input.a))
+            (Specs.SHA256.Maj (bitsVal input.a) (bitsVal input.b) (bitsVal input.c))
+
+@[reducible]
+instance elaborated (hp : 2 ^ nbits ((2 ^ 32 - 1) * 2) < p) :
+    ElaboratedCircuit (F p) Inputs (fields 32) (main hp) := by
+  elaborate_circuit_with { localLength _ := 257 } using by
+    simp only [circuit_norm, nbits_32_2]
+
+omit [Fact (p > 2)] in
+theorem soundness (hp : 2 ^ nbits ((2 ^ 32 - 1) * 2) < p) :
+    Soundness (F p) (main hp) Assumptions Spec := by
+  circuit_proof_start [BigSigma.circuit, Maj_t.circuit, BinSum.circuit]
+  obtain ⟨ha, hb, hc⟩ := h_assumptions
+  obtain ⟨hbs, hmaj, hsum⟩ := h_holds
+  have hbs' := hbs ha
+  have hmaj' := hmaj ⟨ha, hb, hc⟩
+  have h_bin_in : ∀ j k (hj : j < 2) (hk' : k < 32),
+      IsBool (#v[Vector.mapRange 32 fun i => env.get (i₀ + 32 + 32 + 32 + 32 + i),
+        Vector.mapRange 32 fun i => env.get (i₀ + 160 + 32 + i)])[j][k] := by
+    intro j k hj hk'
+    rcases (by omega : j = 0 ∨ j = 1) with rfl | rfl
+    · exact hbs'.1 k hk'
+    · exact hmaj'.1 k hk'
+  obtain ⟨hsum_bool, hsum_eq⟩ := hsum h_bin_in
+  have hsum_all : AllBool (Vector.mapRange (nbits ((2 ^ 32 - 1) * 2)) fun i => env.get (i₀ + 160 + 64 + i)) := by
+    intro i hi
+    simp only [Vector.getElem_mapRange]
+    exact hsum_bool i hi
+  have hall : AllBool (Vector.mapFinRange 32 fun i => env.get (i₀ + 160 + 64 + i.val)) := by
+    intro i hi
+    simp only [Vector.getElem_mapFinRange]
+    exact hsum_bool i (Nat.lt_of_lt_of_le hi (by rw [nbits_32_2]; omega))
+  refine ⟨hall, ?_⟩
+  have htake := bitsVal_take32_of_fieldFromBits (show 32 ≤ nbits ((2 ^ 32 - 1) * 2) by rw [nbits_32_2]; omega) hsum_all
+  have hbv := bitsVal_of_binSum_mod hp h_bin_in hsum_all hsum_eq
+  simp only [Vector.getElem_mapRange] at htake
+  rw [htake, hbv]
+  simp only [Fin.sum_univ_two, Fin.isValue, Fin.getElem_fin, Fin.val_zero, Fin.val_one,
+    Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero, List.getElem_cons_succ,
+    hbs'.2, hmaj'.2]
+  rfl
+
+omit [Fact (p > 2)] in
+theorem completeness (hp : 2 ^ nbits ((2 ^ 32 - 1) * 2) < p) :
+    Completeness (F p) (main hp) Assumptions := by
+  circuit_proof_start [BigSigma.circuit, Maj_t.circuit]
+  obtain ⟨ha, hb, hc⟩ := h_assumptions
+  obtain ⟨hbs, hmaj, _⟩ := h_env
+  refine ⟨ha, ⟨ha, hb, hc⟩, ?_⟩
+  simp only [BinSum.circuit, circuit_norm]
+  intro j k hj hk'
+  rcases (by omega : j = 0 ∨ j = 1) with rfl | rfl
+  · exact (hbs ha).1 k hk'
+  · exact (hmaj ⟨ha, hb, hc⟩).1 k hk'
 
 def circuit (hp : 2 ^ nbits ((2 ^ 32 - 1) * 2) < p) : FormalCircuit (F p) Inputs (fields 32) where
   main := main hp
-
-  Assumptions input := AllBool input.a ∧ AllBool input.b ∧ AllBool input.c
-
-  Spec input output :=
-    AllBool output
-    ∧ bitsVal output =
-        add32 (Specs.SHA256.upperSigma0 (bitsVal input.a))
-              (Specs.SHA256.Maj (bitsVal input.a) (bitsVal input.b) (bitsVal input.c))
-
-  soundness := by
-    circuit_proof_start [BigSigma.circuit, Maj_t.circuit, BinSum.circuit]
-    obtain ⟨ha, hb, hc⟩ := h_assumptions
-    obtain ⟨hbs, hmaj, hsum⟩ := h_holds
-    have hbs' := hbs ha
-    have hmaj' := hmaj ⟨ha, hb, hc⟩
-    have h_bin_in : ∀ j k (hj : j < 2) (hk' : k < 32),
-        IsBool (#v[Vector.mapRange 32 fun i => env.get (i₀ + 32 + 32 + 32 + 32 + i),
-          Vector.mapRange 32 fun i => env.get (i₀ + 160 + 32 + i)])[j][k] := by
-      intro j k hj hk'
-      rcases (by omega : j = 0 ∨ j = 1) with rfl | rfl
-      · exact hbs'.1 k hk'
-      · exact hmaj'.1 k hk'
-    obtain ⟨hsum_bool, hsum_eq⟩ := hsum h_bin_in
-    have hsum_all : AllBool (Vector.mapRange (nbits ((2 ^ 32 - 1) * 2)) fun i => env.get (i₀ + 160 + 64 + i)) := by
-      intro i hi
-      simp only [Vector.getElem_mapRange]
-      exact hsum_bool i hi
-    have hall : AllBool (Vector.mapFinRange 32 fun i => env.get (i₀ + 160 + 64 + i.val)) := by
-      intro i hi
-      simp only [Vector.getElem_mapFinRange]
-      exact hsum_bool i (Nat.lt_of_lt_of_le hi (by decide))
-    refine ⟨hall, ?_⟩
-    have htake := bitsVal_take32_of_fieldFromBits (show 32 ≤ nbits ((2 ^ 32 - 1) * 2) by decide) hsum_all
-    have hbv := bitsVal_of_binSum_mod hp h_bin_in hsum_all hsum_eq
-    simp only [Vector.getElem_mapRange] at htake
-    rw [htake, hbv]
-    simp only [Fin.sum_univ_two, Fin.isValue, Fin.getElem_fin, Fin.val_zero, Fin.val_one,
-      Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero, List.getElem_cons_succ,
-      hbs'.2, hmaj'.2]
-    rfl
-
-  completeness := by
-    circuit_proof_start [BigSigma.circuit, Maj_t.circuit]
-    obtain ⟨ha, hb, hc⟩ := h_assumptions
-    obtain ⟨hbs, hmaj, _⟩ := h_env
-    refine ⟨ha, ⟨ha, hb, hc⟩, ?_⟩
-    simp only [BinSum.circuit, circuit_norm]
-    intro j k hj hk'
-    rcases (by omega : j = 0 ∨ j = 1) with rfl | rfl
-    · exact (hbs ha).1 k hk'
-    · exact (hmaj ⟨ha, hb, hc⟩).1 k hk'
+  elaborated := elaborated hp
+  Assumptions := Assumptions
+  Spec := Spec
+  soundness := soundness hp
+  completeness := completeness hp
 
 end T2
 
