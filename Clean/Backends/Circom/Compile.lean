@@ -34,6 +34,7 @@ public import Clean.Circuit.Operations
 public import Clean.Backends.Circom.Ast
 public import Clean.Backends.Circom.Binary
 import Std.Data.HashMap
+public import Std.Data.HashSet
 
 open Clean
 
@@ -1064,7 +1065,7 @@ def compileBExpr (vm : VarMap) : BExpr F → CodeBuilder → Except String CodeB
     pure (cb.push i32.and)
 end
 
-/-! ## Expression flattening (shared by WASM and R1CS compilers) -/
+/-! ## R1CS lowering with symbolic product absorption (shared by WASM and R1CS compilers) -/
 
 -- sparse (signalIndex × fieldCoefficient) pairs
 abbrev LinComb (F : Type) := List (ℕ × F)
@@ -1074,11 +1075,21 @@ structure FlattenState (F : Type) where
   nextSignal : ℕ := 1
   constraints : List (Constraint F) := []
 
+/-- Drop zero coefficients from a linear combination. -/
+@[expose] def normLinComb (lc : LinComb F) : LinComb F :=
+  lc.filter fun (_, c) => c ≠ 0
+
+/-- Drop zero-coefficient product terms (`0·A·B` contributes nothing). -/
+@[expose] def normProds (prods : List (F × LinComb F × LinComb F)) :
+    List (F × LinComb F × LinComb F) :=
+  prods.filter fun (c, _, _) => c ≠ 0
+
 @[expose] def isConstant (lc : List (ℕ × F)) : Bool :=
   match lc with | [(0, _)] => true | _ => false
 
+/-- Scale a linear combination by `c`, dropping zero coefficients (so `scaleLinComb 0 lc = []`). -/
 @[expose] def scaleLinComb (c : F) (lc : List (ℕ × F)) : List (ℕ × F) :=
-  lc.map fun (i, coeff) => (i, c * coeff)
+  if c = 0 then [] else normLinComb (lc.map fun (i, coeff) => (i, c * coeff))
 
 @[expose] def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
   match a, b with
@@ -1091,27 +1102,160 @@ structure FlattenState (F : Type) where
       if s = 0 then addLinCombs xs ys else (i1, s) :: addLinCombs xs ys
     else (i2, c2) :: addLinCombs ((i1, c1) :: xs) ys
 
-open Expression (var const add mul) in
-@[expose] def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → Except String (List (ℕ × F) × FlattenState F)
+/-- Symbolic value of an expression: `lin + Σ cᵢ · (Aᵢ · Bᵢ)`, where `lin` is affine
+    and each product term has affine factors. -/
+structure SymResult (F : Type) where
+  lin : LinComb F
+  prods : List (F × LinComb F × LinComb F)
+
+/-- Constant a linear combination stands for, or `none` if it references any signal > 0.
+    `[]` is the constant `0`. -/
+@[expose] def constOf? (lc : LinComb F) : Option F :=
+  match lc with
+  | [] => some 0
+  | [(0, c)] => some c
+  | _ => none
+
+/-- Constant a `SymResult` stands for: `some c` when product-free and touching only signal `0`. -/
+@[expose] def symConst? (s : SymResult F) : Option F :=
+  if s.prods.isEmpty then constOf? s.lin else none
+
+/-- Constraint row stating `lin + c·A·B = 0`. Keeps ±1 explicit to avoid `p - 1` factors. -/
+@[expose] def prodRow (c : F) (a b : LinComb F) (lin : LinComb F) : Constraint F :=
+  if c = 1 then (a, b, scaleLinComb (-1 : F) lin)
+  else if c = -1 then (a, b, lin)
+  else (scaleLinComb c a, b, scaleLinComb (-1 : F) lin)
+
+/-- Defining row `c·A·B = k` for a fresh intermediate signal `k`. -/
+@[expose] def defRow (c : F) (a b : LinComb F) (k : ℕ) : Constraint F :=
+  (scaleLinComb c a, b, [(k, (1 : F))])
+
+/-- Absorbing defining row `(c·A)·B = k - lin` for a fresh intermediate signal `k`,
+    i.e. `k = c·A·B + lin`. -/
+@[expose] def absorbingDefRow (c : F) (a b : LinComb F) (lin : LinComb F) (k : ℕ) : Constraint F :=
+  (scaleLinComb c a, b, addLinCombs [(k, (1 : F))] (scaleLinComb (-1 : F) lin))
+
+/-- Total split of a nonempty list `x :: xs` into `(init, last)` with `x :: xs = init ++ [last]`. -/
+@[expose] def splitLastCons {α : Type} : α → List α → List α × α
+  | x, [] => ([], x)
+  | x, y :: rest =>
+    let (init, last) := splitLastCons y rest
+    (x :: init, last)
+
+/-- Emit defining rows for a list of product terms in order: one fresh signal `kᵢ = cᵢ·Aᵢ·Bᵢ`
+    per term. Returns the accumulated `[(kᵢ, 1)]` sum and updated state. -/
+@[expose] def prodDefRows :
+    List (F × LinComb F × LinComb F) → FlattenState F → List (ℕ × F) × FlattenState F
+  | [], st => ([], st)
+  | (c, a, b) :: ps, st =>
+    let k := st.nextSignal
+    let st' : FlattenState F :=
+      { nextSignal := k + 1, constraints := defRow c a b k :: st.constraints }
+    let (acc, st'') := prodDefRows ps st'
+    ((k, (1 : F)) :: acc, st'')
+
+/-- Materialize a `SymResult` used as a product operand into a single affine linear
+    combination. Product-free operands allocate no wire; operands with products allocate
+    defining rows for all but the last product and absorb the affine part plus earlier
+    products into the final defining row. -/
+@[expose] def symOperand (s : SymResult F) (st : FlattenState F) :
+    LinComb F × FlattenState F :=
+  match s.prods with
+  | [] => (s.lin, st)
+  | p :: ps =>
+    let (init, (c, a, b)) := splitLastCons p ps
+    let (acc, st1) := prodDefRows init st
+    let k := st1.nextSignal
+    let row := absorbingDefRow c a b (addLinCombs s.lin acc) k
+    ([(k, (1 : F))], { nextSignal := k + 1, constraints := row :: st1.constraints })
+
+/-- Symbolically lower an expression to `lin + Σ cᵢ·(Aᵢ·Bᵢ)`. Constant product factors fold
+    into coefficients (zero annihilates the product); non-constant products materialize their
+    operands via `symOperand`. -/
+@[expose] def symExpr (vm : VarMap) : Expression F → FlattenState F →
+    Except String (SymResult F × FlattenState F)
   | .var i, st => do
     let sig ← signalOfVar vm i.index
-    pure ([(sig, (1 : F))], st)
-  | .const c, st => pure ([(0, c)], st)
+    pure (⟨[(sig, (1 : F))], []⟩, st)
+  | .const c, st => pure (if c = 0 then ⟨[], []⟩ else ⟨[(0, c)], []⟩, st)
   | .add a b, st => do
-    let (la, st1) ← flattenExpr vm a st
-    let (lb, st2) ← flattenExpr vm b st1
-    pure (addLinCombs la lb, st2)
+    let (ra, st1) ← symExpr vm a st
+    let (rb, st2) ← symExpr vm b st1
+    pure (⟨addLinCombs ra.lin rb.lin, normProds (ra.prods ++ rb.prods)⟩, st2)
   | .mul a b, st => do
-    let (la, st1) ← flattenExpr vm a st
-    let (lb, st2) ← flattenExpr vm b st1
-    if isConstant la then
-      pure (scaleLinComb ((la.head?.getD (0,0)).2) lb, st2)
-    else if isConstant lb then
-      pure (scaleLinComb ((lb.head?.getD (0,0)).2) la, st2)
+    let (ra, st1) ← symExpr vm a st
+    let (rb, st2) ← symExpr vm b st1
+    match symConst? ra, symConst? rb with
+    | some ca, _ =>
+      if ca = 0 then pure (⟨[], []⟩, st2)
+      else pure (⟨scaleLinComb ca rb.lin,
+        normProds (rb.prods.map fun (c, x, y) => (ca * c, x, y))⟩, st2)
+    | none, some cb =>
+      if cb = 0 then pure (⟨[], []⟩, st2)
+      else pure (⟨scaleLinComb cb ra.lin,
+        normProds (ra.prods.map fun (c, x, y) => (cb * c, x, y))⟩, st2)
+    | none, none =>
+      let (la, st3) := symOperand ra st2
+      let (lb, st4) := symOperand rb st3
+      pure (⟨[], [((1 : F), la, lb)]⟩, st4)
+
+/-- Canonical unsatisfiable R1CS row (`0 · 0 = 1`), preserving unsatisfiability
+    (such as `iden3/circom#425`) universally under `Sat` / `Equisat`. -/
+@[expose] def unsatRow : Constraint F := ([], [], [(0, (1 : F))])
+
+/-- Add a constraint row, folding fully-constant rows:
+    - tautologies (`va * vb = vc`) are dropped,
+    - contradictions (`va * vb ≠ vc`) emit `unsatRow` (`0 · 0 = 1`) so
+      `Sat` / `Equisat` hold universally. -/
+@[expose] def addRow (row : Constraint F) (st : FlattenState F) : FlattenState F :=
+  let (a, b, c) := row
+  match constOf? a, constOf? b, constOf? c with
+  | some va, some vb, some vc =>
+    if va * vb = vc then st
+    else { st with constraints := unsatRow :: st.constraints }
+  | _, _, _ => { st with constraints := row :: st.constraints }
+
+/-- Lower one assert `e = 0` to R1CS rows with symbolic product absorption.
+    Single-product asserts (`lin + c·A·B = 0`) absorb the affine part into one
+    quadratic row with no intermediate wire and no copy row. -/
+@[expose] def lowerAssert (vm : VarMap) (e : Expression F) (st : FlattenState F) :
+    Except String (FlattenState F) := do
+  let (s, st1) ← symExpr vm e st
+  match s.prods with
+  | [] => pure (addRow (s.lin, [(0, (1 : F))], []) st1)
+  | [p] =>
+    let (c, a, b) := p
+    pure (addRow (prodRow c a b s.lin) st1)
+  | p :: ps =>
+    let (init, (c, a, b)) := splitLastCons p ps
+    let (acc, st2) := prodDefRows init st1
+    pure (addRow (prodRow c a b (addLinCombs s.lin acc)) st2)
+
+/-- Canonical hashable key for a linear combination (using `FiniteField.val`, injective). -/
+@[expose] def lcKey (lc : LinComb F) : List (ℕ × ℕ) :=
+  lc.map fun (i, c) => (i, FiniteField.val c)
+
+/-- Canonical hashable key for a constraint row. -/
+@[expose] def constraintKey (con : Constraint F) :
+    List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ) :=
+  (lcKey con.1, lcKey con.2.1, lcKey con.2.2)
+
+/-- Auxiliary O(M) hash-set deduplication preserving first occurrence in program order. -/
+@[expose] def dedupConstraintsAux
+    (seen : Std.HashSet (List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ)))
+    (acc : List (Constraint F)) : List (Constraint F) → List (Constraint F)
+  | [] => acc.reverse
+  | c :: rest =>
+    let key := constraintKey c
+    if seen.contains key then
+      dedupConstraintsAux seen acc rest
     else
-      let k := st2.nextSignal
-      let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-      pure ([(k, (1 : F))], st3)
+      dedupConstraintsAux (seen.insert key) (c :: acc) rest
+
+/-- Drop duplicate constraint rows in O(M) time using `Std.HashSet`, keeping the first
+    occurrence in program order. -/
+@[expose] def dedupConstraints (cs : List (Constraint F)) : List (Constraint F) :=
+  dedupConstraintsAux {} [] cs
 
 /-! ## AST-based witness and intermediate computation (memory-backed & chunked) -/
 
@@ -1150,35 +1294,54 @@ def compileLinComb (lc : List (ℕ × F)) (signalBase signalBytes numWords prime
     let restInstrs : List Instr := rest >>= fun (i, c) => term i c ++ [call "$fadd"]
     first ++ restInstrs
 
-/-- Discover intermediate signals induced by assertions (count and constraints). -/
+/-- Discover intermediate signals induced by assertions (count and lowered rows).
+    Uses the exact same `lowerAssert` as the R1CS exporter so intermediate signal
+    numbering stays in sync by construction. -/
 def discoverIntermediates (vm : VarMap) (flatOps : List (FlatOperation F)) (startSignal : ℕ) :
     Except String (ℕ × List (Constraint F)) := do
   let st ← flatOps.foldlM (fun (acc : FlattenState F) (op : FlatOperation F) =>
     match op with
-    | .assert e => do
-      let (_, acc') ← flattenExpr vm e acc
-      pure acc'
+    | .assert e => lowerAssert vm e acc
     | _ => pure acc
   ) ({ nextSignal := startSignal, constraints := [] } : FlattenState F)
   pure (st.nextSignal - startSignal, st.constraints.reverse)
 
 /-- Compile discovered intermediate constraints into chunked WASM functions.
+    Uses an O(1) monotonic watermark `nextDefined` (starting at `startSignal`) to
+    identify each defining row's fresh intermediate signal `k`, supporting both
+    plain defining rows (`la·lb = k`) and absorbing defining rows
+    (`la·lb = k + restLc`, computed as `k = la·lb - restLc`).
     Each chunk uses only `nw` fixed scratch locals (0 .. nw-1), storing each
-    computed intermediate `k` directly into signal memory (in Montgomery form
-    when `nw > 1`). -/
-def compileIntermediateChunks (vm : VarMap) (intConstraints : List (Constraint F)) :
-    List (List Instr) :=
+    computed intermediate directly into signal memory (in Montgomery form when `nw > 1`). -/
+def compileIntermediateChunks (vm : VarMap) (startSignal : ℕ)
+    (intConstraints : List (Constraint F)) : Except String (List (List Instr)) := do
   let nw := vm.numWords
-  let cb := intConstraints.foldl (fun (b : ChunkBuilder) (con : Constraint F) =>
-    match con with
-    | (la, lb, [(k, _)]) =>
-      let laInstrs := compileLinComb la vm.signalBase vm.signalBytes nw vm.prime
-      let lbInstrs := compileLinComb lb vm.signalBase vm.signalBytes nw vm.prime
-      let storeInstrs := storeMemLimbs (vm.signalAddr k) nw
-      b.addBlock (laInstrs ++ lbInstrs ++ [call "$fmul"] ++ storeInstrs)
-    | _ => b
-  ) {}
-  cb.finish
+  let (_, cb) ← intConstraints.foldlM (fun ((nextDefined, b) : ℕ × ChunkBuilder) (con : Constraint F) => do
+    let (la, lb, cside) := con
+    let fresh := cside.filter fun (i, _) => i ≥ nextDefined
+    match fresh with
+    | [] => pure (nextDefined, b)
+    | [(k, coeff)] =>
+      if coeff ≠ 1 then
+        .error s!"compileIntermediateChunks: intermediate {k} defined with coefficient {FiniteField.val coeff} ≠ 1"
+      else if k ≠ nextDefined then
+        .error s!"compileIntermediateChunks: non-contiguous intermediate {k} (expected {nextDefined})"
+      else
+        let laInstrs := compileLinComb la vm.signalBase vm.signalBytes nw vm.prime
+        let lbInstrs := compileLinComb lb vm.signalBase vm.signalBytes nw vm.prime
+        let restLc := cside.filter fun (i, _) => i ≠ k
+        let storeInstrs := storeMemLimbs (vm.signalAddr k) nw
+        let computeInstrs : List Instr :=
+          if restLc.isEmpty then
+            laInstrs ++ lbInstrs ++ [call "$fmul"] ++ storeInstrs
+          else
+            let restInstrs :=
+              compileLinComb (scaleLinComb (-1 : F) restLc) vm.signalBase vm.signalBytes nw vm.prime
+            laInstrs ++ lbInstrs ++ [call "$fmul"] ++ restInstrs ++ [call "$fadd"] ++ storeInstrs
+        pure (nextDefined + 1, b.addBlock computeInstrs)
+    | _ => .error "compileIntermediateChunks: a constraint row defines multiple fresh intermediates"
+  ) (startSignal, {})
+  pure cb.finish
 
 /-- Compile let-steps (`letF`/`letU`) of one witness op into the reusable
     linear-memory step frame at `vm.stepBase`, returning the updated `VarMap`
@@ -1382,11 +1545,12 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   -- Compile witness ops and intermediates into bounded chunks
   let (_, witnessChunksBuilder) ← processFlatOps plan.flatOps vm numInputs {}
   let computeFuncs := buildChunkedFuncs "$compute" (computeChunkLocals nw) witnessChunksBuilder.finish
-  let intFuncs :=
-    if numInt = 0 then []
-    else
+  let intFuncs ←
+    if numInt = 0 then pure []
+    else do
       let intLocals := (List.range nw).map fun w => (s!"$t{w}", ValType.i64)
-      buildChunkedFuncs "$computeIntermediates" intLocals (compileIntermediateChunks vm intConstraints)
+      let chunks ← compileIntermediateChunks vm startSignal intConstraints
+      pure (buildChunkedFuncs "$computeIntermediates" intLocals chunks)
   -- Build $runWitness: converts inputs to Montgomery, computes witnesses and
   -- intermediates, converts all signals back to normal form, sets computedFlag.
   let setSig0Mont : List Instr :=

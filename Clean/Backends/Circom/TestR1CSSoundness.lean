@@ -168,4 +168,77 @@ example {plan : CircuitPlan (F p1009)} {cc : CompiledConstraints (F p1009)}
       throw <| IO.userError s!"FAIL: Poseidon1({input}) witness rejected:\n{checkOut.stdout}{checkOut.stderr}"
   IO.println "OK: Poseidon1 compiled via TopLevelCircuit.compile passes snarkjs wtns check (in = 0, 1, 5)") : IO Unit)
 
+/-! ### Milestone 2: Symbolic product absorption, edge cases, and canonical dedup -/
+
+#eval! ((do
+  -- 1. Poseidon1 (`params_t2`) drops from 617 constraints / 619 wires to 401 constraints / 403 wires.
+  let cc ← match poseidon1Circuit.toR1CS { inputNames := ["in"] } with
+    | .ok c => pure c
+    | .error e => throw <| IO.userError s!"FAIL M2 Poseidon1: {e}"
+  if cc.constraints.length ≠ 401 || cc.nVars ≠ 403 then
+    throw <| IO.userError
+      s!"FAIL M2 Poseidon1 counts: got {cc.constraints.length} constraints / {cc.nVars} wires, expected 401 / 403"
+  -- 2. Constant-false assert `0 === 1` emits `unsatRow = ([], [], [(0, 1)])`.
+  let opsUnsat : List (FlatOperation (F p1009)) := [.assert (.const 1)]
+  let planUnsat ← match prepareCircuitPlanFromFlat "test" p1009 0 [] [] opsUnsat 1 with
+    | .ok p => pure p | .error e => throw <| IO.userError s!"FAIL M2 unsat plan: {e}"
+  let ccUnsat ← match compileConstraintsFromPlan planUnsat with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL M2 unsat cc: {e}"
+  if ccUnsat.constraints ≠ [unsatRow] then
+    throw <| IO.userError s!"FAIL M2 unsatRow: expected [unsatRow], got {ccUnsat.constraints.length} rows"
+  -- 3. `0 * x === 0` drops cleanly and `scaleLinComb 0` emits no zero-coeff terms.
+  let opsZero : List (FlatOperation (F p1009)) := [.assert (.mul (.const 0) (.var ⟨0⟩))]
+  let planZero ← match prepareCircuitPlanFromFlat "test" p1009 1 [] [] opsZero 1 with
+    | .ok p => pure p | .error e => throw <| IO.userError s!"FAIL M2 zero plan: {e}"
+  let ccZero ← match compileConstraintsFromPlan planZero with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL M2 zero cc: {e}"
+  if !ccZero.constraints.isEmpty then
+    throw <| IO.userError s!"FAIL M2 0*x=0: expected 0 constraints, got {ccZero.constraints.length}"
+  if !(scaleLinComb (0 : F p1009) [(1, 7), (2, 3)]).isEmpty then
+    throw <| IO.userError "FAIL M2 scaleLinComb 0 produced non-empty LC"
+  -- 4. Duplicate asserts deduplicate to 1 constraint.
+  let dupAssert : FlatOperation (F p1009) :=
+    .assert (.add (.mul (.var ⟨0⟩) (.var ⟨1⟩)) (.mul (.const (-1)) (.var ⟨2⟩)))
+  let planDup ← match prepareCircuitPlanFromFlat "test" p1009 3 [] [] [dupAssert, dupAssert, dupAssert] 1 with
+    | .ok p => pure p | .error e => throw <| IO.userError s!"FAIL M2 dup plan: {e}"
+  let ccDup ← match compileConstraintsFromPlan planDup with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL M2 dup cc: {e}"
+  if ccDup.constraints.length ≠ 1 then
+    throw <| IO.userError s!"FAIL M2 dedup: expected 1 constraint, got {ccDup.constraints.length}"
+  IO.println "OK: M2 Poseidon1 (401 constraints / 403 wires), unsatRow, zero-scale, and O(M) dedup") : IO Unit)
+
+/-! ### Milestone 2: Absorbing defining rows in WASM + R1CS (`nw = 1` and BN254 `nw = 4`) -/
+
+#eval! ((do
+  if !(← hasCommand "wasm-validate") || !(← hasCommand "snarkjs") then
+    IO.println "SKIP: M2 absorbing defining row snarkjs check (tools not installed)"
+    return
+  -- `(a*b + 5) * (c*d + 7) === z` exercises absorbing defining rows `k = la*lb - restLc`
+  -- where intermediate operands themselves carry constant/linear terms.
+  let bnP := Specs.Poseidon.BN254_PRIME
+  let lhs : Expression Specs.Poseidon.F := .add (.mul (.var ⟨0⟩) (.var ⟨1⟩)) (.const 5)
+  let rhs : Expression Specs.Poseidon.F := .add (.mul (.var ⟨2⟩) (.var ⟨3⟩)) (.const 7)
+  let opsBn : List (Operation Specs.Poseidon.F) :=
+    [.assert (.add (.mul lhs rhs) (.mul (.const (-1)) (.var ⟨4⟩)))]
+  -- Test on BN254 (`numWords = 4`): (3*4 + 5) * (5*6 + 7) = 17 * 37 = 629
+  let wasmBn ← match compileModule bnP 5 ["a", "b", "c", "d", "z"] [] opsBn 4 with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL M2 BN254 wasm: {e}"
+  let r1csBn ← match compileR1CSBin bnP 5 ["a", "b", "c", "d", "z"] [] opsBn 4 with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL M2 BN254 r1cs: {e}"
+  let wp := "/tmp/test_m2_absorb_bn254.wasm"
+  let rp := "/tmp/test_m2_absorb_bn254.r1cs"
+  let ip := "/tmp/test_m2_absorb_bn254_in.json"
+  let tp := "/tmp/test_m2_absorb_bn254.wtns"
+  IO.FS.writeBinFile wp wasmBn
+  IO.FS.writeBinFile rp r1csBn
+  IO.FS.writeFile ip "{\"a\": \"3\", \"b\": \"4\", \"c\": \"5\", \"d\": \"6\", \"z\": \"629\"}"
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wp] }
+  unless v.exitCode == 0 do throw <| IO.userError s!"FAIL M2 BN254 wasm-validate: {v.stderr}"
+  let wtnsCalc ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wp, ip, tp] }
+  unless wtnsCalc.exitCode == 0 do throw <| IO.userError s!"FAIL M2 BN254 wtns calculate: {wtnsCalc.stderr}"
+  let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", rp, tp] }
+  unless chk.exitCode == 0 && hasSubstr chk.stdout "WITNESS IS CORRECT" do
+    throw <| IO.userError s!"FAIL M2 BN254 wtns check: {chk.stdout}{chk.stderr}"
+  IO.println "OK: M2 absorbing defining rows ((a*b+5)*(c*d+7)===z) pass wasm-validate + snarkjs wtns check on BN254") : IO Unit)
+
 end TestR1CSSoundness

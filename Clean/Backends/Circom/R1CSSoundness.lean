@@ -542,22 +542,243 @@ theorem prepareCircuitPlanFromFlat_valid {caller : String} {fieldPrime numInputs
           simp only [signalOfVar, hsome, pure, Except.pure, Except.ok.injEq]
           omega
 
-/-! ## Flattening equations, monotonicity, and soundness -/
+/-! ## Symbolic product absorption semantics, monotonicity, and soundness -/
+
+/-- Evaluate a list of product terms `Σ cᵢ · (⟨aᵢ, w⟩ · ⟨bᵢ, w⟩)`. -/
+def evalProds (w : ℕ → F) (ps : List (F × LinComb F × LinComb F)) : F :=
+  (ps.map fun (c, a, b) => c * (evalLC w a * evalLC w b)).sum
+
+/-- Evaluate a `SymResult` as `⟨s.lin, w⟩ + evalProds w s.prods`. -/
+def evalSym (w : ℕ → F) (s : SymResult F) : F :=
+  evalLC w s.lin + evalProds w s.prods
+
+@[simp] theorem evalProds_nil (w : ℕ → F) : evalProds w [] = 0 := rfl
+
+@[simp] theorem evalProds_cons (w : ℕ → F) (p : F × LinComb F × LinComb F)
+    (ps : List (F × LinComb F × LinComb F)) :
+    evalProds w (p :: ps) = p.1 * (evalLC w p.2.1 * evalLC w p.2.2) + evalProds w ps := by
+  simp [evalProds]
+
+@[simp] theorem evalProds_append (w : ℕ → F) (p1 p2 : List (F × LinComb F × LinComb F)) :
+    evalProds w (p1 ++ p2) = evalProds w p1 + evalProds w p2 := by
+  simp [evalProds, List.map_append, List.sum_append]
+
+theorem evalProds_normProds (w : ℕ → F) (ps : List (F × LinComb F × LinComb F)) :
+    evalProds w (normProds ps) = evalProds w ps := by
+  induction ps with
+  | nil => rfl
+  | cons hd tl ih =>
+    obtain ⟨c, a, b⟩ := hd
+    unfold normProds at ih ⊢
+    simp only [List.filter_cons, decide_eq_true_eq]
+    split_ifs with h
+    · rw [evalProds_cons, evalProds_cons, ih]
+    · have hc0 : c = 0 := Classical.not_not.mp h
+      rw [ih, evalProds_cons, hc0]
+      ring
+
+theorem evalProds_scale (w : ℕ → F) (k : F) (ps : List (F × LinComb F × LinComb F)) :
+    evalProds w (ps.map fun (c, x, y) => (k * c, x, y)) = k * evalProds w ps := by
+  induction ps with
+  | nil => simp
+  | cons hd tl ih =>
+    obtain ⟨c, a, b⟩ := hd
+    simp only [List.map_cons, evalProds_cons, ih]
+    ring
+
+theorem constOf?_eq_some {lc : LinComb F} {k : F} {w : ℕ → F} (h0 : w 0 = 1)
+    (h : constOf? lc = some k) : evalLC w lc = k := by
+  unfold constOf? at h
+  match lc with
+  | [] =>
+    simp only [Option.some.injEq] at h
+    subst h; rfl
+  | [(0, c)] =>
+    simp only [Option.some.injEq] at h
+    subst h
+    simp [h0]
+  | [(_ + 1, _)] => simp at h
+  | _ :: _ :: _ => simp at h
+
+theorem symConst?_eq_some {s : SymResult F} {k : F} {w : ℕ → F} (h0 : w 0 = 1)
+    (h : symConst? s = some k) : evalSym w s = k := by
+  unfold symConst? at h
+  split_ifs at h with hempty
+  have hnil : s.prods = [] := List.isEmpty_iff.mp hempty
+  simp only [evalSym, hnil, evalProds_nil, add_zero]
+  exact constOf?_eq_some h0 h
+
+theorem holds_prodRow (w : ℕ → F) (c : F) (a b lin : LinComb F) :
+    Constraint.Holds w (prodRow c a b lin) ↔ evalLC w lin + c * (evalLC w a * evalLC w b) = 0 := by
+  unfold prodRow
+  split_ifs with h1 h2
+  · subst h1
+    simp only [Constraint.Holds, evalLC_scaleLinComb]
+    constructor <;> intro h <;> linear_combination h
+  · subst h2
+    simp only [Constraint.Holds]
+    constructor <;> intro h <;> linear_combination -h
+  · simp only [Constraint.Holds, evalLC_scaleLinComb]
+    constructor <;> intro h <;> linear_combination h
+
+theorem holds_defRow (w : ℕ → F) (c : F) (a b : LinComb F) (k : ℕ) :
+    Constraint.Holds w (defRow c a b k) ↔ c * (evalLC w a * evalLC w b) = w k := by
+  simp only [defRow, Constraint.Holds, evalLC_scaleLinComb, evalLC_cons, evalLC_nil,
+    one_mul, add_zero, mul_assoc]
+
+theorem holds_absorbingDefRow (w : ℕ → F) (c : F) (a b lin : LinComb F) (k : ℕ) :
+    Constraint.Holds w (absorbingDefRow c a b lin k) ↔
+      w k = evalLC w lin + c * (evalLC w a * evalLC w b) := by
+  simp only [absorbingDefRow, Constraint.Holds, evalLC_scaleLinComb, evalLC_addLinCombs,
+    evalLC_cons, evalLC_nil, one_mul, add_zero]
+  constructor <;> intro h <;> linear_combination -h
 
 omit [FiniteField F] in
-theorem isConstant_eq_true {lc : List (ℕ × F)} (h : isConstant lc = true) : ∃ c, lc = [(0, c)] := by
-  match lc, h with
-  | [(0, c)], _ => exact ⟨c, rfl⟩
-  | [], h => simp [isConstant] at h
-  | [(n + 1, _)], h => simp [isConstant] at h
-  | _ :: _ :: _, h => simp [isConstant] at h
+theorem splitLastCons_eq {α : Type} :
+    ∀ (x : α) (xs : List α),
+      (splitLastCons x xs).1 ++ [(splitLastCons x xs).2] = x :: xs
+  | x, [] => rfl
+  | x, y :: rest => by
+    simp only [splitLastCons, List.cons_append, List.cons.injEq, true_and]
+    exact splitLastCons_eq y rest
 
-theorem flattenExpr_constraints_mono (vm : VarMap) :
-    ∀ (e : Expression F) (st st' : FlattenState F) (lc : List (ℕ × F)),
-      flattenExpr vm e st = .ok (lc, st') →
+theorem addRow_nextSignal (row : Constraint F) (st : FlattenState F) :
+    (addRow row st).nextSignal = st.nextSignal := by
+  rcases row with ⟨a, b, c⟩
+  unfold addRow
+  dsimp only
+  cases ha : constOf? a with
+  | none => rfl
+  | some va =>
+    cases hb : constOf? b with
+    | none => rfl
+    | some vb =>
+      cases hc : constOf? c with
+      | none => rfl
+      | some vc => dsimp only; split_ifs <;> rfl
+
+theorem addRow_constraints_mono (row : Constraint F) (st : FlattenState F) :
+    ∀ c ∈ st.constraints, c ∈ (addRow row st).constraints := by
+  intro c hc
+  rcases row with ⟨a, b, d⟩
+  unfold addRow
+  dsimp only
+  cases ha : constOf? a with
+  | none => exact List.mem_cons_of_mem _ hc
+  | some va =>
+    cases hb : constOf? b with
+    | none => exact List.mem_cons_of_mem _ hc
+    | some vb =>
+      cases hd : constOf? d with
+      | none => exact List.mem_cons_of_mem _ hc
+      | some vd =>
+        dsimp only
+        split_ifs
+        · exact hc
+        · exact List.mem_cons_of_mem _ hc
+
+/-- `addRow` preserves constraint satisfaction identically (both tautology dropping and
+canonical `unsatRow` folding preserve truth under any witness with `w 0 = 1`). -/
+theorem holds_addRow_iff {w : ℕ → F} (h0 : w 0 = 1) (row : Constraint F) (st : FlattenState F) :
+    (∀ c ∈ (addRow row st).constraints, Constraint.Holds w c) ↔
+      Constraint.Holds w row ∧ ∀ c ∈ st.constraints, Constraint.Holds w c := by
+  rcases row with ⟨a, b, d⟩
+  unfold addRow
+  cases ha : constOf? a with
+  | none =>
+    simp only [ha, List.mem_cons, forall_eq_or_imp]
+  | some va =>
+    cases hb : constOf? b with
+    | none => simp only [ha, hb, List.mem_cons, forall_eq_or_imp]
+    | some vb =>
+      cases hd : constOf? d with
+      | none => simp only [ha, hb, hd, List.mem_cons, forall_eq_or_imp]
+      | some vd =>
+        simp only [ha, hb, hd]
+        have eva : evalLC w a = va := constOf?_eq_some h0 ha
+        have evb : evalLC w b = vb := constOf?_eq_some h0 hb
+        have evd : evalLC w d = vd := constOf?_eq_some h0 hd
+        split_ifs with heq
+        · simp only [Constraint.Holds, eva, evb, evd, heq, true_and]
+        · simp only [List.mem_cons, forall_eq_or_imp, unsatRow, Constraint.Holds,
+            evalLC_nil, evalLC_cons, h0, mul_one, add_zero, zero_mul, eva, evb, evd]
+          have h01 : (0 : F) ≠ 1 := zero_ne_one
+          constructor
+          · rintro ⟨hfalse, _⟩; exact absurd hfalse h01
+          · rintro ⟨hfalse, _⟩; exact absurd hfalse heq
+
+theorem prodDefRows_mono :
+    ∀ (ps : List (F × LinComb F × LinComb F)) (st : FlattenState F),
+      st.nextSignal ≤ (prodDefRows ps st).2.nextSignal ∧
+      ∀ c ∈ st.constraints, c ∈ (prodDefRows ps st).2.constraints
+  | [], st => ⟨Nat.le_refl _, fun _ hc => hc⟩
+  | (c, a, b) :: ps, st => by
+    simp only [prodDefRows]
+    set st1 : FlattenState F :=
+      { nextSignal := st.nextSignal + 1, constraints := defRow c a b st.nextSignal :: st.constraints }
+    have ih := prodDefRows_mono ps st1
+    exact ⟨Nat.le_trans (Nat.le_succ _) ih.1, fun con hcon => ih.2 con (List.mem_cons_of_mem _ hcon)⟩
+
+theorem prodDefRows_eval {w : ℕ → F} :
+    ∀ (ps : List (F × LinComb F × LinComb F)) (st : FlattenState F),
+      (∀ c ∈ (prodDefRows ps st).2.constraints, Constraint.Holds w c) →
+      evalLC w (prodDefRows ps st).1 = evalProds w ps
+  | [], _, _ => rfl
+  | (c, a, b) :: ps, st, hh => by
+    simp only [prodDefRows] at hh ⊢
+    set st' : FlattenState F :=
+      { nextSignal := st.nextSignal + 1, constraints := defRow c a b st.nextSignal :: st.constraints }
+    have hrow : Constraint.Holds w (defRow c a b st.nextSignal) :=
+      hh _ ((prodDefRows_mono ps st').2 _ (List.mem_cons_self ..))
+    rw [holds_defRow] at hrow
+    have ih := prodDefRows_eval ps st' hh
+    rw [evalLC_cons, one_mul, evalProds_cons, ih, hrow]
+
+theorem symOperand_mono (s : SymResult F) (st : FlattenState F) :
+    st.nextSignal ≤ (symOperand s st).2.nextSignal ∧
+    ∀ c ∈ st.constraints, c ∈ (symOperand s st).2.constraints := by
+  unfold symOperand
+  cases hp : s.prods with
+  | nil => exact ⟨Nat.le_refl _, fun _ hc => hc⟩
+  | cons p ps =>
+    dsimp only
+    have hpd := prodDefRows_mono (splitLastCons p ps).1 st
+    exact ⟨Nat.le_trans hpd.1 (Nat.le_succ _), fun c hc => List.mem_cons_of_mem _ (hpd.2 c hc)⟩
+
+theorem symOperand_eval {w : ℕ → F} (s : SymResult F) (st : FlattenState F)
+    (hh : ∀ c ∈ (symOperand s st).2.constraints, Constraint.Holds w c) :
+    evalLC w (symOperand s st).1 = evalSym w s := by
+  unfold symOperand at hh ⊢
+  cases hp : s.prods with
+  | nil => simp [evalSym, hp]
+  | cons p ps =>
+    cases hsp : splitLastCons p ps with
+    | mk init last =>
+      rcases last with ⟨c, a, b⟩
+      simp only [hp, hsp] at hh ⊢
+      set r := prodDefRows init st
+      have hrow : Constraint.Holds w
+          (absorbingDefRow c a b (addLinCombs s.lin r.1) r.2.nextSignal) :=
+        hh _ (List.mem_cons_self ..)
+      have hsub : ∀ con ∈ r.2.constraints, Constraint.Holds w con :=
+        fun con hcon => hh con (List.mem_cons_of_mem _ hcon)
+      have hpd := prodDefRows_eval init st hsub
+      rw [holds_absorbingDefRow, evalLC_addLinCombs, hpd] at hrow
+      have hsplit : p :: ps = init ++ [(c, a, b)] := by
+        have := splitLastCons_eq p ps
+        rw [hsp] at this
+        exact this.symm
+      simp only [evalLC_cons, evalLC_nil, one_mul, add_zero, evalSym, hp, hsplit,
+        evalProds_append, evalProds_cons, evalProds_nil, add_zero]
+      rw [hrow]
+      ring
+
+theorem symExpr_mono (vm : VarMap) :
+    ∀ (e : Expression F) (st st' : FlattenState F) (s : SymResult F),
+      symExpr vm e st = .ok (s, st') →
       st.nextSignal ≤ st'.nextSignal ∧ ∀ c ∈ st.constraints, c ∈ st'.constraints
-  | var i, st, st', lc, h => by
-    unfold flattenExpr at h
+  | var i, st, st', s, h => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
     cases hs : signalOfVar vm i.index with
     | error e => simp [hs] at h
@@ -565,135 +786,256 @@ theorem flattenExpr_constraints_mono (vm : VarMap) :
       simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨_, rfl⟩ := h
       exact ⟨Nat.le_refl _, fun _ hc => hc⟩
-  | Expression.const _, st, st', lc, h => by
-    simp only [flattenExpr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  | Expression.const _, st, st', s, h => by
+    simp only [symExpr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨_, rfl⟩ := h
     exact ⟨Nat.le_refl _, fun _ hc => hc⟩
-  | add a b, st, st', lc, h => by
-    unfold flattenExpr at h
+  | add a b, st, st', s, h => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
-    cases ha : flattenExpr vm a st with
+    cases ha : symExpr vm a st with
     | error e => simp [ha] at h
     | ok ra =>
-      obtain ⟨la, st1⟩ := ra
+      obtain ⟨sa, st1⟩ := ra
       simp only [ha] at h
-      cases hb : flattenExpr vm b st1 with
+      cases hb : symExpr vm b st1 with
       | error e => simp [hb] at h
       | ok rb =>
-        obtain ⟨lb, st2⟩ := rb
+        obtain ⟨sb, st2⟩ := rb
         simp only [hb, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨_, rfl⟩ := h
-        have h1 := flattenExpr_constraints_mono vm a st st1 la ha
-        have h2 := flattenExpr_constraints_mono vm b st1 st2 lb hb
+        have h1 := symExpr_mono vm a st st1 sa ha
+        have h2 := symExpr_mono vm b st1 st2 sb hb
         exact ⟨Nat.le_trans h1.1 h2.1, fun c hc => h2.2 c (h1.2 c hc)⟩
-  | mul a b, st, st', lc, h => by
-    unfold flattenExpr at h
+  | mul a b, st, st', s, h => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
-    cases ha : flattenExpr vm a st with
+    cases ha : symExpr vm a st with
     | error e => simp [ha] at h
     | ok ra =>
-      obtain ⟨la, st1⟩ := ra
+      obtain ⟨sa, st1⟩ := ra
       simp only [ha] at h
-      cases hb : flattenExpr vm b st1 with
+      cases hb : symExpr vm b st1 with
       | error e => simp [hb] at h
       | ok rb =>
-        obtain ⟨lb, st2⟩ := rb
+        obtain ⟨sb, st2⟩ := rb
         simp only [hb] at h
-        have h1 := flattenExpr_constraints_mono vm a st st1 la ha
-        have h2 := flattenExpr_constraints_mono vm b st1 st2 lb hb
-        split_ifs at h with hca hcb
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨_, rfl⟩ := h
-          exact ⟨Nat.le_trans h1.1 h2.1, fun c hc => h2.2 c (h1.2 c hc)⟩
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨_, rfl⟩ := h
-          exact ⟨Nat.le_trans h1.1 h2.1, fun c hc => h2.2 c (h1.2 c hc)⟩
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨_, rfl⟩ := h
-          exact ⟨Nat.le_trans (Nat.le_trans h1.1 h2.1) (Nat.le_succ _),
-            fun c hc => List.mem_cons_of_mem _ (h2.2 c (h1.2 c hc))⟩
+        have h1 := symExpr_mono vm a st st1 sa ha
+        have h2 := symExpr_mono vm b st1 st2 sb hb
+        cases hca : symConst? sa with
+        | some ca =>
+          simp only [hca] at h
+          split_ifs at h <;>
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨_, rfl⟩ := h
+            exact ⟨Nat.le_trans h1.1 h2.1, fun c hc => h2.2 c (h1.2 c hc)⟩
+        | none =>
+          cases hcb : symConst? sb with
+          | some cb =>
+            simp only [hca, hcb] at h
+            split_ifs at h <;>
+            · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨_, rfl⟩ := h
+              exact ⟨Nat.le_trans h1.1 h2.1, fun c hc => h2.2 c (h1.2 c hc)⟩
+          | none =>
+            simp only [hca, hcb, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨_, rfl⟩ := h
+            have h3 := symOperand_mono sa st2
+            have h4 := symOperand_mono sb (symOperand sa st2).2
+            exact ⟨Nat.le_trans h1.1 (Nat.le_trans h2.1 (Nat.le_trans h3.1 h4.1)),
+              fun c hc => h4.2 c (h3.2 c (h2.2 c (h1.2 c hc)))⟩
 
-/-- If the constraints produced while flattening `e` hold under `w`, the resulting linear
-combination evaluates to `e` under `envOfWitness vm w`. -/
-theorem flattenExpr_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
-    ∀ (e : Expression F) (st st' : FlattenState F) (lc : List (ℕ × F)),
-      flattenExpr vm e st = .ok (lc, st') →
+theorem symExpr_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
+    ∀ (e : Expression F) (st st' : FlattenState F) (s : SymResult F),
+      symExpr vm e st = .ok (s, st') →
       (∀ c ∈ st'.constraints, Constraint.Holds w c) →
-      evalLC w lc = Expression.eval (envOfWitness vm w) e
-  | var i, st, st', lc, h, _ => by
-    unfold flattenExpr at h
+      evalSym w s = Expression.eval (envOfWitness vm w) e
+  | var i, st, st', s, h, _ => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
     cases hs : signalOfVar vm i.index with
     | error e => simp [hs] at h
     | ok sig =>
       simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, _⟩ := h
-      rw [evalLC_cons, evalLC_nil, one_mul, add_zero]
+      simp only [evalSym, evalLC_cons, evalLC_nil, one_mul, add_zero, evalProds_nil, Expression.eval]
       exact (envOfWitness_get_of_signalOfVar hs).symm
-  | Expression.const k, st, st', lc, h, _ => by
-    simp only [flattenExpr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  | Expression.const k, st, st', s, h, _ => by
+    simp only [symExpr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, _⟩ := h
-    simp [Expression.eval, h0]
-  | add a b, st, st', lc, h, hh => by
-    unfold flattenExpr at h
+    split_ifs with hk
+    · subst hk; simp [evalSym, Expression.eval]
+    · simp [evalSym, Expression.eval, h0]
+  | add a b, st, st', s, h, hh => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
-    cases ha : flattenExpr vm a st with
+    cases ha : symExpr vm a st with
     | error e => simp [ha] at h
     | ok ra =>
-      obtain ⟨la, st1⟩ := ra
+      obtain ⟨sa, st1⟩ := ra
       simp only [ha] at h
-      cases hb : flattenExpr vm b st1 with
+      cases hb : symExpr vm b st1 with
       | error e => simp [hb] at h
       | ok rb =>
-        obtain ⟨lb, st2⟩ := rb
+        obtain ⟨sb, st2⟩ := rb
         simp only [hb, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        have hmono := (flattenExpr_constraints_mono vm b st1 st2 lb hb).2
-        have eva := flattenExpr_eval vm h0 a st st1 la ha (fun c hc => hh c (hmono c hc))
-        have evb := flattenExpr_eval vm h0 b st1 st2 lb hb hh
-        rw [evalLC_addLinCombs, eva, evb]
-        rfl
-  | mul a b, st, st', lc, h, hh => by
-    unfold flattenExpr at h
+        have hmono := (symExpr_mono vm b st1 st2 sb hb).2
+        have eva := symExpr_eval vm h0 a st st1 sa ha (fun c hc => hh c (hmono c hc))
+        have evb := symExpr_eval vm h0 b st1 st2 sb hb hh
+        simp only [evalSym, evalLC_addLinCombs, evalProds_normProds, evalProds_append, Expression.eval]
+        rw [← eva, ← evb]
+        simp only [evalSym]
+        ring
+  | mul a b, st, st', s, h, hh => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
-    cases ha : flattenExpr vm a st with
+    cases ha : symExpr vm a st with
     | error e => simp [ha] at h
     | ok ra =>
-      obtain ⟨la, st1⟩ := ra
+      obtain ⟨sa, st1⟩ := ra
       simp only [ha] at h
-      cases hb : flattenExpr vm b st1 with
+      cases hb : symExpr vm b st1 with
       | error e => simp [hb] at h
       | ok rb =>
-        obtain ⟨lb, st2⟩ := rb
+        obtain ⟨sb, st2⟩ := rb
         simp only [hb] at h
-        have hmono := (flattenExpr_constraints_mono vm b st1 st2 lb hb).2
-        split_ifs at h with hca hcb
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          have eva := flattenExpr_eval vm h0 a st st1 la ha (fun c hc => hh c (hmono c hc))
-          have evb := flattenExpr_eval vm h0 b st1 st2 lb hb hh
-          obtain ⟨k, rfl⟩ := isConstant_eq_true hca
-          rw [evalLC_scaleLinComb, evb]
-          simp only [evalLC_cons, evalLC_nil, h0, mul_one, add_zero] at eva
-          simp [Expression.eval, ← eva]
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          have eva := flattenExpr_eval vm h0 a st st1 la ha (fun c hc => hh c (hmono c hc))
-          have evb := flattenExpr_eval vm h0 b st1 st2 lb hb hh
-          obtain ⟨k, rfl⟩ := isConstant_eq_true hcb
-          rw [evalLC_scaleLinComb, eva]
-          simp only [evalLC_cons, evalLC_nil, h0, mul_one, add_zero] at evb
-          simp [Expression.eval, ← evb, mul_comm]
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          have hrow := hh _ (List.mem_cons_self ..)
-          have hrest : ∀ c ∈ st2.constraints, Constraint.Holds w c :=
-            fun c hc => hh c (List.mem_cons_of_mem _ hc)
-          have eva := flattenExpr_eval vm h0 a st st1 la ha (fun c hc => hrest c (hmono c hc))
-          have evb := flattenExpr_eval vm h0 b st1 st2 lb hb hrest
-          simp only [Constraint.Holds, evalLC_cons, evalLC_nil, one_mul, add_zero] at hrow
-          simp only [evalLC_cons, evalLC_nil, one_mul, add_zero, Expression.eval]
-          rw [← hrow, eva, evb]
+        have hmonoB := (symExpr_mono vm b st1 st2 sb hb).2
+        cases hca : symConst? sa with
+        | some ca =>
+          simp only [hca] at h
+          split_ifs at h with h0a
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            have eva := symExpr_eval vm h0 a st st1 sa ha (fun c hc => hh c (hmonoB c hc))
+            have hka := symConst?_eq_some h0 hca
+            rw [h0a] at hka
+            simp only [Expression.eval, ← eva, hka, zero_mul]
+            simp [evalSym]
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            have eva := symExpr_eval vm h0 a st st1 sa ha (fun c hc => hh c (hmonoB c hc))
+            have evb := symExpr_eval vm h0 b st1 st2 sb hb hh
+            have hka := symConst?_eq_some h0 hca
+            simp only [Expression.eval, ← eva, ← evb, hka]
+            simp only [evalSym, evalLC_scaleLinComb, evalProds_normProds, evalProds_scale]
+            ring
+        | none =>
+          cases hcb : symConst? sb with
+          | some cb =>
+            simp only [hca, hcb] at h
+            split_ifs at h with h0b
+            · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have evb := symExpr_eval vm h0 b st1 st2 sb hb hh
+              have hkb := symConst?_eq_some h0 hcb
+              rw [h0b] at hkb
+              simp only [Expression.eval, ← evb, hkb, mul_zero]
+              simp [evalSym]
+            · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have eva := symExpr_eval vm h0 a st st1 sa ha (fun c hc => hh c (hmonoB c hc))
+              have evb := symExpr_eval vm h0 b st1 st2 sb hb hh
+              have hkb := symConst?_eq_some h0 hcb
+              simp only [Expression.eval, ← eva, ← evb, hkb]
+              simp only [evalSym, evalLC_scaleLinComb, evalProds_normProds, evalProds_scale]
+              ring
+          | none =>
+            simp only [hca, hcb, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            set opA := symOperand sa st2
+            set opB := symOperand sb opA.2
+            have hmonoOpA := (symOperand_mono sa st2).2
+            have hmonoOpB := (symOperand_mono sb opA.2).2
+            have hhA : ∀ c ∈ opA.2.constraints, Constraint.Holds w c :=
+              fun c hc => hh c (hmonoOpB c hc)
+            have hh2 : ∀ c ∈ st2.constraints, Constraint.Holds w c :=
+              fun c hc => hhA c (hmonoOpA c hc)
+            have eva := symExpr_eval vm h0 a st st1 sa ha (fun c hc => hh2 c (hmonoB c hc))
+            have evb := symExpr_eval vm h0 b st1 st2 sb hb hh2
+            have evOpA := symOperand_eval sa st2 hhA
+            have evOpB := symOperand_eval sb opA.2 hh
+            simp only [evalSym, evalLC_nil, evalProds_cons, evalProds_nil, zero_add, add_zero,
+              one_mul, Expression.eval]
+            rw [evOpA, evOpB, eva, evb]
+
+theorem lowerAssert_mono (vm : VarMap) (e : Expression F) (st st' : FlattenState F)
+    (h : lowerAssert vm e st = .ok st') :
+    st.nextSignal ≤ st'.nextSignal ∧ ∀ c ∈ st.constraints, c ∈ st'.constraints := by
+  unfold lowerAssert at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hs : symExpr vm e st with
+  | error err => simp [hs] at h
+  | ok r =>
+    obtain ⟨s, st1⟩ := r
+    simp only [hs] at h
+    have h1 := symExpr_mono vm e st st1 s hs
+    cases hp : s.prods with
+    | nil =>
+      simp only [hp, Except.ok.injEq] at h
+      subst h
+      exact ⟨by rw [addRow_nextSignal]; exact h1.1,
+        fun c hc => addRow_constraints_mono _ _ c (h1.2 c hc)⟩
+    | cons p ps =>
+      cases ps with
+      | nil =>
+        simp only [hp, Except.ok.injEq] at h
+        subst h
+        exact ⟨by rw [addRow_nextSignal]; exact h1.1,
+          fun c hc => addRow_constraints_mono _ _ c (h1.2 c hc)⟩
+      | cons p2 ps' =>
+        simp only [hp, Except.ok.injEq] at h
+        subst h
+        have h2 := prodDefRows_mono (splitLastCons p (p2 :: ps')).1 st1
+        exact ⟨by rw [addRow_nextSignal]; exact Nat.le_trans h1.1 h2.1,
+          fun c hc => addRow_constraints_mono _ _ c (h2.2 c (h1.2 c hc))⟩
+
+theorem lowerAssert_sound (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1)
+    (e : Expression F) (st st' : FlattenState F)
+    (h : lowerAssert vm e st = .ok st')
+    (hh : ∀ c ∈ st'.constraints, Constraint.Holds w c) :
+    Expression.eval (envOfWitness vm w) e = 0 := by
+  unfold lowerAssert at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hs : symExpr vm e st with
+  | error err => simp [hs] at h
+  | ok r =>
+    obtain ⟨s, st1⟩ := r
+    simp only [hs] at h
+    cases hp : s.prods with
+    | nil =>
+      simp only [hp, Except.ok.injEq] at h
+      subst h
+      obtain ⟨hrow, hsub⟩ := (holds_addRow_iff h0 _ st1).mp hh
+      have ev := symExpr_eval vm h0 e st st1 s hs hsub
+      rw [← ev]
+      simp only [evalSym, hp, evalProds_nil, add_zero]
+      simp only [Constraint.Holds, evalLC_cons, evalLC_nil, h0, mul_one, add_zero] at hrow
+      exact hrow
+    | cons p ps =>
+      cases ps with
+      | nil =>
+        simp only [hp, Except.ok.injEq] at h
+        subst h
+        obtain ⟨hrow, hsub⟩ := (holds_addRow_iff h0 _ st1).mp hh
+        have ev := symExpr_eval vm h0 e st st1 s hs hsub
+        rw [← ev, evalSym, hp, evalProds_cons, evalProds_nil, add_zero]
+        exact (holds_prodRow w p.1 p.2.1 p.2.2 s.lin).mp hrow
+      | cons p2 ps' =>
+        simp only [hp, Except.ok.injEq] at h
+        subst h
+        set sp := splitLastCons p (p2 :: ps')
+        set pd := prodDefRows sp.1 st1
+        obtain ⟨hrow, hsub⟩ := (holds_addRow_iff h0 _ pd.2).mp hh
+        have hsub1 : ∀ c ∈ st1.constraints, Constraint.Holds w c :=
+          fun c hc => hsub c ((prodDefRows_mono sp.1 st1).2 c hc)
+        have ev := symExpr_eval vm h0 e st st1 s hs hsub1
+        have hpd := prodDefRows_eval sp.1 st1 hsub
+        have hpr := (holds_prodRow w sp.2.1 sp.2.2.1 sp.2.2.2 (addLinCombs s.lin pd.1)).mp hrow
+        rw [evalLC_addLinCombs, hpd] at hpr
+        have hsplit : p :: p2 :: ps' = sp.1 ++ [sp.2] := (splitLastCons_eq p (p2 :: ps')).symm
+        rw [← ev, evalSym, hp, hsplit, evalProds_append, evalProds_cons, evalProds_nil, add_zero]
+        linear_combination hpr
 
 theorem processOps_ok_mono (vm : VarMap) :
     ∀ (ops : List (FlatOperation F)) (st : FlattenState F) (cs : List (Constraint F)) (n : ℕ),
@@ -706,15 +1048,13 @@ theorem processOps_ok_mono (vm : VarMap) :
   | .witness _ _ :: rest, st, cs, n, h, c, hc =>
     processOps_ok_mono vm rest st cs n h c hc
   | .assert e :: rest, st, cs, n, h, c, hc => by
-    unfold processOps lowerAssert at h
-    simp only [bind, Except.bind, pure, Except.pure] at h
-    cases hf : flattenExpr vm e st with
-    | error err => simp [hf] at h
-    | ok r =>
-      obtain ⟨lc, st1⟩ := r
-      simp only [hf] at h
-      exact processOps_ok_mono vm rest _ cs n h c
-        (List.mem_cons_of_mem _ ((flattenExpr_constraints_mono vm e st st1 lc hf).2 c hc))
+    unfold processOps at h
+    simp only [bind, Except.bind] at h
+    cases hl : lowerAssert vm e st with
+    | error err => simp [hl] at h
+    | ok st1 =>
+      simp only [hl] at h
+      exact processOps_ok_mono vm rest st1 cs n h c ((lowerAssert_mono vm e st st1 hl).2 c hc)
   | .lookup _ :: _, _, _, _, h, _, _ => by simp [processOps] at h
   | .interact _ :: _, _, _, _, h, _, _ => by simp [processOps] at h
 
@@ -730,24 +1070,19 @@ theorem processOps_sound (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
     simp only [FlatOperation.constraints, FlatOperation.lookups, FlatOperation.interactions]
     exact ih
   | .assert e :: rest, st, cs, n, h, hh => by
-    unfold processOps lowerAssert at h
-    simp only [bind, Except.bind, pure, Except.pure] at h
-    cases hf : flattenExpr vm e st with
-    | error err => simp [hf] at h
-    | ok r =>
-      obtain ⟨lc, st1⟩ := r
-      simp only [hf] at h
-      have ih := processOps_sound vm h0 rest _ cs n h hh
+    unfold processOps at h
+    simp only [bind, Except.bind] at h
+    cases hl : lowerAssert vm e st with
+    | error err => simp [hl] at h
+    | ok st1 =>
+      simp only [hl] at h
+      have ih := processOps_sound vm h0 rest st1 cs n h hh
       refine ⟨fun e' he' => ?_, ?_, ?_⟩
       · simp only [FlatOperation.constraints, List.mem_cons] at he'
         rcases he' with rfl | he'
-        · have hrow : Constraint.Holds w (lc, [(0, (1 : F))], []) :=
-            hh _ (processOps_ok_mono vm rest _ cs n h _ (List.mem_cons_self ..))
-          have hsub : ∀ c ∈ st1.constraints, Constraint.Holds w c :=
-            fun c hc => hh c (processOps_ok_mono vm rest _ cs n h c (List.mem_cons_of_mem _ hc))
-          rw [← flattenExpr_eval vm h0 e' st st1 lc hf hsub]
-          simp only [Constraint.Holds, evalLC_cons, evalLC_nil, h0, mul_one, add_zero] at hrow
-          exact hrow
+        · have hsub : ∀ c ∈ st1.constraints, Constraint.Holds w c :=
+            fun c hc => hh c (processOps_ok_mono vm rest st1 cs n h c hc)
+          exact lowerAssert_sound vm h0 e' st st1 hl hsub
         · exact ih.1 e' he'
       · simp only [FlatOperation.lookups]
         exact ih.2.1
@@ -772,8 +1107,9 @@ theorem compileConstraintsFromPlan_sound {plan : CircuitPlan F} {cc : CompiledCo
     obtain ⟨allCs, nVars⟩ := r
     simp only [hp, Except.ok.injEq] at h
     subst h
-    obtain ⟨hc, hl, hi⟩ := processOps_sound plan.vm hw.1 plan.flatOps _ allCs nVars hp
-      (fun c hc => hw.2 c (List.mem_reverse.mpr hc))
+    have hwRaw : Sat w allCs.reverse := (sat_dedupConstraints_iff w allCs.reverse).mp hw
+    obtain ⟨hc, hl, hi⟩ := processOps_sound plan.vm hwRaw.1 plan.flatOps _ allCs nVars hp
+      (fun c hc => hwRaw.2 c (List.mem_reverse.mpr hc))
     refine ⟨?_, hi⟩
     rw [FlatOperation.constraintsHoldFlat_iff_forall_mem]
     exact ⟨hc, by rw [hl]; simp⟩
@@ -823,143 +1159,466 @@ theorem holds_congr_below {bound : ℕ} {w w' : ℕ → F} {con : Constraint F}
   simp only [Constraint.Holds, evalLC_congr_below hb.1 h, evalLC_congr_below hb.2.1 h,
     evalLC_congr_below hb.2.2 h]
 
-theorem flattenExpr_complete (vm : VarMap) (env : Environment F) (base : ℕ)
+/-- Every signal index appearing in a list of product terms is strictly below `bound`. -/
+def ProdsBelow (bound : ℕ) (ps : List (F × LinComb F × LinComb F)) : Prop :=
+  ∀ c a b, (c, a, b) ∈ ps → LCBelow bound a ∧ LCBelow bound b
+
+/-- Every signal index appearing in a `SymResult` is strictly below `bound`. -/
+def SymBelow (bound : ℕ) (s : SymResult F) : Prop :=
+  LCBelow bound s.lin ∧ ProdsBelow bound s.prods
+
+omit [FiniteField F] in
+theorem prodsBelow_mono {m n : ℕ} (hmn : m ≤ n) {ps : List (F × LinComb F × LinComb F)}
+    (h : ProdsBelow m ps) : ProdsBelow n ps := fun c a b hab =>
+  ⟨lcBelow_mono hmn (h c a b hab).1, lcBelow_mono hmn (h c a b hab).2⟩
+
+omit [FiniteField F] in
+theorem symBelow_mono {m n : ℕ} (hmn : m ≤ n) {s : SymResult F} (h : SymBelow m s) :
+    SymBelow n s := ⟨lcBelow_mono hmn h.1, prodsBelow_mono hmn h.2⟩
+
+theorem prodsBelow_normProds {bound : ℕ} {ps : List (F × LinComb F × LinComb F)}
+    (h : ProdsBelow bound ps) : ProdsBelow bound (normProds ps) :=
+  fun c a b hab => h c a b (List.mem_filter.mp hab).1
+
+theorem evalProds_congr_below {bound : ℕ} {w w' : ℕ → F}
+    {ps : List (F × LinComb F × LinComb F)} (hb : ProdsBelow bound ps)
+    (h : ∀ i < bound, w i = w' i) : evalProds w ps = evalProds w' ps := by
+  induction ps with
+  | nil => rfl
+  | cons hd tl ih =>
+    obtain ⟨c, a, b⟩ := hd
+    have hhd := hb c a b (List.mem_cons_self ..)
+    rw [evalProds_cons, evalProds_cons, evalLC_congr_below hhd.1 h, evalLC_congr_below hhd.2 h,
+      ih (fun c' a' b' hm => hb c' a' b' (List.mem_cons_of_mem _ hm))]
+
+theorem evalSym_congr_below {bound : ℕ} {w w' : ℕ → F} {s : SymResult F}
+    (hb : SymBelow bound s) (h : ∀ i < bound, w i = w' i) :
+    evalSym w s = evalSym w' s := by
+  simp only [evalSym, evalLC_congr_below hb.1 h, evalProds_congr_below hb.2 h]
+
+theorem constraintBelow_prodRow {bound : ℕ} {c : F} {a b lin : LinComb F}
+    (ha : LCBelow bound a) (hb : LCBelow bound b) (hlin : LCBelow bound lin) :
+    ConstraintBelow bound (prodRow c a b lin) := by
+  unfold prodRow
+  split_ifs
+  · exact ⟨ha, hb, lcBelow_scaleLinComb hlin⟩
+  · exact ⟨ha, hb, hlin⟩
+  · exact ⟨lcBelow_scaleLinComb ha, hb, lcBelow_scaleLinComb hlin⟩
+
+theorem constraintBelow_addRow {bound : ℕ} (h1 : 1 ≤ bound) {row : Constraint F}
+    {st : FlattenState F} (hrow : ConstraintBelow bound row)
+    (hst : ∀ c ∈ st.constraints, ConstraintBelow bound c) :
+    ∀ c ∈ (addRow row st).constraints, ConstraintBelow bound c := by
+  have hcons : ∀ c ∈ row :: st.constraints, ConstraintBelow bound c := fun c hc => by
+    rcases List.mem_cons.mp hc with rfl | hc'
+    · exact hrow
+    · exact hst c hc'
+  rcases row with ⟨a, b, d⟩
+  unfold addRow
+  dsimp only
+  cases ha : constOf? a with
+  | none => exact hcons
+  | some va =>
+    cases hb : constOf? b with
+    | none => exact hcons
+    | some vb =>
+      cases hd : constOf? d with
+      | none => exact hcons
+      | some vd =>
+        dsimp only
+        split_ifs
+        · exact hst
+        · intro c hc
+          rcases List.mem_cons.mp hc with rfl | hc'
+          · refine ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h, ?_⟩
+            intro i k hi
+            simp only [List.mem_singleton, Prod.ext_iff] at hi
+            obtain ⟨rfl, _⟩ := hi
+            omega
+          · exact hst c hc'
+
+theorem prodDefRows_complete :
+    ∀ (ps : List (F × LinComb F × LinComb F)) (st : FlattenState F),
+      ProdsBelow st.nextSignal ps →
+      (∀ c ∈ st.constraints, ConstraintBelow st.nextSignal c) →
+      ∀ (w : ℕ → F),
+        (∀ c ∈ st.constraints, Constraint.Holds w c) →
+        LCBelow (prodDefRows ps st).2.nextSignal (prodDefRows ps st).1 ∧
+        (∀ c ∈ (prodDefRows ps st).2.constraints,
+          ConstraintBelow (prodDefRows ps st).2.nextSignal c) ∧
+        ∃ w' : ℕ → F,
+          (∀ i < st.nextSignal, w' i = w i) ∧
+          (∀ c ∈ (prodDefRows ps st).2.constraints, Constraint.Holds w' c) ∧
+          evalLC w' (prodDefRows ps st).1 = evalProds w ps
+  | [], st, _, hcb, w, hh => ⟨fun _ _ h => by simp [prodDefRows] at h, hcb, w, fun _ _ => rfl, hh, rfl⟩
+  | (c, a, b) :: ps, st, hpb, hcb, w, hh => by
+    simp only [prodDefRows]
+    set k := st.nextSignal
+    set st1 : FlattenState F := { nextSignal := k + 1, constraints := defRow c a b k :: st.constraints }
+    have hhd := hpb c a b (List.mem_cons_self ..)
+    have htl : ProdsBelow (k + 1) ps :=
+      prodsBelow_mono (Nat.le_succ k) (fun c' a' b' hm => hpb c' a' b' (List.mem_cons_of_mem _ hm))
+    have hkBelow : LCBelow (k + 1) [(k, (1 : F))] := fun j _ hj => by
+      simp only [List.mem_singleton, Prod.ext_iff] at hj
+      obtain ⟨rfl, _⟩ := hj; omega
+    have hcb1 : ∀ con ∈ st1.constraints, ConstraintBelow (k + 1) con := by
+      intro con hcon
+      rcases List.mem_cons.mp hcon with rfl | hcon'
+      · exact ⟨lcBelow_scaleLinComb (lcBelow_mono (Nat.le_succ k) hhd.1),
+          lcBelow_mono (Nat.le_succ k) hhd.2, hkBelow⟩
+      · exact constraintBelow_mono (Nat.le_succ k) (hcb con hcon')
+    let w1 : ℕ → F := fun i => if i = k then c * (evalLC w a * evalLC w b) else w i
+    have hag1 : ∀ i < k, w1 i = w i := fun i hi => by
+      simp only [w1, Nat.ne_of_lt hi, ↓reduceIte]
+    have hh1 : ∀ con ∈ st1.constraints, Constraint.Holds w1 con := by
+      intro con hcon
+      rcases List.mem_cons.mp hcon with rfl | hcon'
+      · rw [holds_defRow, evalLC_congr_below hhd.1 hag1, evalLC_congr_below hhd.2 hag1]
+        simp [w1]
+      · exact (holds_congr_below (hcb con hcon') hag1).mpr (hh con hcon')
+    obtain ⟨hlc2, hcb2, w2, hag2, hh2, ev2⟩ := prodDefRows_complete ps st1 htl hcb1 w1 hh1
+    have hmono := (prodDefRows_mono ps st1).1
+    refine ⟨?_, hcb2, w2, ?_, hh2, ?_⟩
+    · intro i coeff hi
+      rcases List.mem_cons.mp hi with hEq | htl'
+      · obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
+        exact Nat.lt_of_lt_of_le (Nat.lt_succ_self k) hmono
+      · exact hlc2 i coeff htl'
+    · intro i hi
+      exact (hag2 i (Nat.lt_succ_of_lt hi)).trans (hag1 i hi)
+    · rw [evalLC_cons, one_mul, hag2 k (Nat.lt_succ_self k), ev2, evalProds_cons]
+      have hpsCongr : evalProds w1 ps = evalProds w ps :=
+        evalProds_congr_below (fun c' a' b' hm => hpb c' a' b' (List.mem_cons_of_mem _ hm)) hag1
+      rw [hpsCongr]
+      simp [w1]
+
+theorem symOperand_complete (s : SymResult F) (st : FlattenState F)
+    (hsb : SymBelow st.nextSignal s)
+    (hcb : ∀ c ∈ st.constraints, ConstraintBelow st.nextSignal c)
+    (w : ℕ → F) (hh : ∀ c ∈ st.constraints, Constraint.Holds w c) :
+    LCBelow (symOperand s st).2.nextSignal (symOperand s st).1 ∧
+    (∀ c ∈ (symOperand s st).2.constraints,
+      ConstraintBelow (symOperand s st).2.nextSignal c) ∧
+    ∃ w' : ℕ → F,
+      (∀ i < st.nextSignal, w' i = w i) ∧
+      (∀ c ∈ (symOperand s st).2.constraints, Constraint.Holds w' c) ∧
+      evalLC w' (symOperand s st).1 = evalSym w s := by
+  unfold symOperand
+  cases hp : s.prods with
+  | nil =>
+    exact ⟨hsb.1, hcb, w, fun _ _ => rfl, hh, by simp [evalSym, hp]⟩
+  | cons p ps =>
+    dsimp only
+    set sp := splitLastCons p ps
+    have hsplit : p :: ps = sp.1 ++ [sp.2] := (splitLastCons_eq p ps).symm
+    have hpbInit : ProdsBelow st.nextSignal sp.1 := fun c' a' b' hm =>
+      hsb.2 c' a' b' (by rw [hp, hsplit]; exact List.mem_append_left _ hm)
+    have hpbLast : LCBelow st.nextSignal sp.2.2.1 ∧ LCBelow st.nextSignal sp.2.2.2 :=
+      hsb.2 sp.2.1 sp.2.2.1 sp.2.2.2 (by rw [hp, hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..))
+    obtain ⟨haccBelow, hcb1, w1, hag1, hh1, ev1⟩ := prodDefRows_complete sp.1 st hpbInit hcb w hh
+    set st1 := (prodDefRows sp.1 st).2
+    set acc := (prodDefRows sp.1 st).1
+    have hmono1 : st.nextSignal ≤ st1.nextSignal := (prodDefRows_mono sp.1 st).1
+    set k := st1.nextSignal
+    let w2 : ℕ → F := fun i =>
+      if i = k then evalLC w1 (addLinCombs s.lin acc) +
+        sp.2.1 * (evalLC w1 sp.2.2.1 * evalLC w1 sp.2.2.2)
+      else w1 i
+    have hag2 : ∀ i < k, w2 i = w1 i := fun i hi => by
+      simp only [w2, Nat.ne_of_lt hi, ↓reduceIte]
+    have hkBelow : LCBelow (k + 1) [(k, (1 : F))] := fun j _ hj => by
+      simp only [List.mem_singleton, Prod.ext_iff] at hj
+      obtain ⟨rfl, _⟩ := hj; omega
+    have hlinAcc : LCBelow k (addLinCombs s.lin acc) :=
+      lcBelow_addLinCombs (lcBelow_mono hmono1 hsb.1) haccBelow
+    have hlastA : LCBelow k sp.2.2.1 := lcBelow_mono hmono1 hpbLast.1
+    have hlastB : LCBelow k sp.2.2.2 := lcBelow_mono hmono1 hpbLast.2
+    refine ⟨hkBelow, ?_, w2, ?_, ?_, ?_⟩
+    · intro con hcon
+      rcases List.mem_cons.mp hcon with rfl | hcon'
+      · exact ⟨lcBelow_scaleLinComb (lcBelow_mono (Nat.le_succ k) hlastA),
+          lcBelow_mono (Nat.le_succ k) hlastB,
+          lcBelow_addLinCombs hkBelow (lcBelow_scaleLinComb (lcBelow_mono (Nat.le_succ k) hlinAcc))⟩
+      · exact constraintBelow_mono (Nat.le_succ k) (hcb1 con hcon')
+    · intro i hi
+      exact (hag2 i (Nat.lt_of_lt_of_le hi hmono1)).trans (hag1 i hi)
+    · intro con hcon
+      rcases List.mem_cons.mp hcon with rfl | hcon'
+      · rw [holds_absorbingDefRow, evalLC_congr_below hlinAcc hag2,
+          evalLC_congr_below hlastA hag2, evalLC_congr_below hlastB hag2]
+        simp [w2]
+      · exact (holds_congr_below (hcb1 con hcon') hag2).mpr (hh1 con hcon')
+    · simp only [evalLC_cons, evalLC_nil, one_mul, add_zero, w2, ↓reduceIte,
+        evalLC_addLinCombs, evalLC_congr_below hsb.1 hag1, ev1,
+        evalLC_congr_below hpbLast.1 hag1, evalLC_congr_below hpbLast.2 hag1,
+        evalSym, hp, hsplit, evalProds_append, evalProds_cons, evalProds_nil]
+      ring
+
+theorem symExpr_complete (vm : VarMap) (env : Environment F) (base : ℕ)
     (hbase : 1 ≤ base)
     (hsigLt : ∀ v sig, signalOfVar vm v = .ok sig → sig < base) :
-    ∀ (e : Expression F) (st st' : FlattenState F) (lc : List (ℕ × F)),
-      flattenExpr vm e st = .ok (lc, st') →
+    ∀ (e : Expression F) (st st' : FlattenState F) (s : SymResult F),
+      symExpr vm e st = .ok (s, st') →
       base ≤ st.nextSignal →
       (∀ c ∈ st.constraints, ConstraintBelow st.nextSignal c) →
       ∀ (w : ℕ → F),
         w 0 = 1 →
         (∀ v sig, signalOfVar vm v = .ok sig → w sig = env.get v) →
         (∀ c ∈ st.constraints, Constraint.Holds w c) →
-        LCBelow st'.nextSignal lc ∧
+        SymBelow st'.nextSignal s ∧
         (∀ c ∈ st'.constraints, ConstraintBelow st'.nextSignal c) ∧
         ∃ w' : ℕ → F,
           (∀ i < st.nextSignal, w' i = w i) ∧
           (∀ c ∈ st'.constraints, Constraint.Holds w' c) ∧
-          evalLC w' lc = Expression.eval env e
-  | var i, st, st', lc, h, hbaseSt, hcb, w, _, hvar, hhold => by
-    unfold flattenExpr at h
+          evalSym w' s = Expression.eval env e
+  | var i, st, st', s, h, hbaseSt, hcb, w, _, hvar, hhold => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
     cases hs : signalOfVar vm i.index with
     | error err => simp [hs] at h
     | ok sig =>
       simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨?_, hcb, w, fun _ _ => rfl, hhold, ?_⟩
+      refine ⟨⟨?_, fun _ _ _ hm => by simp at hm⟩, hcb, w, fun _ _ => rfl, hhold, ?_⟩
       · intro j c hj
         simp only [List.mem_singleton, Prod.ext_iff] at hj
         obtain ⟨rfl, _⟩ := hj
         exact Nat.lt_of_lt_of_le (hsigLt i.index j hs) hbaseSt
-      · simp [Expression.eval, hvar i.index sig hs]
-  | Expression.const k, st, st', lc, h, hbaseSt, hcb, w, h0, _, hhold => by
-    simp only [flattenExpr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      · simp [evalSym, Expression.eval, hvar i.index sig hs]
+  | Expression.const k, st, st', s, h, hbaseSt, hcb, w, h0, _, hhold => by
+    simp only [symExpr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨?_, hcb, w, fun _ _ => rfl, hhold, ?_⟩
-    · intro j c hj
-      simp only [List.mem_singleton, Prod.ext_iff] at hj
-      obtain ⟨rfl, _⟩ := hj
-      omega
-    · simp [Expression.eval, h0]
-  | add a b, st, st', lc, h, hbaseSt, hcb, w, h0, hvar, hhold => by
-    unfold flattenExpr at h
+    split_ifs with hk
+    · subst hk
+      exact ⟨⟨fun _ _ h => by simp at h, fun _ _ _ h => by simp at h⟩, hcb, w,
+        fun _ _ => rfl, hhold, by simp [evalSym, Expression.eval]⟩
+    · refine ⟨⟨?_, fun _ _ _ h => by simp at h⟩, hcb, w, fun _ _ => rfl, hhold, ?_⟩
+      · intro j c hj
+        simp only [List.mem_singleton, Prod.ext_iff] at hj
+        obtain ⟨rfl, _⟩ := hj
+        omega
+      · simp [evalSym, Expression.eval, h0]
+  | add a b, st, st', s, h, hbaseSt, hcb, w, h0, hvar, hhold => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
-    cases ha : flattenExpr vm a st with
+    cases ha : symExpr vm a st with
     | error err => simp [ha] at h
     | ok ra =>
-      obtain ⟨la, st1⟩ := ra
+      obtain ⟨sa, st1⟩ := ra
       simp only [ha] at h
-      cases hb : flattenExpr vm b st1 with
+      cases hb : symExpr vm b st1 with
       | error err => simp [hb] at h
       | ok rb =>
-        obtain ⟨lb, st2⟩ := rb
+        obtain ⟨sb, st2⟩ := rb
         simp only [hb, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        have hmonoA := (flattenExpr_constraints_mono vm a st st1 la ha).1
-        have hmonoB := (flattenExpr_constraints_mono vm b st1 st2 lb hb).1
-        obtain ⟨hba, hcba, w1, hag1, hh1, eva⟩ :=
-          flattenExpr_complete vm env base hbase hsigLt a st st1 la ha hbaseSt hcb w h0 hvar hhold
+        have hmonoA := (symExpr_mono vm a st st1 sa ha).1
+        have hmonoB := (symExpr_mono vm b st1 st2 sb hb).1
+        obtain ⟨hsba, hcba, w1, hag1, hh1, eva⟩ :=
+          symExpr_complete vm env base hbase hsigLt a st st1 sa ha hbaseSt hcb w h0 hvar hhold
         have h0_1 : w1 0 = 1 := (hag1 0 (by omega)).trans h0
         have hvar1 : ∀ v sig, signalOfVar vm v = .ok sig → w1 sig = env.get v := fun v sig hs =>
           (hag1 sig (Nat.lt_of_lt_of_le (hsigLt v sig hs) hbaseSt)).trans (hvar v sig hs)
-        obtain ⟨hbb, hcbb, w2, hag2, hh2, evb⟩ :=
-          flattenExpr_complete vm env base hbase hsigLt b st1 st2 lb hb (Nat.le_trans hbaseSt hmonoA) hcba w1 h0_1 hvar1 hh1
-        refine ⟨lcBelow_addLinCombs (lcBelow_mono hmonoB hba) hbb, hcbb, w2, ?_, hh2, ?_⟩
+        obtain ⟨hsbb, hcbb, w2, hag2, hh2, evb⟩ :=
+          symExpr_complete vm env base hbase hsigLt b st1 st2 sb hb (Nat.le_trans hbaseSt hmonoA) hcba w1 h0_1 hvar1 hh1
+        have eva2 : evalSym w2 sa = Expression.eval env a :=
+          (evalSym_congr_below hsba hag2).trans eva
+        refine ⟨⟨lcBelow_addLinCombs (lcBelow_mono hmonoB hsba.1) hsbb.1, ?_⟩, hcbb, w2, ?_, hh2, ?_⟩
+        · apply prodsBelow_normProds
+          intro c x y hm
+          rcases List.mem_append.mp hm with hm | hm
+          · exact prodsBelow_mono hmonoB hsba.2 c x y hm
+          · exact hsbb.2 c x y hm
         · intro i hi
           exact (hag2 i (Nat.lt_of_lt_of_le hi hmonoA)).trans (hag1 i hi)
-        · rw [evalLC_addLinCombs, evalLC_congr_below hba hag2, eva, evb]
-          rfl
-  | mul a b, st, st', lc, h, hbaseSt, hcb, w, h0, hvar, hhold => by
-    unfold flattenExpr at h
+        · simp only [evalSym, evalLC_addLinCombs, evalProds_normProds, evalProds_append, Expression.eval]
+          rw [← eva2, ← evb]
+          simp only [evalSym]
+          ring
+  | mul a b, st, st', s, h, hbaseSt, hcb, w, h0, hvar, hhold => by
+    unfold symExpr at h
     simp only [bind, Except.bind, pure, Except.pure] at h
-    cases ha : flattenExpr vm a st with
+    cases ha : symExpr vm a st with
     | error err => simp [ha] at h
     | ok ra =>
-      obtain ⟨la, st1⟩ := ra
+      obtain ⟨sa, st1⟩ := ra
       simp only [ha] at h
-      cases hb : flattenExpr vm b st1 with
+      cases hb : symExpr vm b st1 with
       | error err => simp [hb] at h
       | ok rb =>
-        obtain ⟨lb, st2⟩ := rb
+        obtain ⟨sb, st2⟩ := rb
         simp only [hb] at h
-        have hmonoA := (flattenExpr_constraints_mono vm a st st1 la ha).1
-        have hmonoB := (flattenExpr_constraints_mono vm b st1 st2 lb hb).1
-        obtain ⟨hba, hcba, w1, hag1, hh1, eva⟩ :=
-          flattenExpr_complete vm env base hbase hsigLt a st st1 la ha hbaseSt hcb w h0 hvar hhold
+        have hmonoA := (symExpr_mono vm a st st1 sa ha).1
+        have hmonoB := (symExpr_mono vm b st1 st2 sb hb).1
+        obtain ⟨hsba, hcba, w1, hag1, hh1, eva⟩ :=
+          symExpr_complete vm env base hbase hsigLt a st st1 sa ha hbaseSt hcb w h0 hvar hhold
         have h0_1 : w1 0 = 1 := (hag1 0 (by omega)).trans h0
         have hvar1 : ∀ v sig, signalOfVar vm v = .ok sig → w1 sig = env.get v := fun v sig hs =>
           (hag1 sig (Nat.lt_of_lt_of_le (hsigLt v sig hs) hbaseSt)).trans (hvar v sig hs)
-        obtain ⟨hbb, hcbb, w2, hag2, hh2, evb⟩ :=
-          flattenExpr_complete vm env base hbase hsigLt b st1 st2 lb hb (Nat.le_trans hbaseSt hmonoA) hcba w1 h0_1 hvar1 hh1
+        obtain ⟨hsbb, hcbb, w2, hag2, hh2, evb⟩ :=
+          symExpr_complete vm env base hbase hsigLt b st1 st2 sb hb (Nat.le_trans hbaseSt hmonoA) hcba w1 h0_1 hvar1 hh1
         have h0_2 : w2 0 = 1 := (hag2 0 (by omega)).trans h0_1
-        have eva2 : evalLC w2 la = Expression.eval env a :=
-          (evalLC_congr_below hba hag2).trans eva
-        have hba2 : LCBelow st2.nextSignal la := lcBelow_mono hmonoB hba
-        split_ifs at h with hca hcb'
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨k, rfl⟩ := isConstant_eq_true hca
-          refine ⟨lcBelow_scaleLinComb hbb, hcbb, w2, ?_, hh2, ?_⟩
-          · intro i hi; exact (hag2 i (Nat.lt_of_lt_of_le hi hmonoA)).trans (hag1 i hi)
-          · rw [evalLC_scaleLinComb, evb]
-            simp only [evalLC_cons, evalLC_nil, h0_2, mul_one, add_zero] at eva2
-            simp [Expression.eval, ← eva2]
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨k, rfl⟩ := isConstant_eq_true hcb'
-          refine ⟨lcBelow_scaleLinComb hba2, hcbb, w2, ?_, hh2, ?_⟩
-          · intro i hi; exact (hag2 i (Nat.lt_of_lt_of_le hi hmonoA)).trans (hag1 i hi)
-          · rw [evalLC_scaleLinComb, eva2]
-            simp only [evalLC_cons, evalLC_nil, h0_2, mul_one, add_zero] at evb
-            simp [Expression.eval, ← evb, mul_comm]
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          set k := st2.nextSignal
-          let w3 : ℕ → F := fun i => if i = k then evalLC w2 la * evalLC w2 lb else w2 i
-          have hag3 : ∀ i < k, w3 i = w2 i := fun i hi => by
-            simp only [w3, Nat.ne_of_lt hi, ↓reduceIte]
-          have hkBelow : LCBelow (k + 1) [(k, (1 : F))] := by
-            intro j c hj
-            simp only [List.mem_singleton, Prod.ext_iff] at hj
-            obtain ⟨rfl, _⟩ := hj
-            omega
-          refine ⟨hkBelow, ?_, w3, ?_, ?_, ?_⟩
-          · intro c hc
-            rcases List.mem_cons.mp hc with rfl | hc'
-            · exact ⟨lcBelow_mono (Nat.le_succ k) hba2, lcBelow_mono (Nat.le_succ k) hbb, hkBelow⟩
-            · exact constraintBelow_mono (Nat.le_succ k) (hcbb c hc')
-          · intro i hi
-            have hik : i < k := by omega
-            exact (hag3 i hik).trans ((hag2 i (Nat.lt_of_lt_of_le hi hmonoA)).trans (hag1 i hi))
-          · intro c hc
-            rcases List.mem_cons.mp hc with rfl | hc'
-            · simp only [Constraint.Holds, evalLC_congr_below hba2 hag3, evalLC_congr_below hbb hag3,
-                evalLC_cons, evalLC_nil, one_mul, add_zero, w3, ↓reduceIte]
-            · exact (holds_congr_below (hcbb c hc') hag3).mpr (hh2 c hc')
-          · simp only [evalLC_cons, evalLC_nil, one_mul, add_zero, w3, ↓reduceIte,
-              eva2, evb, Expression.eval]
+        have eva2 : evalSym w2 sa = Expression.eval env a :=
+          (evalSym_congr_below hsba hag2).trans eva
+        have hsba2 : SymBelow st2.nextSignal sa := symBelow_mono hmonoB hsba
+        have hag12 : ∀ i < st.nextSignal, w2 i = w i := fun i hi =>
+          (hag2 i (Nat.lt_of_lt_of_le hi hmonoA)).trans (hag1 i hi)
+        cases hca : symConst? sa with
+        | some ca =>
+          simp only [hca] at h
+          have hka := symConst?_eq_some h0_2 hca
+          split_ifs at h with h0a
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            rw [h0a] at hka
+            refine ⟨⟨fun _ _ hm => by simp at hm, fun _ _ _ hm => by simp at hm⟩, hcbb, w2,
+              hag12, hh2, ?_⟩
+            simp only [Expression.eval, ← eva2, hka, zero_mul]
+            simp [evalSym]
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            refine ⟨⟨lcBelow_scaleLinComb hsbb.1, prodsBelow_normProds ?_⟩, hcbb, w2, hag12, hh2, ?_⟩
+            · intro c x y hm
+              obtain ⟨⟨c0, x0, y0⟩, hm0, hEq⟩ := List.mem_map.mp hm
+              simp only [Prod.mk.injEq] at hEq
+              obtain ⟨_, rfl, rfl⟩ := hEq
+              exact hsbb.2 c0 x0 y0 hm0
+            · simp only [Expression.eval, ← eva2, ← evb, hka]
+              simp only [evalSym, evalLC_scaleLinComb, evalProds_normProds, evalProds_scale]
+              ring
+        | none =>
+          cases hcb' : symConst? sb with
+          | some cb =>
+            simp only [hca, hcb'] at h
+            have hkb := symConst?_eq_some h0_2 hcb'
+            split_ifs at h with h0b
+            · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              rw [h0b] at hkb
+              refine ⟨⟨fun _ _ hm => by simp at hm, fun _ _ _ hm => by simp at hm⟩, hcbb, w2,
+                hag12, hh2, ?_⟩
+              simp only [Expression.eval, ← evb, hkb, mul_zero]
+              simp [evalSym]
+            · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              refine ⟨⟨lcBelow_scaleLinComb hsba2.1, prodsBelow_normProds ?_⟩, hcbb, w2, hag12, hh2, ?_⟩
+              · intro c x y hm
+                obtain ⟨⟨c0, x0, y0⟩, hm0, hEq⟩ := List.mem_map.mp hm
+                simp only [Prod.mk.injEq] at hEq
+                obtain ⟨_, rfl, rfl⟩ := hEq
+                exact hsba2.2 c0 x0 y0 hm0
+              · simp only [Expression.eval, ← eva2, ← evb, hkb]
+                simp only [evalSym, evalLC_scaleLinComb, evalProds_normProds, evalProds_scale]
+                ring
+          | none =>
+            simp only [hca, hcb', Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            set opA := symOperand sa st2
+            set opB := symOperand sb opA.2
+            have hmonoOpA : st2.nextSignal ≤ opA.2.nextSignal := (symOperand_mono sa st2).1
+            have hmonoOpB : opA.2.nextSignal ≤ opB.2.nextSignal := (symOperand_mono sb opA.2).1
+            obtain ⟨hlaBelow, hcb3, w3, hag3, hh3, evOpA⟩ :=
+              symOperand_complete sa st2 hsba2 hcbb w2 hh2
+            have hsbb3 : SymBelow opA.2.nextSignal sb := symBelow_mono hmonoOpA hsbb
+            obtain ⟨hlbBelow, hcb4, w4, hag4, hh4, evOpB⟩ :=
+              symOperand_complete sb opA.2 hsbb3 hcb3 w3 hh3
+            refine ⟨⟨fun _ _ hm => by simp at hm, ?_⟩, hcb4, w4, ?_, hh4, ?_⟩
+            · intro c x y hm
+              simp only [List.mem_singleton, Prod.mk.injEq] at hm
+              obtain ⟨_, rfl, rfl⟩ := hm
+              exact ⟨lcBelow_mono hmonoOpB hlaBelow, hlbBelow⟩
+            · intro i hi
+              exact (hag4 i (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hi hmonoA) hmonoB) hmonoOpA)).trans
+                ((hag3 i (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hi hmonoA) hmonoB)).trans (hag12 i hi))
+            · have evOpA4 : evalLC w4 opA.1 = Expression.eval env a := by
+                rw [evalLC_congr_below hlaBelow hag4, evOpA, eva2]
+              have evOpB4 : evalLC w4 opB.1 = Expression.eval env b := by
+                rw [evOpB, evalSym_congr_below hsbb hag3, evb]
+              simp only [evalSym, evalLC_nil, evalProds_cons, evalProds_nil, zero_add, add_zero,
+                one_mul, Expression.eval, evOpA4, evOpB4]
+
+theorem lowerAssert_complete (vm : VarMap) (env : Environment F) (base : ℕ)
+    (hbase : 1 ≤ base)
+    (hsigLt : ∀ v sig, signalOfVar vm v = .ok sig → sig < base)
+    (e : Expression F) (st st' : FlattenState F)
+    (h : lowerAssert vm e st = .ok st')
+    (hbaseSt : base ≤ st.nextSignal)
+    (hcb : ∀ c ∈ st.constraints, ConstraintBelow st.nextSignal c)
+    (he0 : Expression.eval env e = 0)
+    (w : ℕ → F) (h0 : w 0 = 1)
+    (hvar : ∀ v sig, signalOfVar vm v = .ok sig → w sig = env.get v)
+    (hh : ∀ c ∈ st.constraints, Constraint.Holds w c) :
+    (∀ c ∈ st'.constraints, ConstraintBelow st'.nextSignal c) ∧
+    ∃ w' : ℕ → F,
+      (∀ i < st.nextSignal, w' i = w i) ∧
+      (∀ c ∈ st'.constraints, Constraint.Holds w' c) := by
+  unfold lowerAssert at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hs : symExpr vm e st with
+  | error err => simp [hs] at h
+  | ok r =>
+    obtain ⟨s, st1⟩ := r
+    simp only [hs] at h
+    have hmono1 := (symExpr_mono vm e st st1 s hs).1
+    obtain ⟨hsb, hcb1, w1, hag1, hh1, ev1⟩ :=
+      symExpr_complete vm env base hbase hsigLt e st st1 s hs hbaseSt hcb w h0 hvar hh
+    have h0_1 : w1 0 = 1 := (hag1 0 (by omega)).trans h0
+    have h1_st1 : 1 ≤ st1.nextSignal := by omega
+    cases hp : s.prods with
+    | nil =>
+      simp only [hp, Except.ok.injEq] at h
+      subst h
+      have hcbRow : ConstraintBelow st1.nextSignal (s.lin, [(0, (1 : F))], []) := by
+        refine ⟨hsb.1, ?_, fun _ _ hm => by simp at hm⟩
+        intro i c hi
+        simp only [List.mem_singleton, Prod.ext_iff] at hi
+        obtain ⟨rfl, _⟩ := hi; omega
+      have hrow : Constraint.Holds w1 (s.lin, [(0, (1 : F))], []) := by
+        simp only [evalSym, hp, evalProds_nil, add_zero, he0] at ev1
+        simp only [Constraint.Holds, ev1, evalLC_cons, evalLC_nil, h0_1, mul_one, add_zero]
+      refine ⟨by rw [addRow_nextSignal]; exact constraintBelow_addRow h1_st1 hcbRow hcb1,
+        w1, hag1, (holds_addRow_iff h0_1 _ st1).mpr ⟨hrow, hh1⟩⟩
+    | cons p ps =>
+      cases ps with
+      | nil =>
+        simp only [hp, Except.ok.injEq] at h
+        subst h
+        have hpB := hsb.2 p.1 p.2.1 p.2.2 (by rw [hp]; exact List.mem_cons_self ..)
+        have hcbRow : ConstraintBelow st1.nextSignal (prodRow p.1 p.2.1 p.2.2 s.lin) :=
+          constraintBelow_prodRow hpB.1 hpB.2 hsb.1
+        have hrow : Constraint.Holds w1 (prodRow p.1 p.2.1 p.2.2 s.lin) := by
+          rw [holds_prodRow]
+          simpa only [evalSym, hp, evalProds_cons, evalProds_nil, add_zero, he0] using ev1
+        refine ⟨by rw [addRow_nextSignal]; exact constraintBelow_addRow h1_st1 hcbRow hcb1,
+          w1, hag1, (holds_addRow_iff h0_1 _ st1).mpr ⟨hrow, hh1⟩⟩
+      | cons p2 ps' =>
+        simp only [hp, Except.ok.injEq] at h
+        subst h
+        set sp := splitLastCons p (p2 :: ps')
+        have hsplit : p :: p2 :: ps' = sp.1 ++ [sp.2] := (splitLastCons_eq p (p2 :: ps')).symm
+        have hpbInit : ProdsBelow st1.nextSignal sp.1 := fun c' a' b' hm =>
+          hsb.2 c' a' b' (by rw [hp, hsplit]; exact List.mem_append_left _ hm)
+        have hpbLast : LCBelow st1.nextSignal sp.2.2.1 ∧ LCBelow st1.nextSignal sp.2.2.2 :=
+          hsb.2 sp.2.1 sp.2.2.1 sp.2.2.2 (by rw [hp, hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..))
+        obtain ⟨haccBelow, hcb2, w2, hag2, hh2, ev2⟩ := prodDefRows_complete sp.1 st1 hpbInit hcb1 w1 hh1
+        set st2 := (prodDefRows sp.1 st1).2
+        set acc := (prodDefRows sp.1 st1).1
+        have hmono2 : st1.nextSignal ≤ st2.nextSignal := (prodDefRows_mono sp.1 st1).1
+        have h0_2 : w2 0 = 1 := (hag2 0 (by omega)).trans h0_1
+        have h1_st2 : 1 ≤ st2.nextSignal := by omega
+        have hcbRow : ConstraintBelow st2.nextSignal
+            (prodRow sp.2.1 sp.2.2.1 sp.2.2.2 (addLinCombs s.lin acc)) :=
+          constraintBelow_prodRow (lcBelow_mono hmono2 hpbLast.1) (lcBelow_mono hmono2 hpbLast.2)
+            (lcBelow_addLinCombs (lcBelow_mono hmono2 hsb.1) haccBelow)
+        have hrow : Constraint.Holds w2 (prodRow sp.2.1 sp.2.2.1 sp.2.2.2 (addLinCombs s.lin acc)) := by
+          rw [holds_prodRow, evalLC_addLinCombs, evalLC_congr_below hsb.1 hag2, ev2,
+            evalLC_congr_below hpbLast.1 hag2, evalLC_congr_below hpbLast.2 hag2]
+          simp only [evalSym, hp, hsplit, evalProds_append, evalProds_cons, evalProds_nil,
+            add_zero, he0] at ev1
+          linear_combination ev1
+        refine ⟨by rw [addRow_nextSignal]; exact constraintBelow_addRow h1_st2 hcbRow hcb2,
+          w2, fun i hi => (hag2 i (Nat.lt_of_lt_of_le hi hmono1)).trans (hag1 i hi),
+          (holds_addRow_iff h0_2 _ st2).mpr ⟨hrow, hh2⟩⟩
 
 theorem processOps_complete (vm : VarMap) (env : Environment F) (base : ℕ)
     (hbase : 1 ≤ base)
@@ -983,44 +1642,23 @@ theorem processOps_complete (vm : VarMap) (env : Environment F) (base : ℕ)
   | .witness _ _ :: rest, st, cs, n, h, hbaseSt, hcb, hcons, w, h0, hvar, hhold =>
     processOps_complete vm env base hbase hsigLt rest st cs n h hbaseSt hcb hcons w h0 hvar hhold
   | .assert e :: rest, st, cs, n, h, hbaseSt, hcb, hcons, w, h0, hvar, hhold => by
-    unfold processOps lowerAssert at h
-    simp only [bind, Except.bind, pure, Except.pure] at h
-    cases hf : flattenExpr vm e st with
-    | error err => simp [hf] at h
-    | ok r =>
-      obtain ⟨lc, st1⟩ := r
-      simp only [hf] at h
-      have hmono := (flattenExpr_constraints_mono vm e st st1 lc hf).1
-      obtain ⟨hlcBelow, hcb1, w1, hag1, hh1, ev1⟩ :=
-        flattenExpr_complete vm env base hbase hsigLt e st st1 lc hf hbaseSt hcb w h0 hvar hhold
+    unfold processOps at h
+    simp only [bind, Except.bind] at h
+    cases hl : lowerAssert vm e st with
+    | error err => simp [hl] at h
+    | ok st1 =>
+      simp only [hl] at h
+      have hmono := (lowerAssert_mono vm e st st1 hl).1
+      have he0 : Expression.eval env e = 0 := hcons e (List.mem_cons_self ..)
+      obtain ⟨hcb1, w1, hag1, hh1⟩ :=
+        lowerAssert_complete vm env base hbase hsigLt e st st1 hl hbaseSt hcb he0 w h0 hvar hhold
       have h0_1 : w1 0 = 1 := (hag1 0 (by omega)).trans h0
       have hvar1 : ∀ v sig, signalOfVar vm v = .ok sig → w1 sig = env.get v := fun v sig hs =>
         (hag1 sig (Nat.lt_of_lt_of_le (hsigLt v sig hs) hbaseSt)).trans (hvar v sig hs)
-      have he0 : Expression.eval env e = 0 := hcons e (List.mem_cons_self ..)
-      have hrow : Constraint.Holds w1 (lc, [(0, (1 : F))], []) := by
-        simp only [Constraint.Holds, ev1, he0, evalLC_cons, evalLC_nil, h0_1, mul_one, add_zero]
-      have hcbRow : ConstraintBelow st1.nextSignal (lc, [(0, (1 : F))], []) := by
-        refine ⟨hlcBelow, ?_, fun _ _ h => by simp at h⟩
-        intro i c hi
-        simp only [List.mem_singleton, Prod.ext_iff] at hi
-        obtain ⟨rfl, _⟩ := hi
-        omega
-      have hcbNext : ∀ c ∈ (lc, [(0, (1 : F))], []) :: st1.constraints,
-          ConstraintBelow st1.nextSignal c := by
-        intro c hc
-        rcases List.mem_cons.mp hc with rfl | hc'
-        · exact hcbRow
-        · exact hcb1 c hc'
-      have hhNext : ∀ c ∈ (lc, [(0, (1 : F))], []) :: st1.constraints, Constraint.Holds w1 c := by
-        intro c hc
-        rcases List.mem_cons.mp hc with rfl | hc'
-        · exact hrow
-        · exact hh1 c hc'
       obtain ⟨w2, hag2, hh2⟩ :=
-        processOps_complete vm env base hbase hsigLt rest
-          { nextSignal := st1.nextSignal, constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
-          cs n h (Nat.le_trans hbaseSt hmono) hcbNext
-          (fun e' he' => hcons e' (List.mem_cons_of_mem _ he')) w1 h0_1 hvar1 hhNext
+        processOps_complete vm env base hbase hsigLt rest st1 cs n h
+          (Nat.le_trans hbaseSt hmono) hcb1
+          (fun e' he' => hcons e' (List.mem_cons_of_mem _ he')) w1 h0_1 hvar1 hh1
       exact ⟨w2, fun i hi => (hag2 i (Nat.lt_of_lt_of_le hi hmono)).trans (hag1 i hi), hh2⟩
   | .lookup _ :: _, _, _, _, h, _, _, _, _, _, _, _ => by simp [processOps] at h
   | .interact _ :: _, _, _, _, h, _, _, _, _, _, _, _ => by simp [processOps] at h
@@ -1066,8 +1704,10 @@ theorem compileConstraintsFromPlan_complete {plan : CircuitPlan F} {cc : Compile
     obtain ⟨w', hag, hh⟩ := processOps_complete plan.vm env base hbaseGe1 hsigLt
       plan.flatOps { nextSignal := base } allCs nVars hp (Nat.le_refl base)
       (fun _ h => by simp at h) hcons w0 hw0_0 hw0_var (fun _ h => by simp at h)
-    refine ⟨w', ⟨(hag 0 (Nat.lt_of_lt_of_le Nat.zero_lt_one hbaseGe1)).trans hw0_0,
-      fun c hc => hh c (List.mem_reverse.mp hc)⟩, ?_⟩
+    have hSatRaw : Sat w' allCs.reverse :=
+      ⟨(hag 0 (Nat.lt_of_lt_of_le Nat.zero_lt_one hbaseGe1)).trans hw0_0,
+        fun c hc => hh c (List.mem_reverse.mp hc)⟩
+    refine ⟨w', (sat_dedupConstraints_iff w' allCs.reverse).mpr hSatRaw, ?_⟩
     intro v sig hs
     exact (hag sig (hsigLt v sig hs)).trans (hw0_var v sig hs)
 

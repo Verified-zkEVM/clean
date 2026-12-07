@@ -30,14 +30,9 @@ variable {F : Type} [FiniteField F]
 
 @[expose] def bitsPerByte : ℕ := 8
 
-/-- Lower one assert `e = 0`: flatten `e` and emit the linear row `lc · 1 = 0`. -/
-@[expose] def lowerAssert (vm : VarMap) (e : Expression F) (st : FlattenState F) :
-    Except String (FlattenState F) := do
-  let (lc, st1) ← flattenExpr vm e st
-  pure { nextSignal := st1.nextSignal, constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
-
 /-- Lower a list of flat operations to constraints, accumulated (most recent first) in the
-    state. Lookups and interactions cannot be represented in R1CS and are rejected. -/
+    state using the shared symbolic absorbing `lowerAssert` from `Compile.lean`.
+    Lookups and interactions cannot be represented in R1CS and are rejected. -/
 @[expose] def processOps (vm : VarMap) (ops : List (FlatOperation F)) (st : FlattenState F) :
     Except String (List (Constraint F) × ℕ) :=
   match ops with
@@ -82,7 +77,7 @@ structure CompiledConstraints (F : Type) where
   let n8 : ℕ := (primeBits + bitsPerByte - 1) / bitsPerByte
   pure {
     fieldPrime
-    constraints := allConstraints.reverse
+    constraints := dedupConstraints allConstraints.reverse
     nVars
     nOutputs := plan.vm.numOutputs
     n8

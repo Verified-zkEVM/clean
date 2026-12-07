@@ -61,16 +61,38 @@ def evalLC (w : ℕ → F) (lc : List (ℕ × F)) : F :=
     evalLC w (a ++ b) = evalLC w a + evalLC w b := by
   simp [evalLC, List.map_append, List.sum_append]
 
+/-- Filtering out zero coefficients does not change linear combination evaluation. -/
+theorem evalLC_normLinComb (w : ℕ → F) (lc : List (ℕ × F)) :
+    evalLC w (normLinComb lc) = evalLC w lc := by
+  induction lc with
+  | nil => rfl
+  | cons hd tl ih =>
+    obtain ⟨i, c⟩ := hd
+    unfold normLinComb at ih ⊢
+    simp only [List.filter_cons, decide_eq_true_eq]
+    split_ifs with h
+    · rw [evalLC_cons, evalLC_cons, ih]
+    · have hc0 : c = 0 := Classical.not_not.mp h
+      rw [ih, evalLC_cons, hc0]
+      ring
+
+theorem mem_normLinComb {i : ℕ} {c : F} {lc : List (ℕ × F)} (h : (i, c) ∈ normLinComb lc) :
+    (i, c) ∈ lc :=
+  (List.mem_filter.mp h).1
+
 /-- Evaluate a scaled linear combination `k * lc` equals `k` times `evalLC w lc`. -/
 theorem evalLC_scaleLinComb (w : ℕ → F) (k : F) (lc : List (ℕ × F)) :
     evalLC w (scaleLinComb k lc) = k * evalLC w lc := by
-  induction lc with
-  | nil => simp [scaleLinComb]
-  | cons hd tl ih =>
-    obtain ⟨i, c⟩ := hd
-    have h : scaleLinComb k ((i, c) :: tl) = (i, k * c) :: scaleLinComb k tl := rfl
-    rw [h, evalLC_cons, evalLC_cons, ih]
-    ring
+  unfold scaleLinComb
+  split_ifs with hk
+  · subst hk; simp
+  · rw [evalLC_normLinComb]
+    induction lc with
+    | nil => simp
+    | cons hd tl ih =>
+      obtain ⟨i, c⟩ := hd
+      simp only [List.map_cons, evalLC_cons, ih]
+      ring
 
 /-- Evaluate the sum of two linear combinations equals the sum of their evaluations. -/
 theorem evalLC_addLinCombs (w : ℕ → F) :
@@ -129,9 +151,13 @@ theorem mem_addLinCombs {i : ℕ} {c : F} :
 /-- Membership in a scaled linear combination comes from the original linear combination. -/
 theorem mem_scaleLinComb {i : ℕ} {c k : F} {lc : List (ℕ × F)} (h : (i, c) ∈ scaleLinComb k lc) :
     ∃ c', (i, c') ∈ lc := by
-  simp only [scaleLinComb, List.mem_map, Prod.ext_iff] at h
-  obtain ⟨⟨i', c'⟩, hmem, hi, _⟩ := h
-  exact ⟨c', hi ▸ hmem⟩
+  unfold scaleLinComb at h
+  split_ifs at h with hk
+  · simp at h
+  · have hmap := mem_normLinComb h
+    simp only [List.mem_map, Prod.ext_iff] at hmap
+    obtain ⟨⟨i', c'⟩, hmem, hi, _⟩ := hmap
+    exact ⟨c', hi ▸ hmem⟩
 
 /-- Evaluation only depends on the witness at the signals that occur. -/
 theorem evalLC_congr {w w' : ℕ → F} {lc : List (ℕ × F)}
@@ -732,5 +758,119 @@ theorem renumber_equisat {P : ℕ → Prop} (f g : ℕ → ℕ) (cs : List (Cons
     refine ⟨w' ∘ f, fun p hp => by simp [hfP p hp], ?_, fun c hc => ?_⟩
     · simp [hf0, hw'.1]
     · exact (holds_renumberConstraint w' f c).mp (hw'.2 _ (List.mem_map.mpr ⟨c, hc, rfl⟩))
+
+/-! ## Certified O(M) canonical row deduplication -/
+
+theorem lcKey_inj {a b : LinComb F} (h : lcKey a = lcKey b) : a = b := by
+  induction a generalizing b with
+  | nil =>
+    cases b with
+    | nil => rfl
+    | cons _ _ => simp [lcKey] at h
+  | cons hd tl ih =>
+    cases b with
+    | nil => simp [lcKey] at h
+    | cons hd' tl' =>
+      obtain ⟨i, c⟩ := hd
+      obtain ⟨i', c'⟩ := hd'
+      simp only [lcKey, List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
+      obtain ⟨⟨rfl, hval⟩, hrest⟩ := h
+      rw [FiniteField.val_injective hval, ih hrest]
+
+theorem constraintKey_inj {c₁ c₂ : Constraint F} (h : constraintKey c₁ = constraintKey c₂) :
+    c₁ = c₂ := by
+  rcases c₁ with ⟨a₁, b₁, d₁⟩
+  rcases c₂ with ⟨a₂, b₂, d₂⟩
+  simp only [constraintKey, Prod.mk.injEq] at h
+  rw [lcKey_inj h.1, lcKey_inj h.2.1, lcKey_inj h.2.2]
+
+theorem mem_dedupConstraintsAux_sub {seen : Std.HashSet (List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ))}
+    {acc rest : List (Constraint F)} {c : Constraint F}
+    (hc : c ∈ dedupConstraintsAux seen acc rest) :
+    c ∈ acc ∨ c ∈ rest := by
+  induction rest generalizing seen acc with
+  | nil =>
+    simp only [dedupConstraintsAux, List.mem_reverse] at hc
+    exact .inl hc
+  | cons hd tl ih =>
+    unfold dedupConstraintsAux at hc
+    dsimp only at hc
+    split_ifs at hc with hmem
+    · rcases ih hc with h | h
+      · exact .inl h
+      · exact .inr (List.mem_cons_of_mem _ h)
+    · rcases ih hc with h | h
+      · rcases List.mem_cons.mp h with rfl | hacc
+        · exact .inr (List.mem_cons_self ..)
+        · exact .inl hacc
+      · exact .inr (List.mem_cons_of_mem _ h)
+
+theorem mem_dedupConstraintsAux_of_mem_acc
+    {seen : Std.HashSet (List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ))}
+    {acc rest : List (Constraint F)} {c : Constraint F}
+    (hc : c ∈ acc) : c ∈ dedupConstraintsAux seen acc rest := by
+  induction rest generalizing seen acc with
+  | nil =>
+    simp only [dedupConstraintsAux, List.mem_reverse]
+    exact hc
+  | cons hd tl ih =>
+    unfold dedupConstraintsAux
+    dsimp only
+    split_ifs
+    · exact ih hc
+    · exact ih (List.mem_cons_of_mem _ hc)
+
+theorem holds_of_dedupConstraintsAux
+    {seen : Std.HashSet (List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ))}
+    {acc rest : List (Constraint F)} {w : ℕ → F}
+    (hseen : ∀ k ∈ seen, ∃ c₀, constraintKey c₀ = k ∧ Constraint.Holds w c₀)
+    (hacc : ∀ c ∈ acc, Constraint.Holds w c)
+    (hres : ∀ c ∈ dedupConstraintsAux seen acc rest, Constraint.Holds w c) :
+    ∀ c ∈ rest, Constraint.Holds w c := by
+  induction rest generalizing seen acc with
+  | nil => intro c hc; simp at hc
+  | cons hd tl ih =>
+    unfold dedupConstraintsAux at hres
+    dsimp only at hres
+    intro c hc
+    split_ifs at hres with hmem
+    · rcases List.mem_cons.mp hc with rfl | htl
+      · have hkin : constraintKey c ∈ seen := Std.HashSet.mem_iff_contains.mpr hmem
+        obtain ⟨c₀, hkey, hhold⟩ := hseen _ hkin
+        rwa [constraintKey_inj hkey] at hhold
+      · exact ih hseen hacc hres c htl
+    · have hhd : Constraint.Holds w hd :=
+        hres hd (mem_dedupConstraintsAux_of_mem_acc (List.mem_cons_self ..))
+      rcases List.mem_cons.mp hc with rfl | htl
+      · exact hhd
+      · refine ih (seen := seen.insert (constraintKey hd)) (acc := hd :: acc) ?_ ?_ hres c htl
+        · intro k hk
+          rcases Std.HashSet.mem_insert.mp hk with hbeq | hold
+          · exact ⟨hd, beq_iff_eq.mp hbeq, hhd⟩
+          · exact hseen k hold
+        · intro c' hc'
+          rcases List.mem_cons.mp hc' with rfl | hacc'
+          · exact hhd
+          · exact hacc c' hacc'
+
+/-- `dedupConstraints` preserves witness satisfaction identically (both directions, same witness). -/
+theorem sat_dedupConstraints_iff (w : ℕ → F) (cs : List (Constraint F)) :
+    Sat w (dedupConstraints cs) ↔ Sat w cs := by
+  constructor
+  · rintro ⟨h0, h⟩
+    refine ⟨h0, holds_of_dedupConstraintsAux ?_ (fun _ hc => by simp at hc) h⟩
+    intro k hk
+    simp at hk
+  · rintro ⟨h0, h⟩
+    refine ⟨h0, fun c hc => ?_⟩
+    rcases mem_dedupConstraintsAux_sub hc with hnil | hmem
+    · simp at hnil
+    · exact h c hmem
+
+/-- `dedupConstraints` is certified `Equisat` for every public-signal predicate `P`. -/
+theorem dedupConstraints_equisat (P : ℕ → Prop) (cs : List (Constraint F)) :
+    Equisat P cs (dedupConstraints cs) where
+  forward w hw := (sat_dedupConstraints_iff w cs).mpr hw
+  backward w' hw' := ⟨w', fun _ _ => rfl, (sat_dedupConstraints_iff w' cs).mp hw'⟩
 
 end Backends.Circom
