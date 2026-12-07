@@ -196,50 +196,50 @@ def sparseRoundConstants {t : ℕ} (params : Params t)
       sparseIndex_lt round.isLt i.isLt)
 
 /-- Sparse matrix multiplication for an optimized Poseidon partial round. -/
-def mixS {t : ℕ} (params : Params t) (round : Fin params.nPartial)
-    (state : Vector F t) : Vector F t :=
+def mixS {p : ℕ} {t : ℕ} (params : Params t) (round : Fin params.nPartial)
+    (state : Vector (ZMod p) t) : Vector (ZMod p) t :=
   let constants := sparseRoundConstants params round
   let first := Fin.foldl t (fun acc j =>
-    acc + (constants[j.val]'(by omega) : F) * state[j.val]) 0
+    acc + (constants[j.val]'(by omega) : ZMod p) * state[j.val]) 0
   Vector.ofFn fun i =>
     if hi : i.val = 0 then
       first
     else
       state[i] + state[0]'(by omega) *
-        (constants[t + i.val - 1]'(by omega) : F)
+        (constants[t + i.val - 1]'(by omega) : ZMod p)
 
 /-- Apply a dense Poseidon round with the selected mixing matrix. This covers
 both ordinary full rounds using `M` and the transition round using `P`. -/
-def denseRound {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
-    (offset : ℕ) (state : Vector F t) : Vector F t :=
+def denseRound {p : ℕ} {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+    (offset : ℕ) (state : Vector (ZMod p) t) : Vector (ZMod p) t :=
   state |> sboxFull |> ark params.C offset |> mix matrix
 
 /-- Apply an optimized full round using the ordinary MDS matrix `M`. -/
-def fullRound {t : ℕ} (params : Params t) (offset : ℕ)
-    (state : Vector F t) : Vector F t :=
+def fullRound {p : ℕ} {t : ℕ} (params : Params t) (offset : ℕ)
+    (state : Vector (ZMod p) t) : Vector (ZMod p) t :=
   denseRound params params.M offset state
 
 /-- Apply `nRounds` dense rounds using the selected mixing matrix. -/
-def denseRounds {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
-    (nRounds offset : ℕ) (state : Vector F t) : Vector F t :=
+def denseRounds {p : ℕ} {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+    (nRounds offset : ℕ) (state : Vector (ZMod p) t) : Vector (ZMod p) t :=
   match nRounds with
   | 0 => state
   | r + 1 =>
     denseRounds params matrix r (offset + t) (denseRound params matrix offset state)
 
 /-- Apply `nRounds` optimized full rounds using the ordinary MDS matrix `M`. -/
-def fullRounds {t : ℕ} (params : Params t) (nRounds offset : ℕ)
-    (state : Vector F t) : Vector F t :=
+def fullRounds {p : ℕ} {t : ℕ} (params : Params t) (nRounds offset : ℕ)
+    (state : Vector (ZMod p) t) : Vector (ZMod p) t :=
   denseRounds params params.M nRounds offset state
 
 /-- Apply one optimized partial round: S-box and ARK on coordinate zero,
 followed by sparse matrix multiplication. -/
-def partialRound {t : ℕ} (params : Params t) (cOffset sRound : ℕ)
-    (state : Vector F t) (hr : sRound < params.nPartial) : Vector F t :=
+def partialRound {p : ℕ} {t : ℕ} (params : Params t) (cOffset sRound : ℕ)
+    (state : Vector (ZMod p) t) (hr : sRound < params.nPartial) : Vector (ZMod p) t :=
   let state' := Vector.ofFn fun i =>
     if hi : i.val = 0 then
       if hc : cOffset < 8 * t + params.nPartial then
-        sigma (state[0]'(by omega)) + (params.C[cOffset]'hc : F)
+        sigma (state[0]'(by omega)) + (params.C[cOffset]'hc : ZMod p)
       else
         sigma (state[0]'(by omega))
     else
@@ -247,8 +247,8 @@ def partialRound {t : ℕ} (params : Params t) (cOffset sRound : ℕ)
   mixS params ⟨sRound, hr⟩ state'
 
 /-- Apply `nRounds` consecutive optimized partial rounds. -/
-def partialRounds {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ)
-    (state : Vector F t) (hr : sRound + nRounds ≤ params.nPartial) : Vector F t :=
+def partialRounds {p : ℕ} {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ)
+    (state : Vector (ZMod p) t) (hr : sRound + nRounds ≤ params.nPartial) : Vector (ZMod p) t :=
   match nRounds with
   | 0 => state
   | r + 1 =>
@@ -258,7 +258,7 @@ def partialRounds {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ)
       (partialRound params cOffset sRound state hr') hr''
 
 /-- Initial Poseidon state with capacity element zero followed by the inputs. -/
-def initialState {t : ℕ} (inputs : Vector F (t - 1)) : Vector F t :=
+def initialState {p : ℕ} {t : ℕ} (inputs : Vector (ZMod p) (t - 1)) : Vector (ZMod p) t :=
   Vector.ofFn fun i =>
     if hi : i.val = 0 then
       0
@@ -266,9 +266,9 @@ def initialState {t : ℕ} (inputs : Vector F (t - 1)) : Vector F t :=
       inputs[i.val - 1]'(by omega)
 
 /-- The optimized circomlib Poseidon permutation for arbitrary supported state
-width. -/
-def permutation {t : ℕ} (params : Params t)
-    (inputs : Vector F (t - 1)) : Vector F t :=
+width and prime field `ZMod p`. -/
+def permutation {p : ℕ} {t : ℕ} (params : Params t)
+    (inputs : Vector (ZMod p) (t - 1)) : Vector (ZMod p) t :=
   let state := initialState inputs
   let state := ark params.C 0 state
   let state := fullRounds params 3 t state
@@ -278,7 +278,7 @@ def permutation {t : ℕ} (params : Params t)
   state |> sboxFull |> mix params.M
 
 /-- The first output of the optimized circomlib Poseidon permutation. -/
-def poseidon {t : ℕ} (params : Params t) (inputs : Vector F (t - 1)) : F :=
+def poseidon {p : ℕ} {t : ℕ} (params : Params t) (inputs : Vector (ZMod p) (t - 1)) : ZMod p :=
   (permutation params inputs)[0]'(by have := params.two_le_width; omega)
 
 /-
@@ -674,5 +674,170 @@ example : poseidon params_t4 #v[(0 : F), 0, 0] = poseidon3Opt #v[(0 : F), 0, 0] 
   native_decide
 example : poseidon params_t4 #v[(1 : F), 2, 3] = poseidon3Opt #v[(1 : F), 2, 3] := by
   native_decide
+
+/-
+============================================================================
+BLS12-381 PARAMETER BUNDLES AND REGRESSION TESTS
+============================================================================
+-/
+
+namespace BLS12_381
+
+open Specs.Poseidon (F_BLS12_381 BLS12_381_PRIME poseidonCircom)
+
+def params_t2 : Params 2 where
+  nPartial := 56
+  C := Specs.Poseidon.BLS12_381.C_t2
+  M := Specs.Poseidon.BLS12_381.M_t2
+  P := P_t2
+  S := S_t2
+  two_le_width := by omega
+
+def params_t3 : Params 3 where
+  nPartial := 56
+  C := Specs.Poseidon.BLS12_381.C_t3
+  M := Specs.Poseidon.BLS12_381.M_t3
+  P := P_t3
+  S := S_t3
+  two_le_width := by omega
+
+def params_t4 : Params 4 where
+  nPartial := 56
+  C := Specs.Poseidon.BLS12_381.C_t4
+  M := Specs.Poseidon.BLS12_381.M_t4
+  P := P_t4
+  S := S_t4
+  two_le_width := by omega
+
+def params_t5 : Params 5 where
+  nPartial := 56
+  C := Specs.Poseidon.BLS12_381.C_t5
+  M := Specs.Poseidon.BLS12_381.M_t5
+  P := P_t5
+  S := S_t5
+  two_le_width := by omega
+
+def params_t6 : Params 6 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t6
+  M := Specs.Poseidon.BLS12_381.M_t6
+  P := P_t6
+  S := S_t6
+  two_le_width := by omega
+
+def params_t7 : Params 7 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t7
+  M := Specs.Poseidon.BLS12_381.M_t7
+  P := P_t7
+  S := S_t7
+  two_le_width := by omega
+
+def params_t8 : Params 8 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t8
+  M := Specs.Poseidon.BLS12_381.M_t8
+  P := P_t8
+  S := S_t8
+  two_le_width := by omega
+
+def params_t9 : Params 9 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t9
+  M := Specs.Poseidon.BLS12_381.M_t9
+  P := P_t9
+  S := S_t9
+  two_le_width := by omega
+
+def params_t10 : Params 10 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t10
+  M := Specs.Poseidon.BLS12_381.M_t10
+  P := P_t10
+  S := S_t10
+  two_le_width := by omega
+
+def params_t11 : Params 11 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t11
+  M := Specs.Poseidon.BLS12_381.M_t11
+  P := P_t11
+  S := S_t11
+  two_le_width := by omega
+
+def params_t12 : Params 12 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t12
+  M := Specs.Poseidon.BLS12_381.M_t12
+  P := P_t12
+  S := S_t12
+  two_le_width := by omega
+
+def params_t13 : Params 13 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t13
+  M := Specs.Poseidon.BLS12_381.M_t13
+  P := P_t13
+  S := S_t13
+  two_le_width := by omega
+
+def params_t14 : Params 14 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t14
+  M := Specs.Poseidon.BLS12_381.M_t14
+  P := P_t14
+  S := S_t14
+  two_le_width := by omega
+
+def params_t15 : Params 15 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t15
+  M := Specs.Poseidon.BLS12_381.M_t15
+  P := P_t15
+  S := S_t15
+  two_le_width := by omega
+
+def params_t16 : Params 16 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t16
+  M := Specs.Poseidon.BLS12_381.M_t16
+  P := P_t16
+  S := S_t16
+  two_le_width := by omega
+
+def params_t17 : Params 17 where
+  nPartial := 57
+  C := Specs.Poseidon.BLS12_381.C_t17
+  M := Specs.Poseidon.BLS12_381.M_t17
+  P := P_t17
+  S := S_t17
+  two_le_width := by omega
+
+-- Optimized BLS12-381 matches unoptimized circomlib-schedule spec and upstream test vector
+example : poseidon params_t2 #v[(0 : F_BLS12_381)] =
+    poseidonCircom Specs.Poseidon.BLS12_381.C_t2 Specs.Poseidon.BLS12_381.M_t2 56 (by decide)
+      #v[(0 : F_BLS12_381)] := by
+  native_decide
+
+example : poseidon params_t2 #v[(BLS12_381_PRIME - 1 : F_BLS12_381)] =
+    poseidonCircom Specs.Poseidon.BLS12_381.C_t2 Specs.Poseidon.BLS12_381.M_t2 56 (by decide)
+      #v[(BLS12_381_PRIME - 1 : F_BLS12_381)] := by
+  native_decide
+
+example : poseidon params_t3 #v[(1 : F_BLS12_381), 2] =
+    (0x3fb8310b0e962b75bffec5f9cfcbf3f965a7b1d2dcac8d95ccb13d434e08e5fa : F_BLS12_381) := by
+  native_decide
+
+example : poseidon params_t3 #v[(BLS12_381_PRIME - 1 : F_BLS12_381), 1] =
+    poseidonCircom Specs.Poseidon.BLS12_381.C_t3 Specs.Poseidon.BLS12_381.M_t3 56 (by decide)
+      #v[(BLS12_381_PRIME - 1 : F_BLS12_381), 1] := by
+  native_decide
+
+example : poseidon params_t4 #v[(1 : F_BLS12_381), 2, 3] =
+    poseidonCircom Specs.Poseidon.BLS12_381.C_t4 Specs.Poseidon.BLS12_381.M_t4 56 (by decide)
+      #v[(1 : F_BLS12_381), 2, 3] := by
+  native_decide
+
+end BLS12_381
 
 end Specs.PoseidonOptimized

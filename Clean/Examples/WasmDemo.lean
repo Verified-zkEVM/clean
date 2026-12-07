@@ -7,6 +7,7 @@ public import Clean.Circuit.Provable
 public import Clean.Gadgets.Equality
 public import Clean.Utils.Field
 public import Clean.Utils.Primes
+public import Clean.Utils.PairingPrimes
 public import Clean.Specs.Poseidon
 public import Clean.Circomlib.Poseidon
 public import Clean.Specs.PoseidonOptimized
@@ -18,6 +19,7 @@ public meta import Clean.Circuit.Provable
 public meta import Clean.Gadgets.Equality
 public meta import Clean.Utils.Field
 public meta import Clean.Utils.Primes
+public meta import Clean.Utils.PairingPrimes
 public meta import Clean.Specs.Poseidon
 public meta import Clean.Circomlib.Poseidon
 public meta import Clean.Specs.PoseidonOptimized
@@ -175,3 +177,50 @@ def poseidonR1CSBin : Except String ByteArray := compileR1CSBin Specs.Poseidon.B
   IO.println s!"Lean ground truth: poseidon1(0) = {ZMod.val expected}"
 
 end Examples.WasmDemo.Poseidon
+
+/-!
+# BLS12-381 example: verified 2-input Poseidon over the 255-bit scalar field
+
+The same generic Poseidon circuit compiles directly over BLS12-381 (`pBLS12_381`,
+4 64-bit limbs, `n8 = 32`, `n32 = 8`) using `Circomlib.Poseidon.BLS12_381.Poseidon2.circuit`
+(state width `t = 3`, `R_F = 8`, `R_P = 56`, output variable 490).
+
+```bash
+snarkjs r1cs info /tmp/poseidon_bls12_381_demo.r1cs
+snarkjs wtns calculate /tmp/poseidon_bls12_381_demo.wasm input.json /tmp/poseidon_bls12_381_witness.wtns
+snarkjs wtns check /tmp/poseidon_bls12_381_demo.r1cs /tmp/poseidon_bls12_381_witness.wtns
+```
+with `input.json` = `{"in0": "1", "in1": "2"}`.
+-/
+
+namespace Examples.WasmDemo.PoseidonBLS12_381
+
+/-- Operations of the verified 2-input BLS12-381 Poseidon gadget (`t = 3`, 2 public inputs). -/
+def poseidonOps : List (Operation (F pBLS12_381)) :=
+  (Circomlib.Poseidon.BLS12_381.Poseidon2.circuit.main
+    #v[varFromOffset field 0, varFromOffset field 1]).operations 2
+
+/-- Compile to binary WASM (4 limbs of Montgomery arithmetic for the 255-bit BLS12-381 prime;
+    input names `["in0", "in1"]`, output witness at circuit variable 490). -/
+def poseidonWasm : Except String ByteArray :=
+  compileModule pBLS12_381 2 ["in0", "in1"] [490] poseidonOps 4
+
+/-- The gadget's constraints as a binary `.r1cs` targeting BLS12-381. -/
+def poseidonR1CSBin : Except String ByteArray :=
+  compileR1CSBin pBLS12_381 2 ["in0", "in1"] [490] poseidonOps 4
+
+#eval! do
+  let binary ← match poseidonWasm with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"compileModule: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_bls12_381_demo.wasm") binary
+  let r1cs ← match poseidonR1CSBin with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"compileR1CSBin: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_bls12_381_demo.r1cs") r1cs
+  let expected := Specs.PoseidonOptimized.poseidon Specs.PoseidonOptimized.BLS12_381.params_t3
+    #v[(1 : F pBLS12_381), 2]
+  IO.println s!"wrote /tmp/poseidon_bls12_381_demo.wasm ({binary.size} bytes) and /tmp/poseidon_bls12_381_demo.r1cs ({r1cs.size} bytes)"
+  IO.println s!"Lean ground truth: BLS12-381 poseidon2([1, 2]) = {ZMod.val expected}"
+
+end Examples.WasmDemo.PoseidonBLS12_381
