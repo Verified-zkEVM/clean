@@ -9,7 +9,9 @@ public import Clean.Utils.BinaryField
 public import Clean.Utils.PairingPrimes
 public import Clean.Utils.SourceSinkPath
 public import Clean.Utils.OfflineMemory
+public import Clean.Specs.TwistedEdwards
 public import Clean.Circomlib.AliasCheck
+public import Clean.Circomlib.BabyJub
 public import Clean.Circomlib.BinSum
 public import Clean.Circomlib.BinSub
 public import Clean.Circomlib.Bitify
@@ -19,11 +21,13 @@ public import Clean.Circomlib.Comparators
 public import Clean.Circomlib.CompConstant
 public import Clean.Circomlib.MiMC
 public import Clean.Circomlib.MiMCSponge
+public import Clean.Circomlib.Montgomery
 public import Clean.Circomlib.Mux1
 public import Clean.Circomlib.Mux2
 public import Clean.Circomlib.Mux3
 public import Clean.Circomlib.Mux4
 public import Clean.Circomlib.Multiplexer
+public import Clean.Circomlib.PointBits
 public import Clean.Circomlib.Rotate
 public import Clean.Circomlib.Sign
 public import Clean.Circomlib.Switcher
