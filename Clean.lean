@@ -22,6 +22,7 @@ public import Clean.Circomlib.Mux2
 public import Clean.Circomlib.Mux3
 public import Clean.Circomlib.Rotate
 public import Clean.Circomlib.Sign
+public import Clean.Circomlib.Switcher
 public import Clean.Examples.AddOperations
 public import Clean.Examples.Add32Explicit
 public import Clean.Examples.ToJson
