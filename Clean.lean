@@ -21,6 +21,7 @@ public import Clean.Circomlib.Mux1
 public import Clean.Circomlib.Mux2
 public import Clean.Circomlib.Mux3
 public import Clean.Circomlib.Mux4
+public import Clean.Circomlib.Multiplexer
 public import Clean.Circomlib.Rotate
 public import Clean.Circomlib.Sign
 public import Clean.Circomlib.Switcher
