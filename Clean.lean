@@ -25,6 +25,7 @@ public import Clean.Circomlib.Multiplexer
 public import Clean.Circomlib.Rotate
 public import Clean.Circomlib.Sign
 public import Clean.Circomlib.Switcher
+public import Clean.Circomlib.Sha256.Primitives
 public import Clean.Examples.AddOperations
 public import Clean.Examples.Add32Explicit
 public import Clean.Examples.ToJson
