@@ -122,8 +122,9 @@ from the circuit's type and `ElaboratedCircuit`:
 
 1. Call `compileFormalCircuit (Circomlib.Poseidon.circuit params_t2) { inputNames := ["in"] }`
    (or pass `numPrvInputs := 1` for a circuit with private inputs, e.g. `Poseidon2`).
-   One call produces the binary `.wasm` witness module, binary `.r1cs`, and JSON R1CS,
-   with strict input-name checking and outputs-first signal layout.
+   One call produces the binary `.wasm` witness module and binary `.r1cs`
+   (with lazy `.toR1CSJson` if JSON is also wanted), with strict input-name
+   checking and outputs-first signal layout.
 2. Run snarkjs — exactly as with `circom`'s output:
    `snarkjs wtns calculate /tmp/poseidon_demo.wasm input.json witness.wtns`,
    with `input.json` = `{"in": "0"}`.

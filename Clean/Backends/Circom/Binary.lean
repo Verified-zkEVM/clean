@@ -153,15 +153,21 @@ def binopOffset : BinOp → ℕ
   | .shl => 10 | .shr_s => 11 | .shr_u => 12
   | .rotl => 13 | .rotr => 14
 
-/-- Label stack entry: (label name, nesting depth from current position). -/
-abbrev LabelStack := List (String × ℕ)
+/-- Stack of enclosing block/loop/if labels (innermost first). -/
+abbrev LabelStack := List String
 
 /-- Look up a label in the stack and return its relative depth (0-indexed from innermost).
     Unknown labels are an error (never silently branch to depth 0). -/
 def resolveLabel (stack : LabelStack) (label : String) : Except String ℕ :=
-  match stack.findIdx? fun (l, _) => l = label with
+  match stack.findIdx? (· = label) with
   | some idx => pure idx
   | none => .error s!"encodeInstr: unknown label '${label}'"
+
+/-- Encode an `i32.const` instruction, converting unsigned values in `[2^31, 2^32)`
+    to their signed 32-bit two's-complement representation for SLEB128. -/
+def putI32Const (arr : ByteArray) (n : ℕ) : ByteArray :=
+  putSLEB128 (arr.push opI32Const)
+    (if n < i32ConstSignBase then (n : ℤ) else ((n : ℤ) - (i32ConstModulus : ℤ)))
 
 /-- Encode a block type (empty or single value). -/
 def encodeBlockType (arr : ByteArray) : Option ValType → ByteArray
@@ -179,7 +185,7 @@ mutual
     silently-wrong WASM. -/
 partial def encodeInstr (arr : ByteArray) (resolveCall : String → Except String ℕ) (labels : LabelStack) :
     Instr → Except String ByteArray
-  | .const .i32 n => pure (putSLEB128 (arr.push opI32Const) (if n < i32ConstSignBase then (n : ℤ) else ((n : ℤ) - (i32ConstModulus : ℤ))))
+  | .const .i32 n => pure (putI32Const arr n)
   | .const .i64 n => pure (putSLEB128 (arr.push opI64Const) (if n < i64ConstSignBase then (n : ℤ) else ((n : ℤ) - (i64ConstModulus : ℤ))))
   | .binop .i32 op => pure (arr.push (UInt8.ofNat (opI32BinopBase.toNat + binopOffset op)))
   | .binop .i64 op => pure (arr.push (UInt8.ofNat (opI64BinopBase.toNat + binopOffset op)))
@@ -219,7 +225,7 @@ partial def encodeInstr (arr : ByteArray) (resolveCall : String → Except Strin
   | .ifElse label result thenBody elseBody => do
     let arr := arr.push opIf
     let arr := encodeBlockType arr result
-    let innerLabels := (label, 0) :: labels
+    let innerLabels := label :: labels
     let arr ← thenBody.foldlM (fun a i => encodeInstr a resolveCall innerLabels i) arr
     if elseBody.isEmpty then pure (arr.push opEnd)
     else do
@@ -240,7 +246,7 @@ partial def encodeBlock (arr : ByteArray) (resolveCall : String → Except Strin
     (opcode : UInt8) (label : String) (result : Option ValType) (body : List Instr) : Except String ByteArray := do
   let arr := arr.push opcode
   let arr := encodeBlockType arr result
-  let innerLabels := (label, 0) :: labels.map fun (l, d) => (l, d + 1)
+  let innerLabels := label :: labels
   let arr ← body.foldlM (fun a i => encodeInstr a resolveCall innerLabels i) arr
   pure (arr.push opEnd)
 end
@@ -352,7 +358,7 @@ def Module.toBinary (m : Module) : Except String ByteArray := do
   let dataSec := m.dataSegments.foldl (fun arr seg =>
     let (offset, bytes) := seg
     let arr := putULEB128 arr 0  -- memidx 0 (the single memory)
-    let arr := arr.push opI32Const |> fun a => putSLEB128 a (offset : ℤ)
+    let arr := putI32Const arr offset
     let arr := arr.push opEnd
     let arr := putULEB128 arr bytes.length
     bytes.foldl (fun a b => a.push (UInt8.ofNat b)) arr

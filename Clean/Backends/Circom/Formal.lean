@@ -48,33 +48,41 @@ structure CompileConfig where
   numWords : Option ℕ := none
 deriving Repr, Inhabited
 
-/-- Bundled snarkjs-ready artifacts produced from a typed Clean circuit. -/
+/-- Bundled snarkjs-ready artifacts produced from a typed Clean circuit.
+    Contains the compiled `.wasm` witness module and binary `.r1cs`;
+    pretty-printed R1CS JSON is built lazily via `toR1CSJson` only when needed. -/
 structure CompiledCircuit where
   wasm : ByteArray
   r1csBin : ByteArray
-  r1csJson : String
+  r1csJsonThunk : Thunk String
 
-/-- Inspect a circuit's output expressions and return `(ops', outputVarIdx)`:
+/-- Serialize the compiled circuit's already-extracted R1CS constraints to
+    pretty-printed JSON on demand (memoized on first call). -/
+def CompiledCircuit.toR1CSJson (c : CompiledCircuit) : String :=
+  c.r1csJsonThunk.get
+
+/-- Inspect a circuit's output expressions against already-flattened operations
+    and return `(flatOps', outputVarIdx)`:
     - Distinct witness variables (`v ∈ [numInputs, numInputs + witnessTotal)`)
       are reused directly with zero extra witnesses or constraints.
     - Constants, compound expressions, pass-through inputs (`v < numInputs`),
       or duplicate output variables are materialized into fresh equality-constrained
-      output witnesses (`w ← witness e; w === e`) appended to `ops`. -/
+      output witnesses (`w ← witness e; w === e`) appended to `flatOps`. -/
 private def resolveOutputVars {p : ℕ} [Fact p.Prime]
-    (ops : List (Operation (F p))) (numInputs : ℕ)
+    (flatOps : List (FlatOperation (F p))) (numInputs : ℕ)
     (outExprs : List (Expression (F p))) :
-    List (Operation (F p)) × List ℕ :=
-  let witnessTotal := (Operations.toFlat ops).foldl
+    List (FlatOperation (F p)) × List ℕ :=
+  let witnessTotal := flatOps.foldl
     (fun (w : ℕ) (op : FlatOperation (F p)) =>
       match op with
       | .witness m _ => w + m
       | _ => w) 0
   let totalVars := numInputs + witnessTotal
   let rec go (nextVar : ℕ) (used : Std.HashMap ℕ Unit)
-      (extraRev : List (Operation (F p))) (outRev : List ℕ) :
-      List (Expression (F p)) → List (Operation (F p)) × List ℕ
+      (extraRev : List (FlatOperation (F p))) (outRev : List ℕ) :
+      List (Expression (F p)) → List (FlatOperation (F p)) × List ℕ
     | [] =>
-      let finalOps := if extraRev.isEmpty then ops else ops ++ extraRev.reverse
+      let finalOps := if extraRev.isEmpty then flatOps else flatOps ++ extraRev.reverse
       (finalOps, outRev.reverse)
     | e :: rest =>
       match e with
@@ -82,33 +90,28 @@ private def resolveOutputVars {p : ℕ} [Fact p.Prime]
         if v ≥ numInputs ∧ v < totalVars ∧ !used.contains v then
           go nextVar (used.insert v ()) extraRev (v :: outRev) rest
         else
-          let wOp : Operation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
-          let aOp : Operation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
+          let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
+          let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
           go (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
       | _ =>
-        let wOp : Operation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
-        let aOp : Operation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
+        let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
+        let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
         go (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
   go totalVars {} [] [] outExprs
 
-private structure PreparedFormalCircuit (p : ℕ) [Fact p.Prime] where
-  numInputs : ℕ
-  numWords : ℕ
-  ops : List (Operation (F p))
-  outputVarIdx : List ℕ
-
-private def prepareFormalBase {p : ℕ} [Fact p.Prime]
+private def prepareFormalPlan {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
-    (circuit : FormalCircuitBase (F p) Input Output)
-    (cfg : CompileConfig) : PreparedFormalCircuit p :=
+    (caller : String) (circuit : FormalCircuitBase (F p) Input Output)
+    (cfg : CompileConfig) : Except String (CircuitPlan (F p)) :=
   let numInputs := size Input
   let inputVar : Var Input (F p) := varFromOffset Input 0
-  let rawOps := (circuit.main inputVar).operations numInputs
+  let rawFlatOps := Operations.toFlat ((circuit.main inputVar).operations numInputs)
   let outVar : Output (Expression (F p)) := circuit.output inputVar numInputs
   let outExprs := (toElements outVar).toList
-  let (ops, outputVarIdx) := resolveOutputVars rawOps numInputs outExprs
+  let (flatOps, outputVarIdx) := resolveOutputVars rawFlatOps numInputs outExprs
   let numWords := cfg.numWords.getD (defaultNumWords p)
-  { numInputs, numWords, ops, outputVarIdx }
+  prepareCircuitPlanFromFlat caller p numInputs cfg.inputNames outputVarIdx flatOps numWords
+    cfg.numPrvInputs cfg.privateInputIdx
 
 /-! ## `FormalCircuitBase` entry points -/
 
@@ -116,43 +119,41 @@ private def prepareFormalBase {p : ℕ} [Fact p.Prime]
 def compileFormalBaseWasm {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
     (circuit : FormalCircuitBase (F p) Input Output)
-    (cfg : CompileConfig := {}) : Except String ByteArray :=
-  let prep := prepareFormalBase circuit cfg
-  compileModule p prep.numInputs cfg.inputNames prep.outputVarIdx prep.ops prep.numWords
-    cfg.numPrvInputs cfg.privateInputIdx
+    (cfg : CompileConfig := {}) : Except String ByteArray := do
+  let plan ← prepareFormalPlan "compileFormalBaseWasm" circuit cfg
+  compileModuleFromPlan cfg.inputNames plan
 
 /-- Compile a `FormalCircuitBase (F p) Input Output` to pretty-printed R1CS JSON. -/
 def compileFormalBaseR1CS {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
     (circuit : FormalCircuitBase (F p) Input Output)
-    (cfg : CompileConfig := {}) : Except String String :=
-  let prep := prepareFormalBase circuit cfg
-  compileR1CS p prep.numInputs cfg.inputNames prep.outputVarIdx prep.ops prep.numWords
-    cfg.numPrvInputs cfg.privateInputIdx
+    (cfg : CompileConfig := {}) : Except String String := do
+  let plan ← prepareFormalPlan "compileFormalBaseR1CS" circuit cfg
+  let cc ← compileConstraintsFromPlan plan
+  pure cc.toJson
 
 /-- Compile a `FormalCircuitBase (F p) Input Output` to binary `.r1cs`. -/
 def compileFormalBaseR1CSBin {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
     (circuit : FormalCircuitBase (F p) Input Output)
-    (cfg : CompileConfig := {}) : Except String ByteArray :=
-  let prep := prepareFormalBase circuit cfg
-  compileR1CSBin p prep.numInputs cfg.inputNames prep.outputVarIdx prep.ops prep.numWords
-    cfg.numPrvInputs cfg.privateInputIdx
+    (cfg : CompileConfig := {}) : Except String ByteArray := do
+  let plan ← prepareFormalPlan "compileFormalBaseR1CSBin" circuit cfg
+  let cc ← compileConstraintsFromPlan plan
+  pure cc.toBin
 
-/-- Compile a `FormalCircuitBase (F p) Input Output` to WASM, binary `.r1cs`,
-    and JSON R1CS in one call. -/
+/-- Compile a `FormalCircuitBase (F p) Input Output` to WASM and binary `.r1cs`
+    in one pass (sharing a single flatten and `CircuitPlan`, with lazy
+    `toR1CSJson` available on demand). -/
 def compileFormalBase {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
     (circuit : FormalCircuitBase (F p) Input Output)
     (cfg : CompileConfig := {}) : Except String CompiledCircuit := do
-  let prep := prepareFormalBase circuit cfg
-  let wasm ← compileModule p prep.numInputs cfg.inputNames prep.outputVarIdx prep.ops prep.numWords
-    cfg.numPrvInputs cfg.privateInputIdx
-  let r1csBin ← compileR1CSBin p prep.numInputs cfg.inputNames prep.outputVarIdx prep.ops prep.numWords
-    cfg.numPrvInputs cfg.privateInputIdx
-  let r1csJson ← compileR1CS p prep.numInputs cfg.inputNames prep.outputVarIdx prep.ops prep.numWords
-    cfg.numPrvInputs cfg.privateInputIdx
-  pure { wasm, r1csBin, r1csJson }
+  let plan ← prepareFormalPlan "compileFormalBase" circuit cfg
+  let wasm ← compileModuleFromPlan cfg.inputNames plan
+  let cc ← compileConstraintsFromPlan plan
+  let r1csBin := cc.toBin
+  let r1csJsonThunk := Thunk.mk fun _ => cc.toJson
+  pure { wasm, r1csBin, r1csJsonThunk }
 
 /-! ## `FormalCircuit` entry points -/
 
@@ -177,7 +178,8 @@ def compileFormalCircuitR1CSBin {p : ℕ} [Fact p.Prime]
     (cfg : CompileConfig := {}) : Except String ByteArray :=
   compileFormalBaseR1CSBin circuit.base cfg
 
-/-- Compile a `FormalCircuit (F p) Input Output` to WASM, binary `.r1cs`, and JSON R1CS. -/
+/-- Compile a `FormalCircuit (F p) Input Output` to WASM and binary `.r1cs`
+    (with lazy `toR1CSJson` available on demand). -/
 def compileFormalCircuit {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
     (circuit : FormalCircuit (F p) Input Output)
@@ -220,7 +222,8 @@ def compileSplitCircuitR1CSBin {p : ℕ} [Fact p.Prime]
   compileFormalBaseR1CSBin circuit.base
     { numPrvInputs := size Prv, inputNames, numWords }
 
-/-- Compile a public/private-split `FormalCircuit` to WASM, binary `.r1cs`, and JSON R1CS. -/
+/-- Compile a public/private-split `FormalCircuit` to WASM and binary `.r1cs`
+    (with lazy `toR1CSJson` available on demand). -/
 def compileSplitCircuit {p : ℕ} [Fact p.Prime]
     {Pub Prv Output : TypeMap} [ProvableType Pub] [ProvableType Prv]
     [ProvableType (ProvablePair Pub Prv)] [ProvableType Output]
@@ -253,7 +256,8 @@ def compileGeneralCircuitR1CSBin {p : ℕ} [Fact p.Prime]
     (cfg : CompileConfig := {}) : Except String ByteArray :=
   compileFormalBaseR1CSBin circuit.base cfg
 
-/-- Compile a `GeneralFormalCircuit (F p) Input Output` to WASM, binary `.r1cs`, and JSON R1CS. -/
+/-- Compile a `GeneralFormalCircuit (F p) Input Output` to WASM and binary `.r1cs`
+    (with lazy `toR1CSJson` available on demand). -/
 def compileGeneralCircuit {p : ℕ} [Fact p.Prime]
     {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
     (circuit : GeneralFormalCircuit (F p) Input Output)
@@ -283,7 +287,8 @@ def compileFormalAssertionR1CSBin {p : ℕ} [Fact p.Prime]
     (cfg : CompileConfig := {}) : Except String ByteArray :=
   compileFormalBaseR1CSBin circuit.base cfg
 
-/-- Compile a `FormalAssertion (F p) Input` (0 outputs) to WASM, binary `.r1cs`, and JSON R1CS. -/
+/-- Compile a `FormalAssertion (F p) Input` (0 outputs) to WASM and binary `.r1cs`
+    (with lazy `toR1CSJson` available on demand). -/
 def compileFormalAssertion {p : ℕ} [Fact p.Prime]
     {Input : TypeMap} [ProvableType Input]
     (circuit : FormalAssertion (F p) Input)

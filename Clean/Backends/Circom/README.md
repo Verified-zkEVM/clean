@@ -49,7 +49,7 @@ Following Circom's WASM strategy, the emitted module stores all circuit state in
 Byte offset                                      Contents
 ─────────────────────────────────────────────────────────────────────────────────────
 0 .. 3                                           computedFlag (i32: 0 or 1)
-4 .. 4 + signalBytes - 1                         Shared RW memory (SRWM, n32 × i32)
+4 .. 4 + abiN32 * 4 - 1                          Shared RW memory (SRWM, abiN32 × i32)
 signalBase .. stepBase - 1                       Signal array (8-byte aligned, totalSignals × signalBytes)
 stepBase .. inputTableBase - 1                   Reusable let-step frame (maxSteps × signalBytes)
 inputTableBase .. memNeeded - 1                  Optional lenient-mode input address table
@@ -136,6 +136,8 @@ structure CompileConfig where
 - `compileGeneralCircuit` / `compileGeneralCircuitWasm` / `compileGeneralCircuitR1CS` / `compileGeneralCircuitR1CSBin` — for `GeneralFormalCircuit (F p) Input Output`
 - `compileFormalAssertion` / `compileFormalAssertionWasm` / `compileFormalAssertionR1CS` / `compileFormalAssertionR1CSBin` — for `FormalAssertion (F p) Input` (`nOutputs = 0`)
 
+The bundled `CompiledCircuit` returned by `compile*Circuit` / `compileFormalAssertion` contains `wasm` and `r1csBin`, computed from a single shared flattening pass, with pretty-printed R1CS JSON serialized lazily on demand via `compiled.toR1CSJson`.
+
 Distinct witness-variable outputs are reused directly with zero overhead; if a circuit returns a constant, compound expression, pass-through input, or duplicate variable, `Formal.lean` automatically materializes a fresh equality-constrained output witness.
 
 ### Low-level entry points (`Compile.lean` / `R1CS.lean`)
@@ -167,9 +169,11 @@ def compileR1CSBin (fieldPrime numInputs : ℕ) (inputNames : List String := [])
 
 ### Choosing `numWords` (`defaultNumWords p`)
 
+- `fieldPrime` must be at least `2` (and odd when `numWords > 1`).
 - `numWords` must satisfy `numWords * 64 ≥ bitLength(fieldPrime)`.
 - Use `1` only for primes ≤ 2³² so `(p - 1)² < 2⁶⁴` before modular reduction (enforced with an error otherwise).
 - Use `2` for primes between 2³² and 2¹²⁸ (e.g. `pSHA256`), and `4` for both BN254 (254-bit) and BLS12-381 (255-bit).
+- The external Circom 2 / `.r1cs` ABI word width (`abiN32 = 2 · ⌈bitLength(p) / 64⌉`, `n8 = 4 · abiN32`) is derived from `fieldPrime` independently of internal `numWords`, so 33–64-bit primes (like `pSHA256`) and custom `numWords` overrides always match `snarkjs` `.r1cs` / `.wtns` headers.
 
 ## Supported operations
 
@@ -239,7 +243,7 @@ For writing circuit witnesses, see [doc/witgen-authoring.md](../../../doc/witgen
 
 - **32-bit WASM linear memory**: total signal + step memory must fit within 4 GiB (the WebAssembly MVP 32-bit address space); exceeding it fails at compile time.
 - **`dataGet` / `hintGet`**: committed/uncommitted prover data from the Lean environment is not representable in a standalone WASM module and fails with `.error`.
-- **R1CS export**: lookups and interactions cannot be expressed as quadratic constraints and are rejected. Note that `snarkjs r1cs export json` only works for known curve primes (e.g. BN254, BLS12-381); `r1cs info` and `groth16 setup` work for any supported prime.
+- **R1CS export**: lookups and interactions cannot be expressed as quadratic constraints and are rejected. Note that `snarkjs r1cs export json` and `snarkjs wtns check` only support known pairing curve primes (BN254, BLS12-381); `r1cs info`, `wtns calculate`, and `wtns export json` work for any prime.
 - **`init(sanityCheck)`**: the Circom 2 `sanityCheck` flag is accepted but ignored; use `snarkjs wtns check` to verify witness satisfaction against `.r1cs`.
 
 ## References

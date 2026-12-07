@@ -100,6 +100,15 @@ private def computeChunkLocals (nw : ℕ) : List (String × ValType) :=
 -- getInputSignalSize returns -1 (0xFFFFFFFF) for unknown input names.
 private def signalNotFound : ℕ := 2^32 - 1
 
+/-- Number of 64-bit words in the snarkjs / r1csfile external ABI encoding of
+    `fieldPrime`: `⌈bitLength(fieldPrime) / 64⌉` (at least 1).
+    Decoupled from internal `numWords` so 33–64-bit primes (which use 2 internal
+    Montgomery limbs) and custom `numWords` overrides match `snarkjs`'s fixed
+    `n8 = 8 * abiNumWords fieldPrime`. -/
+def abiNumWords (fieldPrime : ℕ) : ℕ :=
+  let primeBits := Nat.log2 fieldPrime + 1
+  max 1 ((primeBits + limbBits - 1) / limbBits)
+
 /-- Minimum number of 64-bit limbs needed for prime `p`:
     - `1` when `p ≤ 2^32` (single-word fast path, since `(p - 1)^2 < 2^64`),
     - `max 2 ⌈bitLength(p) / 64⌉` otherwise (multi-word Montgomery path). -/
@@ -233,7 +242,9 @@ def genSingleWordArith (p : ℕ) : List Func :=
     { name := "$finv"
       params := [("", .i64)]
       results := [.i64]
-      body := [local.get 0, i64.const pm2, call "$fpow"] }
+      body :=
+        if p = 2 then [local.get 0, i64.const 2, i64.rem_u]
+        else [local.get 0, i64.const pm2, call "$fpow"] }
   ]
 
 /-! ## Multi-word field arithmetic (numWords > 1) -/
@@ -605,25 +616,34 @@ inductive LoopIdx where
   | runtime (localIdx : ℕ)
 deriving Inhabited
 
+/-- Sort of a defined let-step in the current witness op's step frame. -/
+inductive StepSort where
+  | field
+  | u64
+deriving Repr, DecidableEq, Inhabited
+
 /-- Compilation context for memory-backed WASM lowering and R1CS flattening.
     All circuit variables (inputs and witnesses) live in WASM linear memory at
-    `signalBase + signalOfVar vm v * signalBytes`, and per-op let-steps live in
-    a reusable frame at `stepBase + i * signalBytes`. -/
+    `signalBase + sig * signalBytes`, and per-op let-steps live in a reusable
+    frame at `stepBase + i * signalBytes`. -/
 structure VarMap where
   /-- Total number of input signals (public + private). -/
   numInputs : ℕ := 0
   /-- Number of private input signals. -/
   numPrvInputs : ℕ := 0
-  /-- Number of 64-bit limbs per field element. -/
+  /-- Number of internal 64-bit limbs per field element. -/
   numWords : ℕ := 1
   /-- The field prime, for computing Montgomery-form constants. -/
   prime : ℕ := 0
   /-- Base byte address in linear memory of signal 0. -/
   signalBase : ℕ := 0
-  /-- Byte width of one signal (`numWords * 8`). -/
+  /-- Byte width of one internal signal (`numWords * 8`). -/
   signalBytes : ℕ := 8
   /-- Base byte address in linear memory of the reusable let-step frame. -/
   stepBase : ℕ := 0
+  /-- Sorts of let-steps defined so far in the current witness op, for
+      compile-time bounds and sort checking of `localVar`. -/
+  stepSorts : Array StepSort := #[]
   /-- Inside a `mapRange` body, either a compile-time constant or a WASM local index. -/
   loopIdx : LoopIdx := .none
   /-- Number of declared output witnesses (`outputVars.length`). -/
@@ -634,17 +654,22 @@ structure VarMap where
   varToSignal : Array ℕ := #[]
 deriving Inhabited
 
-/-- O(1) R1CS signal index of circuit variable `v`. -/
-def signalOfVar (vm : VarMap) (v : ℕ) : ℕ :=
-  vm.varToSignal.getD v (1 + v)
+/-- Checked O(1) R1CS signal index of circuit variable `v`.
+    Returns an error if `v` is outside `[0, totalVars)` rather than silently
+    falling back to an unchecked offset. -/
+def signalOfVar? (vm : VarMap) (v : ℕ) : Except String ℕ :=
+  match vm.varToSignal[v]? with
+  | some sig => pure sig
+  | none => .error s!"variable index {v} is out of range (circuit has {vm.varToSignal.size} variables)"
 
 /-- Byte address in WASM linear memory of signal `sig`. -/
 def VarMap.signalAddr (vm : VarMap) (sig : ℕ) : ℕ :=
   vm.signalBase + sig * vm.signalBytes
 
-/-- Byte address in WASM linear memory of circuit variable `v`. -/
-def VarMap.varAddr (vm : VarMap) (v : ℕ) : ℕ :=
-  vm.signalAddr (signalOfVar vm v)
+/-- Checked byte address in WASM linear memory of circuit variable `v`. -/
+def VarMap.varAddr? (vm : VarMap) (v : ℕ) : Except String ℕ := do
+  let sig ← signalOfVar? vm v
+  pure (vm.signalAddr sig)
 
 /-- Byte address in WASM linear memory of let-step `i` in the reusable step frame. -/
 def VarMap.stepAddr (vm : VarMap) (i : ℕ) : ℕ :=
@@ -660,13 +685,24 @@ structure CircuitPlan (F : Type) where
   numPrvInputs : ℕ
   prvInputVars : List ℕ
 
-/-- Validate inputs, flatten operations, check for `native` witnesses, and build
-    the shared signal layout. Used by both `compileModule` and `compileConstraints`. -/
-def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
+/-- Validate prime, limb width, inputs, outputs, and `native` witnesses on an
+    already-flattened operation list, and build the shared signal layout.
+    Used by `compileModule`, `R1CS`, and `Formal`. -/
+def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
     (inputNames : List String) (outputVarIdx : List ℕ)
-    (ops : List (Operation F)) (numWords : ℕ)
+    (flatOps : List (FlatOperation F)) (numWords : ℕ)
     (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
     Except String (CircuitPlan F) := do
+  if fieldPrime < 2 then
+    throw s!"{caller}: fieldPrime ({fieldPrime}) must be at least 2"
+  let primeBits := Nat.log2 fieldPrime + 1
+  let minWords := (primeBits + limbBits - 1) / limbBits
+  if numWords = 1 ∧ fieldPrime > singleWordPrimeMax then
+    throw s!"{caller}: numWords=1 requires a prime <= 2^32 to avoid i64.mul overflow; got a {primeBits}-bit prime, use numWords = {max minWords minMultiWordWords}"
+  if numWords * limbBits < primeBits then
+    throw s!"{caller}: numWords={numWords} is insufficient for a {primeBits}-bit prime; need at least {minWords} words"
+  if numWords > 1 ∧ fieldPrime % 2 = 0 then
+    throw s!"{caller}: multi-word Montgomery arithmetic (numWords={numWords}) requires an odd prime; got even fieldPrime={fieldPrime}"
   if !inputNames.isEmpty ∧ inputNames.length ≠ numInputs then
     throw s!"{caller}: {inputNames.length} input names for {numInputs} inputs (either none, or one per input)"
   if !inputNames.isEmpty ∧ hasDuplicateStrings inputNames then
@@ -674,7 +710,6 @@ def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
   let prvInputVars ← resolvePrivateInputs caller numInputs numPrvInputs privateInputIdx
   let resolvedPrv := prvInputVars.length
   let resolvedPub := numInputs - resolvedPrv
-  let flatOps := Operations.toFlat ops
   let (witnessTotal, maxSteps, hasNative) := flatOps.foldl
     (fun ((w, ms, nat) : ℕ × ℕ × Bool) (op : FlatOperation F) =>
       match op with
@@ -686,10 +721,10 @@ def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
     throw s!"{caller}: cannot compile a `native` witness (arbitrary Lean closure); rewrite it as structured witness IR"
   let totalVars := numInputs + witnessTotal
   checkDistinctInRange s!"{caller}: outputVarIdx" outputVarIdx numInputs totalVars
-  let n32 := numWords * i32PerLimb
-  let signalBaseRaw := srwmBaseAddress + n32 * bytesPerI32
+  let abiN32 := abiNumWords fieldPrime * i32PerLimb
+  let signalBaseRaw := srwmBaseAddress + abiN32 * bytesPerI32
   let signalBase := ((signalBaseRaw + bytesPerI64 - 1) / bytesPerI64) * bytesPerI64
-  let signalBytes := n32 * bytesPerI32
+  let signalBytes := numWords * bytesPerI64
   let varToSignal := buildVarToSignal totalVars numInputs outputVarIdx prvInputVars
   let vm : VarMap := {
     numInputs
@@ -699,6 +734,7 @@ def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
     signalBase
     signalBytes
     stepBase := 0  -- filled in once intermediate count is known
+    stepSorts := #[]
     loopIdx := .none
     numOutputs := outputVarIdx.length
     outputVars := outputVarIdx
@@ -713,6 +749,16 @@ def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
     numPrvInputs := resolvedPrv
     prvInputVars
   }
+
+/-- Validate inputs, flatten operations, check for `native` witnesses, and build
+    the shared signal layout. Used by both `compileModule` and `compileConstraints`. -/
+def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
+    (inputNames : List String) (outputVarIdx : List ℕ)
+    (ops : List (Operation F)) (numWords : ℕ)
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
+    Except String (CircuitPlan F) :=
+  prepareCircuitPlanFromFlat caller fieldPrime numInputs inputNames outputVarIdx
+    (Operations.toFlat ops) numWords numPrvInputs privateInputIdx
 
 /-- 64-bit FNV-1a hash (offset basis 0xCBF29CE484222325, prime 0x100000001B3),
     matching the `fnvHash` in circom_runtime (snarkjs). Input names must be
@@ -756,11 +802,6 @@ private def storeDynMemLimbs (addrLocal nw : ℕ) : List Instr :=
     [ local.get addrLocal, local.get (scratchBaseLocal + w), .memStore .i64 (w * bytesPerI64) alignmentI64 ]
   capture ++ stores
 
-/-- Load circuit variable `idx` from signal memory (already in Montgomery form
-    when `numWords > 1`). -/
-def pushVar (idx : ℕ) (vm : VarMap) (cb : CodeBuilder) : CodeBuilder :=
-  pushMemLimbs (vm.varAddr idx) vm.numWords cb
-
 /-- Load `nw` limbs of let-step `stepIdx` from the reusable step frame in linear memory. -/
 def pushStepVar (stepIdx : ℕ) (vm : VarMap) (cb : CodeBuilder) : CodeBuilder :=
   pushMemLimbs (vm.stepAddr stepIdx) vm.numWords cb
@@ -768,7 +809,9 @@ def pushStepVar (stepIdx : ℕ) (vm : VarMap) (cb : CodeBuilder) : CodeBuilder :
 /-- Compile an `Expression F` (var, const, add, mul) to WASM instructions.
     Structurally recursive on the expression tree, mirroring `Expression.eval`. -/
 def compileExpr (vm : VarMap) : Expression F → CodeBuilder → Except String CodeBuilder
-  | .var i, cb => pure (pushVar i.index vm cb)
+  | .var i, cb => do
+    let addr ← vm.varAddr? i.index
+    pure (pushMemLimbs addr vm.numWords cb)
   | .const c, cb => pure (pushConst c vm cb)
   | .add a e, cb => do
     let cb ← compileExpr vm a cb
@@ -858,7 +901,11 @@ def compileFExpr (vm : VarMap) : FExpr F → CodeBuilder → Except String CodeB
       let cb := pushCoeff (montR2 vm.prime nw) nw |> fun instrs =>
         instrs.foldl (fun cb' i => cb'.push i) cb
       pure (cb.push (call "$fmul"))
-  | .localVar i, cb => pure (pushStepVar i vm cb)
+  | .localVar i, cb =>
+    match vm.stepSorts[i]? with
+    | some .field => pure (pushStepVar i vm cb)
+    | some .u64 => .error s!"compileFExpr: localVar {i} was defined by letU, expected letF"
+    | none => .error s!"compileFExpr: localVar {i} is out of range ({vm.stepSorts.size} steps defined)"
   | .listGet xs i, cb => do
     let nw := vm.numWords
     if xs.any fun e => containsListGet e then
@@ -888,7 +935,11 @@ def compileU64Expr (vm : VarMap) : U64Expr F → CodeBuilder → Except String C
     | .runtime localIdx => pure (cb.push (local.get localIdx))
     | .none => .error "compileU64Expr: idx used outside of a mapRange loop"
   | .localVar i, cb =>
-    pure (cb.push (i32.const (vm.stepAddr i)) |>.push (.memLoad .i64 0 alignmentI64))
+    match vm.stepSorts[i]? with
+    | some .u64 =>
+      pure (cb.push (i32.const (vm.stepAddr i)) |>.push (.memLoad .i64 0 alignmentI64))
+    | some .field => .error s!"compileU64Expr: localVar {i} was defined by letF, expected letU"
+    | none => .error s!"compileU64Expr: localVar {i} is out of range ({vm.stepSorts.size} steps defined)"
   | .add a e, cb => do
     let cb ← compileU64Expr vm a cb; let cb ← compileU64Expr vm e cb; pure (cb.push i64.add)
   | .mul a e, cb => do
@@ -985,11 +1036,14 @@ def compileBExpr (vm : VarMap) : BExpr F → CodeBuilder → Except String CodeB
     let nw := vm.numWords
     let limbIdx := i / limbBits
     let bitIdx := i % limbBits
+    -- Always compile/validate `x` even when `limbIdx ≥ nw` so unsupported
+    -- constructs (`dataGet`, `hintGet`, nested `listGet`, invalid `localVar`/`var`)
+    -- are rejected at compile time.
+    let xCB ← compileFExpr vm x {}
     if limbIdx ≥ nw then
       pure (cb.push (i32.const 0))
     else do
       let tmpBase := scratchBaseLocal
-      let xCB ← compileFExpr vm x {}
       let fromMont : List Instr := if nw = 1 then []
         else pushCoeff 1 nw ++ [call "$fmul"]
       let capture : List Instr := (List.range nw).reverse.map fun w => local.set (tmpBase + w)
@@ -1034,24 +1088,26 @@ def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
     else (i2, c2) :: addLinCombs ((i1, c1) :: xs) ys
 
 open Expression (var const add mul) in
-def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → (List (ℕ × F) × FlattenState F)
-  | .var i, st => ([(signalOfVar vm i.index, (1 : F))], st)
-  | .const c, st => ([(0, c)], st)
-  | .add a b, st =>
-    let (la, st1) := flattenExpr vm a st
-    let (lb, st2) := flattenExpr vm b st1
-    (addLinCombs la lb, st2)
-  | .mul a b, st =>
-    let (la, st1) := flattenExpr vm a st
-    let (lb, st2) := flattenExpr vm b st1
+def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → Except String (List (ℕ × F) × FlattenState F)
+  | .var i, st => do
+    let sig ← signalOfVar? vm i.index
+    pure ([(sig, (1 : F))], st)
+  | .const c, st => pure ([(0, c)], st)
+  | .add a b, st => do
+    let (la, st1) ← flattenExpr vm a st
+    let (lb, st2) ← flattenExpr vm b st1
+    pure (addLinCombs la lb, st2)
+  | .mul a b, st => do
+    let (la, st1) ← flattenExpr vm a st
+    let (lb, st2) ← flattenExpr vm b st1
     if isConstant la then
-      (scaleLinComb ((la.head?.getD (0,0)).2) lb, st2)
+      pure (scaleLinComb ((la.head?.getD (0,0)).2) lb, st2)
     else if isConstant lb then
-      (scaleLinComb ((lb.head?.getD (0,0)).2) la, st2)
+      pure (scaleLinComb ((lb.head?.getD (0,0)).2) la, st2)
     else
       let k := st2.nextSignal
       let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-      ([(k, (1 : F))], st3)
+      pure ([(k, (1 : F))], st3)
 
 /-! ## AST-based witness and intermediate computation (memory-backed & chunked) -/
 
@@ -1092,13 +1148,15 @@ def compileLinComb (lc : List (ℕ × F)) (signalBase signalBytes numWords prime
 
 /-- Discover intermediate signals induced by assertions (count and constraints). -/
 def discoverIntermediates (vm : VarMap) (flatOps : List (FlatOperation F)) (startSignal : ℕ) :
-    ℕ × List (Constraint F) :=
-  let st := flatOps.foldl (fun (acc : FlattenState F) (op : FlatOperation F) =>
+    Except String (ℕ × List (Constraint F)) := do
+  let st ← flatOps.foldlM (fun (acc : FlattenState F) (op : FlatOperation F) =>
     match op with
-    | .assert e => (flattenExpr vm e acc).2
-    | _ => acc
+    | .assert e => do
+      let (_, acc') ← flattenExpr vm e acc
+      pure acc'
+    | _ => pure acc
   ) ({ nextSignal := startSignal, constraints := [] } : FlattenState F)
-  (st.nextSignal - startSignal, st.constraints.reverse)
+  pure (st.nextSignal - startSignal, st.constraints.reverse)
 
 /-- Compile discovered intermediate constraints into chunked WASM functions.
     Each chunk uses only `nw` fixed scratch locals (0 .. nw-1), storing each
@@ -1119,34 +1177,38 @@ def compileIntermediateChunks (vm : VarMap) (intConstraints : List (Constraint F
   cb.finish
 
 /-- Compile let-steps (`letF`/`letU`) of one witness op into the reusable
-    linear-memory step frame at `vm.stepBase`. -/
+    linear-memory step frame at `vm.stepBase`, returning the updated `VarMap`
+    with defined `stepSorts` for compiling the op's output `VExpr`. -/
 def compileSteps (vm : VarMap) (steps : List (Step F)) (b : ChunkBuilder) :
-    Except String ChunkBuilder := do
+    Except String (VarMap × ChunkBuilder) := do
   let nw := vm.numWords
-  let (_, bF) ← steps.foldlM (fun ((idx, b) : ℕ × ChunkBuilder) step => do
-    let addr := vm.stepAddr idx
+  steps.foldlM (fun ((vmCur, b) : VarMap × ChunkBuilder) step => do
+    let idx := vmCur.stepSorts.size
+    let addr := vmCur.stepAddr idx
     match step with
     | .letF e =>
-      let cb ← compileFExpr vm e {}
-      pure (idx + 1, b.addBlock (cb.build ++ storeMemLimbs addr nw))
+      let cb ← compileFExpr vmCur e {}
+      let vmNext := { vmCur with stepSorts := vmCur.stepSorts.push .field }
+      pure (vmNext, b.addBlock (cb.build ++ storeMemLimbs addr nw))
     | .letU e =>
-      let cb ← compileU64Expr vm e {}
+      let cb ← compileU64Expr vmCur e {}
       -- Store u64 in limb 0 and zero upper limbs for defensive hygiene.
       let storeLow : List Instr :=
         [ local.set scratchBaseLocal,
           i32.const addr, local.get scratchBaseLocal, .memStore .i64 0 alignmentI64 ]
       let zeroHighs : List Instr := (List.range (nw - 1)) >>= fun w =>
         [ i32.const (addr + (w + 1) * bytesPerI64), i64.const 0, .memStore .i64 0 alignmentI64 ]
-      pure (idx + 1, b.addBlock (cb.build ++ storeLow ++ zeroHighs))
-  ) (0, b)
-  pure bF
+      let vmNext := { vmCur with stepSorts := vmCur.stepSorts.push .u64 }
+      pure (vmNext, b.addBlock (cb.build ++ storeLow ++ zeroHighs))
+  ) (vm, b)
 
 /-- Compile a list of FExpr literals directly into signal memory, chunked. -/
 def compileLit (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) (es : List (FExpr F)) :
     Except String (ℕ × ChunkBuilder) :=
   es.foldlM (fun ((vi, b) : ℕ × ChunkBuilder) (e : FExpr F) => do
     let cb ← compileFExpr vm e {}
-    let store := storeMemLimbs (vm.varAddr vi) vm.numWords
+    let addr ← vm.varAddr? vi
+    let store := storeMemLimbs addr vm.numWords
     pure (vi + 1, b.addBlock (cb.build ++ store))
   ) (vi, b)
 
@@ -1156,11 +1218,16 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
   | _, .lit es => compileLit vm vi b es.toList
   | _, .mapRange n body => do
     if n = 0 then
+      -- Validate `body` even for a zero-length range so unsupported constructs
+      -- (`dataGet`, `hintGet`, nested `listGet`, invalid `localVar`/`var`) fail at compile time.
+      let _ ← compileFExpr { vm with loopIdx := .const 0 } body {}
       pure (vi, b)
     else
       let nw := vm.numWords
-      let baseSig := signalOfVar vm vi
-      let isContiguous := (List.range n).all fun i => signalOfVar vm (vi + i) == baseSig + i
+      let baseSig ← signalOfVar? vm vi
+      let isContiguous ← (List.range n).foldlM (fun ok i => do
+        let s ← signalOfVar? vm (vi + i)
+        pure (ok && s == baseSig + i)) true
       if isContiguous then
         -- Emit a single compact WASM loop over [0, n) using fixed locals
         -- `loopIdxLocal` (i64) and `outAddrLocal` (i32) — O(1) code size!
@@ -1186,22 +1253,27 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
         -- Non-contiguous outputs split this range: unroll per element into chunks.
         let bF ← (List.range n).foldlM (fun (b : ChunkBuilder) (i : ℕ) => do
           let cb ← compileFExpr { vm with loopIdx := .const i } body {}
-          let store := storeMemLimbs (vm.varAddr (vi + i)) nw
+          let addr ← vm.varAddr? (vi + i)
+          let store := storeMemLimbs addr nw
           pure (b.addBlock (cb.build ++ store))
         ) b
         pure (vi + n, bF)
   | n, .envRange offset => do
+    if offset + n > vm.varToSignal.size then
+      throw s!"compileVExpr: envRange [{offset}, {offset + n}) exceeds circuit variable count {vm.varToSignal.size}"
+    if vi + n > vm.varToSignal.size then
+      throw s!"compileVExpr: envRange destination [{vi}, {vi + n}) exceeds circuit variable count {vm.varToSignal.size}"
     -- Direct memory-to-memory limb copy from each source signal to its destination witness.
     let nw := vm.numWords
-    let bF := (List.range n).foldl (fun (b : ChunkBuilder) (i : ℕ) =>
-      let srcAddr := vm.varAddr (offset + i)
-      let dstAddr := vm.varAddr (vi + i)
+    let bF ← (List.range n).foldlM (fun (b : ChunkBuilder) (i : ℕ) => do
+      let srcAddr ← vm.varAddr? (offset + i)
+      let dstAddr ← vm.varAddr? (vi + i)
       let copyInstrs : List Instr := (List.range nw) >>= fun w =>
         [ i32.const (dstAddr + w * bytesPerI64),
           i32.const (srcAddr + w * bytesPerI64),
           .memLoad .i64 0 alignmentI64,
           .memStore .i64 0 alignmentI64 ]
-      b.addBlock copyInstrs
+      pure (b.addBlock copyInstrs)
     ) b
     pure (vi + n, bF)
   | n, .bitsOf x => do
@@ -1214,20 +1286,23 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
       else pushCoeff 1 nw ++ [call "$fmul"]
     let captureX : List Instr := (List.range nw).reverse.map fun w => local.set (scratchBaseLocal + w)
     let oneLimbs : List ℕ := if nw = 1 then [1] else toLimbs (montR vm.prime nw) nw
-    let bitInstrs : List Instr := (List.range n) >>= fun i =>
+    let bitCB ← (List.range n).foldlM (fun (cb : CodeBuilder) (i : ℕ) => do
       let limbIdx := i / limbBits
       let bitIdx := i % limbBits
-      let dstAddr := vm.varAddr (vi + i)
+      let dstAddr ← vm.varAddr? (vi + i)
       let storeZero : List Instr := (List.range nw) >>= fun w =>
         [ i32.const (dstAddr + w * bytesPerI64), i64.const 0, .memStore .i64 0 alignmentI64 ]
-      if limbIdx ≥ nw then
-        storeZero
-      else
-        let storeOne : List Instr := (oneLimbs.zipIdx) >>= fun (val, w) =>
-          [ i32.const (dstAddr + w * bytesPerI64), i64.const val, .memStore .i64 0 alignmentI64 ]
-        [ local.get (scratchBaseLocal + limbIdx), i64.const (2^bitIdx), i64.and, i64.eqz,
-          .ifElse "" none storeZero storeOne ]
-    pure (vi + n, b.addBlock (xCB.build ++ fromMont ++ captureX ++ bitInstrs))
+      let instrs : List Instr :=
+        if limbIdx ≥ nw then
+          storeZero
+        else
+          let storeOne : List Instr := (oneLimbs.zipIdx) >>= fun (val, w) =>
+            [ i32.const (dstAddr + w * bytesPerI64), i64.const val, .memStore .i64 0 alignmentI64 ]
+          [ local.get (scratchBaseLocal + limbIdx), i64.const (2^bitIdx), i64.and, i64.eqz,
+            .ifElse "" none storeZero storeOne ]
+      pure (cb.pushList instrs)
+    ) {}
+    pure (vi + n, b.addBlock (xCB.build ++ fromMont ++ captureX ++ bitCB.build))
   | _, .append a bExpr => do
     let (vi', b') ← compileVExpr vm vi b a
     compileVExpr vm vi' b' bExpr
@@ -1238,8 +1313,8 @@ def processFlatOps :
     List (FlatOperation F) → VarMap → ℕ → ChunkBuilder → Except String (ℕ × ChunkBuilder)
   | [], _, finalVarIdx, b => pure (finalVarIdx, b)
   | .witness _ (.ir steps vexpr) :: rest, vm, vi, b => do
-    let bS ← compileSteps vm steps b
-    let (viOut, bOut) ← compileVExpr vm vi bS vexpr
+    let (vmS, bS) ← compileSteps vm steps b
+    let (viOut, bOut) ← compileVExpr vmS vi bS vexpr
     processFlatOps rest vm viOut bOut
   | .witness _ (.native _) :: _, _, _, _ =>
     .error "processFlatOps: cannot compile a `native` witness (arbitrary Lean closure); rewrite it as structured witness IR"
@@ -1266,51 +1341,33 @@ private def buildChunkedFuncs (baseName : String) (chunkLocals : List (String ×
 private def u32BytesLE (n : ℕ) : List ℕ :=
   (List.range 4).map fun i => (n >>> (8 * i)) % 256
 
-/-- Compile to a WASM binary module (LEB128-encoded WASM).
-    - `numWords` must be at least `⌈bitLength(fieldPrime) / 64⌉`, and
-      `numWords = 1` additionally requires `fieldPrime ≤ 2^32`.
-    - `inputNames` enables strict snarkjs input validation: when non-empty (one
-      name per input, public + private) the module matches the FNV-1a hash of
-      each `input.json` key and rejects unknown keys. When empty, lenient mode
-      accepts a single key holding all `numInputs` values.
-    - `outputVarIdx` (circuit-variable indices of the outputs) switches the
-      signal layout to outputs-first: signal `0` = constant `1`,
-      `1..nOutputs` = outputs, then public inputs, then private inputs, then
-      remaining witnesses and intermediates.
-    - `numPrvInputs` / `privateInputIdx` partition the `numInputs` inputs into
-      public inputs and private inputs (default: all inputs public).
-      When `privateInputIdx` is empty, the last `numPrvInputs` inputs are
-      private; when non-empty, those explicit input variable indices are private.
-    Returns an error for inputs the compiler does not support. -/
-def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
-    (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
+/-- Compile a validated `CircuitPlan` to a WASM binary module (LEB128-encoded WASM).
+    Shared by `compileModule` and `Formal.lean` so `prepareCircuitPlan` only runs once. -/
+def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     Except String ByteArray := do
-  let nw := numWords
-  let primeBits := Nat.log2 fieldPrime + 1
-  let minWords := (primeBits + limbBits - 1) / limbBits
-  if nw = 1 ∧ fieldPrime > singleWordPrimeMax then
-    throw s!"compileModule: numWords=1 requires a prime <= 2^32 to avoid i64.mul overflow; got a {primeBits}-bit prime, use numWords = {max minWords minMultiWordWords}"
-  if nw * limbBits < primeBits then
-    throw s!"compileModule: numWords={nw} is insufficient for a {primeBits}-bit prime; need at least {minWords} words"
-  let plan ← prepareCircuitPlan "compileModule" fieldPrime numInputs inputNames outputVarIdx ops nw numPrvInputs privateInputIdx
-  let numOutputs := outputVarIdx.length
-  let n32 := nw * i32PerLimb
+  let fieldPrime := plan.vm.prime
+  let numInputs := plan.vm.numInputs
+  let numOutputs := plan.vm.numOutputs
+  let nw := plan.vm.numWords
+  let abiNw := abiNumWords fieldPrime
+  let abiN32 := abiNw * i32PerLimb
   let srwmBase := srwmBaseAddress
   let signalBase := plan.vm.signalBase
   let signalBytes := plan.vm.signalBytes
   let startSignal := 1 + numInputs + plan.witnessCount
-  let (numInt, intConstraints) := discoverIntermediates plan.vm plan.flatOps startSignal
+  let (numInt, intConstraints) ← discoverIntermediates plan.vm plan.flatOps startSignal
   let totalSignals := startSignal + numInt
   -- Linear memory layout:
   --   [0..3]                                    : computedFlag
-  --   [srwmBase .. srwmBase + signalBytes)      : SRWM
-  --   [signalBase .. stepBase)                  : signal array (`totalSignals` entries)
-  --   [stepBase .. inputTableBase)              : reusable let-step frame (`maxSteps` entries)
+  --   [srwmBase .. srwmBase + abiN32 * 4)       : SRWM (`abiN32` 32-bit words)
+  --   [signalBase .. stepBase)                  : signal array (`totalSignals` × `nw` limbs)
+  --   [stepBase .. inputTableBase)              : reusable let-step frame (`maxSteps` × `nw` limbs)
   --   [inputTableBase .. memNeeded)             : optional lenient-mode input address table
   let stepBase := signalBase + totalSignals * signalBytes
   let vm := { plan.vm with stepBase }
-  let inputsContiguous := (List.range numInputs).all fun j => signalOfVar vm j == 1 + numOutputs + j
+  let inputsContiguous ← (List.range numInputs).foldlM (fun ok j => do
+    let s ← signalOfVar? vm j
+    pure (ok && s == 1 + numOutputs + j)) true
   let needsInputTable := inputNames.isEmpty ∧ !inputsContiguous
   let inputTableBase := stepBase + plan.maxSteps * signalBytes
   let inputTableBytes := if needsInputTable then numInputs * bytesPerI32 else 0
@@ -1377,8 +1434,9 @@ def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     body := setSig0Mont ++ convertInputsLoop ++ runCalls ++ convertOutputsLoop
       ++ [ i32.const computedFlagAddr, i32.const computedFlagSet, i32.store 0 ]
   }
-  -- Tail of getWitness: copy all n32 32-bit words of signal $i to SRWM[0..n32-1].
-  let gwTail : List Instr := (List.range n32) >>= fun w =>
+  -- Tail of getWitness: copy the low `abiN32` 32-bit words of signal $i to SRWM
+  -- (normal-form values fit in `abiNw` 64-bit limbs, so upper internal limbs are 0).
+  let gwTail : List Instr := (List.range abiN32) >>= fun w =>
     [ i32.const (srwmBase + w * bytesPerI32),
       local.get 0, i32.const signalBytes, .binop .i32 .mul,
       .memLoad .i32 (signalBase + w * bytesPerI32) alignmentI32,
@@ -1386,15 +1444,24 @@ def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
   let ensureComputed : List Instr :=
     [ i32.const computedFlagAddr, i32.load 0, i32.eqz,
       if_ none [call "$runWitness"] [] ]
+  let strictInputChecksCB ← (inputNames.zipIdx).foldlM (fun (cb : CodeBuilder) (n, j) => do
+    let h := fnv1a64 n
+    let addr ← vm.varAddr? j
+    pure (cb.pushList
+      [ local.get 0, i32.const (h >>> 32), i32.eq,
+        local.get 1, i32.const (h % 2^32), i32.eq, i32.and,
+        .ifElse "" none [i32.const addr, local.set 3, br "found"] [] ])
+  ) {}
+  let strictInputChecks := strictInputChecksCB.build
   -- snarkjs ABI functions
   let abiFuncs : List Func := [
     { name := "$getFieldNumLen32"
       exportName := some "getFieldNumLen32"
       results := [.i32]
-      body := [i32.const n32] },
+      body := [i32.const abiN32] },
     { name := "$getRawPrime"
       exportName := some "getRawPrime"
-      body := (List.range n32) >>= fun w =>
+      body := (List.range abiN32) >>= fun w =>
         [ i32.const (srwmBase + w * bytesPerI32),
           i32.const ((fieldPrime >>> (w * hiWordShift)) % (2^hiWordShift)),
           .memStore .i32 0 alignmentI32 ] },
@@ -1437,12 +1504,17 @@ def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
       locals := [("$addr", .i32)]
       body :=
         let addrIdx : ℕ := 3
+        -- Load `abiNw` 64-bit limbs from SRWM and zero-pad upper internal limbs (`w ≥ abiNw`).
         let storeLimbs : List Instr := (List.range nw) >>= fun w =>
-          [ local.get addrIdx,
-            i32.const (srwmBase + 2*w*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
-            i32.const (srwmBase + (2*w+1)*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
-            i64.const hiWordShift, i64.shl, i64.or,
-            .memStore .i64 (w * bytesPerI64) alignmentI64 ]
+          if w < abiNw then
+            [ local.get addrIdx,
+              i32.const (srwmBase + 2*w*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
+              i32.const (srwmBase + (2*w+1)*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
+              i64.const hiWordShift, i64.shl, i64.or,
+              .memStore .i64 (w * bytesPerI64) alignmentI64 ]
+          else
+            [ local.get addrIdx, i64.const 0,
+              .memStore .i64 (w * bytesPerI64) alignmentI64 ]
         if inputNames.isEmpty then
           if inputsContiguous then
             [ i32.const (signalBase + (1 + numOutputs) * signalBytes),
@@ -1454,13 +1526,7 @@ def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
               local.set addrIdx ] ++ storeLimbs
         else
           -- Flat dispatch inside `block "found"` (nesting depth 2).
-          let checks : List Instr := (inputNames.zipIdx) >>= fun (n, j) =>
-            let h := fnv1a64 n
-            let addr := vm.varAddr j
-            [ local.get 0, i32.const (h >>> 32), i32.eq,
-              local.get 1, i32.const (h % 2^32), i32.eq, i32.and,
-              .ifElse "" none [i32.const addr, local.set addrIdx, br "found"] [] ]
-          [ block "found" (checks ++ [.unreachable]) ] ++ storeLimbs },
+          [ block "found" (strictInputChecks ++ [.unreachable]) ] ++ storeLimbs },
     { name := "$getWitness"
       exportName := some "getWitness"
       params := [("$i", .i32)]
@@ -1501,16 +1567,42 @@ def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     if nw == 1 then genSingleWordArith fieldPrime
     else genMultiWordArith fieldPrime nw ++ [genToMontAt fieldPrime nw, genFromMontAt nw]
   let signalInit : List ℕ := 1 :: (List.replicate (signalBytes - 1) 0)
-  let inputTableSegment : List (ℕ × List ℕ) :=
-    if needsInputTable then
-      let bytes := (List.range numInputs) >>= fun j => u32BytesLE (vm.varAddr j)
-      [(inputTableBase, bytes)]
-    else []
+  let inputTableSegment : List (ℕ × List ℕ) ←
+    if needsInputTable then do
+      let bytesRev ← (List.range numInputs).foldlM (fun (acc : List ℕ) j => do
+        let addr ← vm.varAddr? j
+        pure ((u32BytesLE addr).reverse ++ acc)) []
+      pure [(inputTableBase, bytesRev.reverse)]
+    else pure []
   let module : Ast.Module := {
     memoryPages := memPages
     dataSegments := (signalBase, signalInit) :: inputTableSegment
     funcs := arithFuncs ++ computeFuncs ++ intFuncs ++ [runWitnessFunc, witnessFunc] ++ abiFuncs
   }
   Binary.Module.toBinary module
+
+/-- Compile to a WASM binary module (LEB128-encoded WASM).
+    - `fieldPrime` must be at least 2 (and odd when `numWords > 1`).
+    - `numWords` must be at least `⌈bitLength(fieldPrime) / 64⌉`, and
+      `numWords = 1` additionally requires `fieldPrime ≤ 2^32`.
+    - `inputNames` enables strict snarkjs input validation: when non-empty (one
+      name per input, public + private) the module matches the FNV-1a hash of
+      each `input.json` key and rejects unknown keys. When empty, lenient mode
+      accepts a single key holding all `numInputs` values.
+    - `outputVarIdx` (circuit-variable indices of the outputs) switches the
+      signal layout to outputs-first: signal `0` = constant `1`,
+      `1..nOutputs` = outputs, then public inputs, then private inputs, then
+      remaining witnesses and intermediates.
+    - `numPrvInputs` / `privateInputIdx` partition the `numInputs` inputs into
+      public inputs and private inputs (default: all inputs public).
+      When `privateInputIdx` is empty, the last `numPrvInputs` inputs are
+      private; when non-empty, those explicit input variable indices are private.
+    Returns an error for inputs the compiler does not support. -/
+def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
+    (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
+    Except String ByteArray := do
+  let plan ← prepareCircuitPlan "compileModule" fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
+  compileModuleFromPlan inputNames plan
 
 end Backends.Circom

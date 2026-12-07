@@ -277,4 +277,140 @@ and beyond bit 254 (bit 255 is always 0 since val < 2^255). -/
     throw <| IO.userError "BLS12-381 256-bit bitsOf mismatch"
   IO.println "OK: BLS12-381 256-bit bitsOf matches across all 4 limbs"
 
+/- Single-word `$finv` on `p = 2`: verifies `$finv(0) = 0` and `$finv(1) = 1`
+both directly on `genSingleWordArith 2` and through a compiled Circom 2 module. -/
+#eval! withTools ["node", "wasm-validate"] do
+  let funcs := (genSingleWordArith 2).map fun f =>
+    if f.name = "$finv" then { f with exportName := some "inv" }
+    else if f.name = "$fadd" then { f with exportName := some "add" }
+    else if f.name = "$fmul" then { f with exportName := some "mul" }
+    else f
+  let arithWasm ← match Binary.Module.toBinary { funcs } with
+    | .ok b => pure b | .error e => throw <| IO.userError e
+  let arithPath := "/tmp/wasm_semantics_p2_arith.wasm"
+  IO.FS.writeBinFile arithPath arithWasm
+  let v1 ← IO.Process.output { cmd := "wasm-validate", args := #[arithPath] }
+  unless v1.exitCode = 0 do throw <| IO.userError v1.stderr
+  -- Also compile a full Circom 2 module computing `w = inv(x)` over `F 2`.
+  have : Fact (Nat.Prime 2) := ⟨Nat.prime_two⟩
+  let ops : List (Operation (F 2)) :=
+    [.witness 1 (.ir [] (.lit #v[.inv (.expr (.var ⟨0⟩))]))]
+  let modWasm ← match compileModule 2 1 [] [1] ops 1 with
+    | .ok b => pure b | .error e => throw <| IO.userError e
+  let modPath := "/tmp/wasm_semantics_p2_mod.wasm"
+  IO.FS.writeBinFile modPath modWasm
+  let v2 ← IO.Process.output { cmd := "wasm-validate", args := #[modPath] }
+  unless v2.exitCode = 0 do throw <| IO.userError v2.stderr
+  let js := "
+const fs = require('node:fs');
+const [arithPath, modPath] = process.argv.slice(1);
+const arith = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(arithPath))).exports;
+if (arith.inv(0n) !== 0n) throw Error('p=2 finv(0) expected 0, got ' + arith.inv(0n));
+if (arith.inv(1n) !== 1n) throw Error('p=2 finv(1) expected 1, got ' + arith.inv(1n));
+if (arith.add(1n, 1n) !== 0n) throw Error('p=2 add(1,1) expected 0');
+if (arith.mul(1n, 1n) !== 1n) throw Error('p=2 mul(1,1) expected 1');
+const mod = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(modPath))).exports;
+for (const x of [0, 1]) {
+  mod.init(0);
+  mod.writeSharedRWMemory(0, x);
+  mod.writeSharedRWMemory(1, 0);
+  mod.setInputSignal(0, 0, 0);
+  mod.getWitness(1);
+  const out = mod.readSharedRWMemory(0);
+  if (out !== x) throw Error('p=2 module inv(' + x + ') expected ' + x + ', got ' + out);
+}
+"
+  let r ← IO.Process.output { cmd := "node", args := #["-e", js, arithPath, modPath] }
+  unless r.exitCode = 0 do throw <| IO.userError r.stderr
+  IO.println "OK: p = 2 $finv(0) = 0 and $finv(1) = 1 (direct + Circom 2 module)"
+
+/- Looped `mapRange` containing dynamic `listGet` indexed by `U64Expr.idx`,
+plus valid zero-length `mapRange 0`, on both single-word and BN254 multi-word fields. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  -- 1. Single-word p1009: looped mapRange 4 with dynamic listGet(..., .idx) + mapRange 0
+  let opsSmall : List (Operation (F p1009)) :=
+    [ .witness 0 (.ir [] (.mapRange 0 (.add (.expr (.var ⟨0⟩)) (.ofU64 .idx)))),
+      .witness 4 (.ir [] (.mapRange 4 (.listGet
+        [.expr (.var ⟨0⟩), .const 10, .add (.expr (.var ⟨0⟩)) (.const 20), .const 30] .idx))) ]
+  let witSmall ← compileAndWitness p1009 1 ["x"] [] opsSmall 1
+    "/tmp/wasm_semantics_maprange_listget_small.wasm" "{\"x\": \"7\"}"
+  let vs ← IO.Process.output { cmd := "wasm-validate", args := #["/tmp/wasm_semantics_maprange_listget_small.wasm"] }
+  unless vs.exitCode = 0 do throw <| IO.userError vs.stderr
+  unless witSmall = [1, 7, 7, 10, 27, 30] do
+    throw <| IO.userError s!"FAIL small mapRange+listGet+mapRange0: got {witSmall}"
+  -- 2. Multi-word BN254: looped mapRange 4 with dynamic listGet(..., .idx) + mapRange 0
+  let p := Specs.Poseidon.BN254_PRIME
+  let opsBn : List (Operation Specs.Poseidon.F) :=
+    [ .witness 0 (.ir [] (.mapRange 0 (.add (.expr (.var ⟨0⟩)) (.ofU64 .idx)))),
+      .witness 4 (.ir [] (.mapRange 4 (.listGet
+        [.expr (.var ⟨0⟩), .const 10, .add (.expr (.var ⟨0⟩)) (.const 20), .const 30] .idx))) ]
+  let witBn ← compileAndWitness p 1 ["x"] [] opsBn 4
+    "/tmp/wasm_semantics_maprange_listget_bn.wasm" "{\"x\": \"7\"}"
+  let vb ← IO.Process.output { cmd := "wasm-validate", args := #["/tmp/wasm_semantics_maprange_listget_bn.wasm"] }
+  unless vb.exitCode = 0 do throw <| IO.userError vb.stderr
+  unless witBn = [1, 7, 7, 10, 27, 30] do
+    throw <| IO.userError s!"FAIL BN254 mapRange+listGet+mapRange0: got {witBn}"
+  IO.println "OK: looped mapRange with dynamic listGet(.idx) and mapRange 0 agree on single- and multi-word"
+
+/- WASM instance reuse: calling `init` + `setInputSignal` + `getWitness` twice
+with different inputs on the SAME instantiated module produces fresh, exact results
+for single-word (`p1009`), 35-bit 2-limb (`pSHA256`, `abiNw=1 < nw=2`), and BN254 (`nw=4`). -/
+#eval! withTools ["node", "wasm-validate"] do
+  let wasmSmall ← match compileFormalCircuitWasm (mulAddFormal p1009) with
+    | .ok b => pure b | .error e => throw <| IO.userError e
+  let wasmSha ← match compileFormalCircuitWasm (mulAddFormal pSHA256) with
+    | .ok b => pure b | .error e => throw <| IO.userError e
+  let wasmBn ← match compileFormalCircuitWasm (mulAddFormal Specs.Poseidon.BN254_PRIME) with
+    | .ok b => pure b | .error e => throw <| IO.userError e
+  let pSmall := "/tmp/wasm_semantics_reuse_small.wasm"
+  let pSha := "/tmp/wasm_semantics_reuse_sha.wasm"
+  let pBn := "/tmp/wasm_semantics_reuse_bn.wasm"
+  IO.FS.writeBinFile pSmall wasmSmall
+  IO.FS.writeBinFile pSha wasmSha
+  IO.FS.writeBinFile pBn wasmBn
+  for path in [pSmall, pSha, pBn] do
+    let v ← IO.Process.output { cmd := "wasm-validate", args := #[path] }
+    unless v.exitCode = 0 do throw <| IO.userError v.stderr
+  let js := "
+const fs = require('node:fs');
+const [pSmall, pSha, pBn, shaPrimeStr, bnPrimeStr] = process.argv.slice(1);
+function testReuse(path, p, pairs) {
+  const inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(path))).exports;
+  const n32 = inst.getFieldNumLen32();
+  const writeVal = (x) => {
+    for (let i = 0; i < n32; i++) {
+      inst.writeSharedRWMemory(i, Number((x >> BigInt(32 * i)) & 0xffffffffn));
+    }
+  };
+  const readVal = () => {
+    let acc = 0n;
+    for (let i = 0; i < n32; i++) {
+      acc += (BigInt(inst.readSharedRWMemory(i) >>> 0)) << BigInt(32 * i);
+    }
+    return acc;
+  };
+  for (const [a, b] of pairs) {
+    inst.init(0);
+    writeVal(a); inst.setInputSignal(0, 0, 0);
+    writeVal(b); inst.setInputSignal(0, 0, 1);
+    inst.getWitness(1);
+    const out = readVal();
+    const exp = (a * b + 5n) % p;
+    if (out !== exp) throw Error(path + ': reuse mismatch got ' + out + ', expected ' + exp);
+    inst.getWitness(0);
+    if (readVal() !== 1n) throw Error(path + ': signal 0 != 1 after reuse');
+  }
+}
+const shaP = BigInt(shaPrimeStr);
+const bnP = BigInt(bnPrimeStr);
+testReuse(pSmall, 1009n, [[3n, 4n], [100n, 200n], [0n, 0n]]);
+testReuse(pSha, shaP, [[(1n << 33n) + 7n, shaP - 3n], [11n, 13n], [0n, 1n]]);
+testReuse(pBn, bnP, [[bnP - 2n, bnP - 3n], [12345n, 67890n], [0n, bnP - 1n]]);
+"
+  let r ← IO.Process.output {
+    cmd := "node",
+    args := #["-e", js, pSmall, pSha, pBn, toString pSHA256, toString Specs.Poseidon.BN254_PRIME] }
+  unless r.exitCode = 0 do throw <| IO.userError r.stderr
+  IO.println "OK: WASM instance reuse (init + setInputSignal + getWitness twice) verified on p1009, pSHA256, and BN254"
+
 end TestWasmSemantics
