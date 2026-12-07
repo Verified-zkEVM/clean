@@ -17,6 +17,8 @@ public import Clean.Circomlib.Bitify2
 public import Clean.Circomlib.Gates
 public import Clean.Circomlib.Comparators
 public import Clean.Circomlib.CompConstant
+public import Clean.Circomlib.MiMC
+public import Clean.Circomlib.MiMCSponge
 public import Clean.Circomlib.Mux1
 public import Clean.Circomlib.Mux2
 public import Clean.Circomlib.Mux3
