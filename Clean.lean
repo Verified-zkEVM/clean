@@ -1,6 +1,8 @@
 module
 
 public import Clean.Circuit
+public import Clean.Circuit.Simplify
+public import Clean.Circuit.SimplifyFormal
 public import Clean.Circuit.WitnessIRLimbs
 public import Clean.Circuit.WitnessReads
 public import Clean.Examples.WitnessExport
