@@ -55,7 +55,7 @@ end Linear
 
 namespace InitialArk
 
-def main {t : ℕ} (params : Params t)
+def main {t : ℕ} (params : Params p t)
     (input : Vector (Expression (F p)) (t - 1)) : Circuit (F p) (Vector (Expression (F p)) t) := do
   let state : Vector (Expression (F p)) t := Vector.ofFn fun i =>
     if hi : i.val = 0 then
@@ -67,15 +67,15 @@ def main {t : ℕ} (params : Params t)
       (params.C[i.val]'(by have := params.two_le_width; omega) : F p)
   return output
 
-def Spec {t : ℕ} (params : Params t)
+def Spec {t : ℕ} (params : Params p t)
     (input : Vector (F p) (t - 1)) (output : Vector (F p) t) : Prop :=
   output = ark params.C 0 (Specs.PoseidonOptimized.initialState input)
 
-instance elaborated {t : ℕ} (params : Params t) :
-    ElaboratedCircuit (F p) (fields (t - 1)) (fields t) (main (p := p) params) := by
+instance elaborated {t : ℕ} (params : Params p t) :
+    ElaboratedCircuit (F p) (fields (t - 1)) (fields t) (main params) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) :
+theorem soundness {t : ℕ} (params : Params p t) :
     Soundness (F p) (Input := fields (t - 1)) (Output := fields t)
       (main params) (fun _ => True) (Spec params) := by
   circuit_proof_start
@@ -91,7 +91,7 @@ theorem soundness {t : ℕ} (params : Params t) :
   · simp [Specs.Poseidon.ark, Specs.PoseidonOptimized.initialState, hi0, hc,
       circuit_norm, ← h_input]
 
-theorem completeness {t : ℕ} (params : Params t) :
+theorem completeness {t : ℕ} (params : Params p t) :
     Completeness (F p) (Input := fields (t - 1)) (Output := fields t)
       (main params) (fun _ => True) := by
   circuit_proof_start
@@ -99,7 +99,7 @@ theorem completeness {t : ℕ} (params : Params t) :
   intro i hi
   simp [circuit_norm, h_env ⟨i, hi⟩]
 
-def circuit {t : ℕ} (params : Params t) :
+def circuit {t : ℕ} (params : Params p t) :
     FormalCircuit (F p) (fields (t - 1)) (fields t) where
   main := main params
   elaborated := elaborated params
@@ -156,14 +156,14 @@ end Mix
 
 namespace MixS
 
-def firstRow {t : ℕ} (params : Params t) (round : Fin params.nPartial) :
+def firstRow {t : ℕ} (params : Params p t) (round : Fin params.nPartial) :
     Vector ℕ t :=
   let constants := Specs.PoseidonOptimized.sparseRoundConstants params round
   Vector.ofFn fun i => constants[i.val]'(by
     have := params.two_le_width
     omega)
 
-def main {t : ℕ} (params : Params t) (round : Fin params.nPartial)
+def main {t : ℕ} (params : Params p t) (round : Fin params.nPartial)
     (input : Vector (Expression (F p)) t) : Circuit (F p) (Vector (Expression (F p)) t) := do
   let constants := Specs.PoseidonOptimized.sparseRoundConstants params round
   let output : Vector (Expression (F p)) t <== Vector.ofFn fun i =>
@@ -176,15 +176,15 @@ def main {t : ℕ} (params : Params t) (round : Fin params.nPartial)
           omega) : F p)
   return output
 
-def Spec {t : ℕ} (params : Params t) (round : Fin params.nPartial)
+def Spec {t : ℕ} (params : Params p t) (round : Fin params.nPartial)
     (input output : Vector (F p) t) : Prop :=
   output = Specs.PoseidonOptimized.mixS params round input
 
-instance elaborated {t : ℕ} (params : Params t) (round : Fin params.nPartial) :
-    ElaboratedCircuit (F p) (fields t) (fields t) (main (p := p) params round) := by
+instance elaborated {t : ℕ} (params : Params p t) (round : Fin params.nPartial) :
+    ElaboratedCircuit (F p) (fields t) (fields t) (main params round) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) (round : Fin params.nPartial) :
+theorem soundness {t : ℕ} (params : Params p t) (round : Fin params.nPartial) :
     Soundness (F p) (Input := fields t) (Output := fields t)
       (main params round) (fun _ => True) (Spec params round) := by
   circuit_proof_start
@@ -195,7 +195,7 @@ theorem soundness {t : ℕ} (params : Params t) (round : Fin params.nPartial) :
       firstRow, h_input]
   · simp [Specs.PoseidonOptimized.mixS, hi0, circuit_norm, h_input]
 
-theorem completeness {t : ℕ} (params : Params t) (round : Fin params.nPartial) :
+theorem completeness {t : ℕ} (params : Params p t) (round : Fin params.nPartial) :
     Completeness (F p) (Input := fields t) (Output := fields t)
       (main params round) (fun _ => True) := by
   circuit_proof_start
@@ -203,7 +203,7 @@ theorem completeness {t : ℕ} (params : Params t) (round : Fin params.nPartial)
   intro i hi
   simp [circuit_norm, h_env ⟨i, hi⟩]
 
-def circuit {t : ℕ} (params : Params t) (round : Fin params.nPartial) :
+def circuit {t : ℕ} (params : Params p t) (round : Fin params.nPartial) :
     FormalCircuit (F p) (fields t) (fields t) where
   main := main params round
   elaborated := elaborated params round
@@ -216,26 +216,26 @@ end MixS
 
 namespace MixLast
 
-def coefficients {t : ℕ} (params : Params t) : Vector ℕ t :=
+def coefficients {t : ℕ} (params : Params p t) : Vector ℕ t :=
   Vector.ofFn fun row => params.M[row.val][0]'(by
     have := params.two_le_width
     omega)
 
-def main {t : ℕ} (params : Params t) (input : Vector (Expression (F p)) t) :
+def main {t : ℕ} (params : Params p t) (input : Vector (Expression (F p)) t) :
     Circuit (F p) (Expression (F p)) := do
   let output <== Linear.dot (coefficients params) input
   return output
 
-def Spec {t : ℕ} (params : Params t) (input : Vector (F p) t) (output : F p) : Prop :=
+def Spec {t : ℕ} (params : Params p t) (input : Vector (F p) t) (output : F p) : Prop :=
   output = (mix params.M input)[0]'(by
     have := params.two_le_width
     omega)
 
-instance elaborated {t : ℕ} (params : Params t) :
-    ElaboratedCircuit (F p) (fields t) field (main (p := p) params) := by
+instance elaborated {t : ℕ} (params : Params p t) :
+    ElaboratedCircuit (F p) (fields t) field (main params) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) :
+theorem soundness {t : ℕ} (params : Params p t) :
     Soundness (F p) (Input := fields t) (Output := field)
       (main params) (fun _ => True) (Spec params) := by
   circuit_proof_start
@@ -245,13 +245,13 @@ theorem soundness {t : ℕ} (params : Params t) :
     have := params.two_le_width
     omega⟩
 
-theorem completeness {t : ℕ} (params : Params t) :
+theorem completeness {t : ℕ} (params : Params p t) :
     Completeness (F p) (Input := fields t) (Output := field)
       (main params) (fun _ => True) := by
   circuit_proof_start
   simp_all [circuit_norm]
 
-def circuit {t : ℕ} (params : Params t) :
+def circuit {t : ℕ} (params : Params p t) :
     FormalCircuit (F p) (fields t) field where
   main := main params
   elaborated := elaborated params

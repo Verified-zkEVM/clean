@@ -147,83 +147,83 @@ end Specs.Poseidon.BLS12_381
 namespace Specs.PoseidonOptimized.BLS12_381
 
 def P_t2 : Vector (Vector ℕ 2) 2 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t2.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t2.P
 def S_t2 : Vector ℕ 168 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t2.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t2.S
 
 def P_t3 : Vector (Vector ℕ 3) 3 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t3.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t3.P
 def S_t3 : Vector ℕ 280 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t3.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t3.S
 
 def P_t4 : Vector (Vector ℕ 4) 4 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t4.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t4.P
 def S_t4 : Vector ℕ 392 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t4.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t4.S
 
 def P_t5 : Vector (Vector ℕ 5) 5 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t5.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t5.P
 def S_t5 : Vector ℕ 504 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t5.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t5.S
 
 def P_t6 : Vector (Vector ℕ 6) 6 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t6.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t6.P
 def S_t6 : Vector ℕ 627 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t6.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t6.S
 
 def P_t7 : Vector (Vector ℕ 7) 7 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t7.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t7.P
 def S_t7 : Vector ℕ 741 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t7.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t7.S
 
 def P_t8 : Vector (Vector ℕ 8) 8 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t8.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t8.P
 def S_t8 : Vector ℕ 855 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t8.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t8.S
 
 def P_t9 : Vector (Vector ℕ 9) 9 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t9.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t9.P
 def S_t9 : Vector ℕ 969 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t9.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t9.S
 
 def P_t10 : Vector (Vector ℕ 10) 10 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t10.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t10.P
 def S_t10 : Vector ℕ 1083 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t10.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t10.S
 
 def P_t11 : Vector (Vector ℕ 11) 11 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t11.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t11.P
 def S_t11 : Vector ℕ 1197 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t11.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t11.S
 
 def P_t12 : Vector (Vector ℕ 12) 12 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t12.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t12.P
 def S_t12 : Vector ℕ 1311 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t12.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t12.S
 
 def P_t13 : Vector (Vector ℕ 13) 13 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t13.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t13.P
 def S_t13 : Vector ℕ 1425 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t13.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t13.S
 
 def P_t14 : Vector (Vector ℕ 14) 14 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t14.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t14.P
 def S_t14 : Vector ℕ 1539 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t14.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t14.S
 
 def P_t15 : Vector (Vector ℕ 15) 15 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t15.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t15.P
 def S_t15 : Vector ℕ 1653 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t15.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t15.S
 
 def P_t16 : Vector (Vector ℕ 16) 16 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t16.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t16.P
 def S_t16 : Vector ℕ 1767 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t16.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t16.S
 
 def P_t17 : Vector (Vector ℕ 17) 17 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t17.P
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t17.P
 def S_t17 : Vector ℕ 1881 :=
-  Specs.Poseidon.ParameterGeneration.Generated.BLS12_381.t17.S
+  Poseidon.ParameterGeneration.Generated.BLS12_381.t17.S
 
 end Specs.PoseidonOptimized.BLS12_381

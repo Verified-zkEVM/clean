@@ -203,7 +203,7 @@ template Num2BitsNeg(n) {
 }
 -/
 
-variable {p : ℕ} [Fact p.Prime] [Fact (p > 2)]
+variable {p : ℕ} [Fact p.Prime]
 
 def main (n : ℕ) (input : Expression (F p)) := do
   -- Witness the bits of 2^n - input (when n > 0)
@@ -239,7 +239,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
 
     by_cases h_n : n = 0
     · rw [h_n] at h_eq h_iszero ⊢
-      simp_all only [gt_iff_lt, pow_zero, add_zero, lt_self_iff_false,
+      simp_all only [pow_zero, add_zero, lt_self_iff_false,
         ↓reduceDIte, Fin.foldl_zero, mul_one, ↓reduceIte]
       unfold Vector.mapRange
       simp only [Vector.mk_eq, Array.empty_eq, Vector.toArray_eq_empty_iff]
@@ -259,7 +259,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
         simp only [dite_eq_ite, sub_zero] at h_eq ⊢
         rw [← h_eq]
         have h_f := fieldToBits_fieldFromBits hn bits h_bits'
-        simp_all only [gt_iff_lt, dite_eq_ite, ↓reduceIte, one_mul,
+        simp_all only [dite_eq_ite, ↓reduceIte, one_mul,
           add_eq_right, zero_add]
         ext i hi
         simp only [fieldToBits, toBits, Vector.getElem_mapRange, Vector.getElem_map]
@@ -289,7 +289,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
     simp only [h_input, circuit_norm] at h_env ⊢
     by_cases h_n : n = 0
     · rw [h_n] at h_env ⊢
-      simp_all only [gt_iff_lt, pow_zero, IsEmpty.forall_iff,
+      simp_all only [pow_zero, IsEmpty.forall_iff,
         add_zero, lt_self_iff_false, ↓reduceDIte, true_and, Fin.foldl_zero, mul_one]
       by_cases h_input_zero : input = 0
       · rw [h_input_zero]
@@ -307,7 +307,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
         rcases Nat.mod_two_eq_zero_or_one (ZMod.val ((2 ^ n : F p) - input) >>> i.val) with h | h <;>
           rw [h] <;> simp
       · rw [h_eq]
-        simp_all only [gt_iff_lt, dite_eq_ite, ite_mul, one_mul, zero_mul]
+        simp_all only [dite_eq_ite, ite_mul, one_mul, zero_mul]
         let bits_vars := Vector.mapRange n fun i => var (F := F p) { index := i0 + i }
 
         have h_expr_fold : (Fin.foldl n (fun acc i ↦ acc + var { index := i0 + ↑i } * Expression.const (2 ^ (Fin.val i))) 0)

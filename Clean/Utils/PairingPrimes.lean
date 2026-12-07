@@ -28,6 +28,5 @@ instance : Fact (pBN254 > 2^253) := ⟨by norm_num [pBN254, BN254.scalarFieldSiz
 instance : Fact (pBN254 < 2^254) := ⟨by norm_num [pBN254, BN254.scalarFieldSize]⟩
 
 instance : Fact (pBLS12_381 > 2) := ⟨by norm_num [pBLS12_381, BLS12_381.scalarFieldSize]⟩
-instance : Fact (pBLS12_381 > 2^136) := ⟨by norm_num [pBLS12_381, BLS12_381.scalarFieldSize]⟩
 instance : Fact (pBLS12_381 > 2^254) := ⟨by norm_num [pBLS12_381, BLS12_381.scalarFieldSize]⟩
 instance : Fact (pBLS12_381 < 2^255) := ⟨by norm_num [pBLS12_381, BLS12_381.scalarFieldSize]⟩

@@ -16,7 +16,7 @@ variable {p : ℕ} [Fact p.Prime]
 
 namespace FullRound
 
-def main {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
+def main {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
     (hOffset : offset + t ≤ 8 * t + params.nPartial)
     (input : Vector (Expression (F p)) t) : Circuit (F p) (Vector (Expression (F p)) t) := do
   let sboxed ← Circuit.map input fun x => Sigma.circuit x
@@ -25,16 +25,16 @@ def main {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offse
       (params.C[offset + i.val]'(by omega) : F p)
   Mix.circuit matrix arked
 
-def Spec {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
+def Spec {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
     (input output : Vector (F p) t) : Prop :=
   output = Specs.PoseidonOptimized.denseRound params matrix offset input
 
-instance elaborated {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
+instance elaborated {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
     (hOffset : offset + t ≤ 8 * t + params.nPartial) :
-    ElaboratedCircuit (F p) (fields t) (fields t) (main (p := p) params matrix offset hOffset) := by
+    ElaboratedCircuit (F p) (fields t) (fields t) (main params matrix offset hOffset) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
+theorem soundness {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
     (hOffset : offset + t ≤ 8 * t + params.nPartial) :
     Soundness (F p) (Input := fields t) (Output := fields t)
       (main params matrix offset hOffset) (fun _ => True) (Spec params matrix offset) := by
@@ -47,13 +47,13 @@ theorem soundness {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) 
   simp [Specs.Poseidon.ark, Specs.Poseidon.sboxFull, Specs.Poseidon.sigma,
     h_holds.1 ⟨i, hi⟩, hc, circuit_norm]
 
-theorem completeness {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
+theorem completeness {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
     (hOffset : offset + t ≤ 8 * t + params.nPartial) :
     Completeness (F p) (Input := fields t) (Output := fields t)
       (main params matrix offset hOffset) (fun _ => True) := by
   circuit_proof_start [Sigma.circuit, Mix.circuit]
 
-def circuit {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
+def circuit {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t) (offset : ℕ)
     (hOffset : offset + t ≤ 8 * t + params.nPartial) :
     FormalCircuit (F p) (fields t) (fields t) where
   main := main params matrix offset hOffset
@@ -66,7 +66,7 @@ end FullRound
 
 namespace PartialRound
 
-def main {t : ℕ} (params : Params t) (cOffset : ℕ)
+def main {t : ℕ} (params : Params p t) (cOffset : ℕ)
     (hOffset : cOffset < 8 * t + params.nPartial)
     (round : Fin params.nPartial) (input : Vector (Expression (F p)) t) :
     Circuit (F p) (Vector (Expression (F p)) t) := do
@@ -81,16 +81,16 @@ def main {t : ℕ} (params : Params t) (cOffset : ℕ)
       input[i.val]
   MixS.circuit params round arked
 
-def Spec {t : ℕ} (params : Params t) (cOffset : ℕ)
+def Spec {t : ℕ} (params : Params p t) (cOffset : ℕ)
     (round : Fin params.nPartial) (input output : Vector (F p) t) : Prop :=
   output = Specs.PoseidonOptimized.partialRound params cOffset round.val input round.isLt
 
-instance elaborated {t : ℕ} (params : Params t) (cOffset : ℕ)
+instance elaborated {t : ℕ} (params : Params p t) (cOffset : ℕ)
     (hOffset : cOffset < 8 * t + params.nPartial) (round : Fin params.nPartial) :
-    ElaboratedCircuit (F p) (fields t) (fields t) (main (p := p) params cOffset hOffset round) := by
+    ElaboratedCircuit (F p) (fields t) (fields t) (main params cOffset hOffset round) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) (cOffset : ℕ)
+theorem soundness {t : ℕ} (params : Params p t) (cOffset : ℕ)
     (hOffset : cOffset < 8 * t + params.nPartial) (round : Fin params.nPartial) :
     Soundness (F p) (Input := fields t) (Output := fields t)
       (main params cOffset hOffset round) (fun _ => True) (Spec params cOffset round) := by
@@ -105,14 +105,14 @@ theorem soundness {t : ℕ} (params : Params t) (cOffset : ℕ)
   · simp [hi0, Specs.Poseidon.sigma, hSigma, hArk, circuit_norm]
   · simp [hi0, h_input, circuit_norm]
 
-theorem completeness {t : ℕ} (params : Params t) (cOffset : ℕ)
+theorem completeness {t : ℕ} (params : Params p t) (cOffset : ℕ)
     (hOffset : cOffset < 8 * t + params.nPartial) (round : Fin params.nPartial) :
     Completeness (F p) (Input := fields t) (Output := fields t)
       (main params cOffset hOffset round) (fun _ => True) := by
   circuit_proof_start [Sigma.circuit, MixS.circuit]
   exact h_env.2.1
 
-def circuit {t : ℕ} (params : Params t) (cOffset : ℕ)
+def circuit {t : ℕ} (params : Params p t) (cOffset : ℕ)
     (hOffset : cOffset < 8 * t + params.nPartial) (round : Fin params.nPartial) :
     FormalCircuit (F p) (fields t) (fields t) where
   main := main params cOffset hOffset round
@@ -127,21 +127,21 @@ namespace FinalRound
 
 /-- Apply the final full S-box layer and compute only the first coordinate of
 the dense mix, which is the Poseidon hash output. -/
-def main {t : ℕ} (params : Params t) (input : Vector (Expression (F p)) t) :
+def main {t : ℕ} (params : Params p t) (input : Vector (Expression (F p)) t) :
     Circuit (F p) (Expression (F p)) := do
   let sboxed ← Circuit.map input fun x => Sigma.circuit x
   MixLast.circuit params sboxed
 
-def Spec {t : ℕ} (params : Params t) (input : Vector (F p) t) (output : F p) : Prop :=
+def Spec {t : ℕ} (params : Params p t) (input : Vector (F p) t) (output : F p) : Prop :=
   output = (Specs.Poseidon.mix params.M (Specs.Poseidon.sboxFull input))[0]'(by
     have := params.two_le_width
     omega)
 
-instance elaborated {t : ℕ} (params : Params t) :
-    ElaboratedCircuit (F p) (fields t) field (main (p := p) params) := by
+instance elaborated {t : ℕ} (params : Params p t) :
+    ElaboratedCircuit (F p) (fields t) field (main params) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) :
+theorem soundness {t : ℕ} (params : Params p t) :
     Soundness (F p) (Input := fields t) (Output := field)
       (main params) (fun _ => True) (Spec params) := by
   circuit_proof_start [Sigma.circuit, MixLast.circuit, MixLast.Spec]
@@ -153,12 +153,12 @@ theorem soundness {t : ℕ} (params : Params t) :
   simp [Specs.Poseidon.sboxFull, Specs.Poseidon.sigma,
     h_holds.1 ⟨i, hi⟩, circuit_norm]
 
-theorem completeness {t : ℕ} (params : Params t) :
+theorem completeness {t : ℕ} (params : Params p t) :
     Completeness (F p) (Input := fields t) (Output := field)
       (main params) (fun _ => True) := by
   circuit_proof_start [Sigma.circuit, MixLast.circuit]
 
-def circuit {t : ℕ} (params : Params t) :
+def circuit {t : ℕ} (params : Params p t) :
     FormalCircuit (F p) (fields t) field where
   main := main params
   elaborated := elaborated params

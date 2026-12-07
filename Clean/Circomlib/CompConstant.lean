@@ -174,8 +174,7 @@ def circuitN (n : ℕ) (hn : 0 < n) (hp : p > 2 ^ sumBits (numPairs n))
           padded_in[i.val * 2 + 1]'(by omega) := by
         simp only [padded_in, padZero, Vector.getElem_ofFn]
         split_ifs with h1
-        · have := congrArg (fun v => v[i.val * 2 + 1]'h1) h_input
-          simpa [circuit_norm] using this
+        · simp [← h_input, circuit_norm]
         · simp [circuit_norm]
       rw [h_in1]
       simp only [h_input, computePart, bCoeff, aCoeff, Bool.and_eq_true,
@@ -229,8 +228,8 @@ def circuitN (n : ℕ) (hn : 0 < n) (hp : p > 2 ^ sumBits (numPairs n))
       simp only [h_sum_encodes']
 
     have h_out' : out = bits[k]'(sumBits_gt k) := by
-      simp only [out, bits, Vector.getElem_mapRange]
-      simpa [k, m, Nat.add_assoc] using h_out
+      simp only [out, bits, Vector.getElem_mapRange, k, m, Nat.add_assoc] at h_out ⊢
+      exact h_out
 
     exact h_out'.trans h_bits_k
 
@@ -260,8 +259,7 @@ def circuitN (n : ℕ) (hn : 0 < n) (hp : p > 2 ^ sumBits (numPairs n))
           padded_in[i.val * 2 + 1]'(by omega) := by
         simp only [padded_in, padZero, Vector.getElem_ofFn]
         split_ifs with h1
-        · have := congrArg (fun v => v[i.val * 2 + 1]'h1) h_input
-          simpa [circuit_norm] using this
+        · simp [← h_input, circuit_norm]
         · simp [circuit_norm]
       rw [h_in1]
       simp only [h_input, computePart, bCoeff, aCoeff, Bool.and_eq_true,
@@ -316,16 +314,16 @@ def circuitN (n : ℕ) (hn : 0 < n) (hp : p > 2 ^ sumBits (numPairs n))
     · exact h_out
 
 /-- 254-bit `CompConstant` specialization (BN254 / circomlib default). -/
-def main [Fact (p < 2^254)] [Fact (p > 2^253)] (ct : ℕ) (input : Vector (Expression (F p)) 254) :=
+def main [Fact (p > 2^253)] (ct : ℕ) (input : Vector (Expression (F p)) 254) :=
   mainN 254 hp_sumBits_254 ct input
 
 /-- 254-bit `CompConstant` formal circuit (BN254 / circomlib default). -/
-def circuit [Fact (p < 2^254)] [Fact (p > 2^253)] (c : ℕ) (h_c : c < 2^254) :
+def circuit [Fact (p > 2^253)] (c : ℕ) (h_c : c < 2^254) :
     FormalCircuit (F p) (fields 254) field :=
   circuitN 254 (by decide) hp_sumBits_254 c h_c
 
 /-- 255-bit `CompConstant` formal circuit (BLS12-381). -/
-def circuit255 [Fact (p < 2^255)] [Fact (p > 2^254)] (c : ℕ) (h_c : c < 2^255) :
+def circuit255 [Fact (p > 2^254)] (c : ℕ) (h_c : c < 2^255) :
     FormalCircuit (F p) (fields 255) field :=
   circuitN 255 (by decide) hp_sumBits_255 c h_c
 

@@ -21,7 +21,7 @@ def envState {t : ℕ} (env : Environment (F p)) (input : Vector (F p) t)
     Vector.mapRange t fun i => var { index := base + (k - 1) * stride + outputOffset + i }
 
 omit [Fact p.Prime] in
-private lemma denseRounds_induction {t : ℕ} (params : Params t)
+private lemma denseRounds_induction {t : ℕ} (params : Params p t)
     (matrix : Vector (Vector ℕ t) t) (nRounds offset : ℕ)
     (states : ℕ → Vector (F p) t)
     (hRound : ∀ (i : ℕ), i < nRounds →
@@ -44,7 +44,7 @@ private lemma denseRounds_induction {t : ℕ} (params : Params t)
 
 namespace ApplyFullRounds
 
-def main {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+def main {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t)
     (nRounds offset : ℕ) [NeZero nRounds] (hOffset : offset + nRounds * t ≤ 8 * t + params.nPartial)
     (input : Vector (Expression (F p)) t) : Circuit (F p) (Vector (Expression (F p)) t) :=
   Circuit.foldlRange nRounds input
@@ -64,17 +64,17 @@ def main {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
       simp only [circuit_norm, FullRound.circuit]
       ring⟩
 
-def Spec {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+def Spec {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t)
     (nRounds offset : ℕ) (input output : Vector (F p) t) : Prop :=
   output = Specs.PoseidonOptimized.denseRounds params matrix nRounds offset input
 
-instance elaborated {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+instance elaborated {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t)
     (nRounds offset : ℕ) [NeZero nRounds] (hOffset : offset + nRounds * t ≤ 8 * t + params.nPartial) :
     ElaboratedCircuit (F p) (fields t) (fields t)
-      (main (p := p) params matrix nRounds offset hOffset) := by
+      (main params matrix nRounds offset hOffset) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+theorem soundness {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t)
     (nRounds offset : ℕ) [NeZero nRounds] (hOffset : offset + nRounds * t ≤ 8 * t + params.nPartial) :
     Soundness (F p) (Input := fields t) (Output := fields t)
       (main params matrix nRounds offset hOffset) (fun _ => True)
@@ -95,13 +95,13 @@ theorem soundness {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) 
   simp [state, envState, circuit_norm, NeZero.ne nRounds] at hFinal ⊢
   convert hFinal using 1
 
-theorem completeness {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+theorem completeness {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t)
     (nRounds offset : ℕ) [NeZero nRounds] (hOffset : offset + nRounds * t ≤ 8 * t + params.nPartial) :
     Completeness (F p) (Input := fields t) (Output := fields t)
       (main params matrix nRounds offset hOffset) (fun _ => True) := by
   circuit_proof_start [FullRound.circuit]
 
-def circuit {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
+def circuit {t : ℕ} (params : Params p t) (matrix : Vector (Vector ℕ t) t)
     (nRounds offset : ℕ) [NeZero nRounds] (hOffset : offset + nRounds * t ≤ 8 * t + params.nPartial) :
     FormalCircuit (F p) (fields t) (fields t) where
   main := main params matrix nRounds offset hOffset
@@ -116,7 +116,7 @@ def circuit {t : ℕ} (params : Params t) (matrix : Vector (Vector ℕ t) t)
 end ApplyFullRounds
 
 omit [Fact p.Prime] in
-private lemma partialRounds_induction {t : ℕ} (params : Params t)
+private lemma partialRounds_induction {t : ℕ} (params : Params p t)
     (nRounds cOffset sRound : ℕ) (hRounds : sRound + nRounds ≤ params.nPartial)
     (states : ℕ → Vector (F p) t)
     (hRound : ∀ (i : ℕ) (hi : i < nRounds),
@@ -138,7 +138,7 @@ private lemma partialRounds_induction {t : ℕ} (params : Params t)
 
 namespace ApplyPartialRounds
 
-def main {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
+def main {t : ℕ} (params : Params p t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
     (hRounds : sRound + nRounds ≤ params.nPartial)
     (hOffset : cOffset + nRounds ≤ 8 * t + params.nPartial)
     (input : Vector (Expression (F p)) t) : Circuit (F p) (Vector (Expression (F p)) t) :=
@@ -157,20 +157,20 @@ def main {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [NeZero nR
       simp only [circuit_norm, PartialRound.circuit]
       ring⟩
 
-def Spec {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ)
+def Spec {t : ℕ} (params : Params p t) (nRounds cOffset sRound : ℕ)
     (hRounds : sRound + nRounds ≤ params.nPartial)
     (input output : Vector (F p) t) : Prop :=
   output = Specs.PoseidonOptimized.partialRounds params
     nRounds cOffset sRound input hRounds
 
-instance elaborated {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
+instance elaborated {t : ℕ} (params : Params p t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
     (hRounds : sRound + nRounds ≤ params.nPartial)
     (hOffset : cOffset + nRounds ≤ 8 * t + params.nPartial) :
     ElaboratedCircuit (F p) (fields t) (fields t)
-      (main (p := p) params nRounds cOffset sRound hRounds hOffset) := by
+      (main params nRounds cOffset sRound hRounds hOffset) := by
   elaborate_circuit
 
-theorem soundness {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
+theorem soundness {t : ℕ} (params : Params p t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
     (hRounds : sRound + nRounds ≤ params.nPartial)
     (hOffset : cOffset + nRounds ≤ 8 * t + params.nPartial) :
     Soundness (F p) (Input := fields t) (Output := fields t)
@@ -192,14 +192,14 @@ theorem soundness {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [
   simp [state, envState, circuit_norm, NeZero.ne nRounds] at hFinal ⊢
   convert hFinal using 1
 
-theorem completeness {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
+theorem completeness {t : ℕ} (params : Params p t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
     (hRounds : sRound + nRounds ≤ params.nPartial)
     (hOffset : cOffset + nRounds ≤ 8 * t + params.nPartial) :
     Completeness (F p) (Input := fields t) (Output := fields t)
       (main params nRounds cOffset sRound hRounds hOffset) (fun _ => True) := by
   circuit_proof_start [PartialRound.circuit]
 
-def circuit {t : ℕ} (params : Params t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
+def circuit {t : ℕ} (params : Params p t) (nRounds cOffset sRound : ℕ) [NeZero nRounds]
     (hRounds : sRound + nRounds ≤ params.nPartial)
     (hOffset : cOffset + nRounds ≤ 8 * t + params.nPartial) :
     FormalCircuit (F p) (fields t) (fields t) where
