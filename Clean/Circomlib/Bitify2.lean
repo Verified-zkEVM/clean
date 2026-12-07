@@ -21,7 +21,6 @@ due to cyclic import dependencies with AliasCheck.
 
 namespace Circomlib
 open Utils.Bits
-variable {p : ℕ} [Fact p.Prime] [Fact (p < 2^254)] [Fact (p > 2^253)]
 
 namespace Num2Bits_strict
 /-
@@ -39,27 +38,32 @@ template Num2Bits_strict() {
     }
 }
 -/
-def main (input : Expression (F p)) := do
-  -- Convert input to 254 bits
-  let bits ← Num2Bits.main 254 input
 
-  -- Check that the bits represent a value less than p
-  AliasCheck.circuit bits
+variable {p : ℕ} [Fact p.Prime]
 
+/-- General `n`-bit `Num2Bits_strict` decomposing any field element of `F p` into its unique
+canonical `n`-bit representation (when `p < 2^n`). -/
+def mainN (n : ℕ) (hn : 0 < n) (hp_lt : p < 2^n)
+    (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs n))
+    (input : Expression (F p)) := do
+  let bits ← Num2Bits.main n input
+  AliasCheck.circuitN n hn hp_lt hp_sum bits
   return bits
 
 set_option linter.constructorNameAsVariable false
 
-def circuit : FormalCircuit (F p) field (fields 254) where
-  main
+def circuitN (n : ℕ) (hn : 0 < n) (hp_lt : p < 2^n)
+    (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs n)) :
+    FormalCircuit (F p) field (fields n) where
+  main := mainN n hn hp_lt hp_sum
 
   Spec input bits :=
-    bits = fieldToBits 254 input
+    bits = fieldToBits n input
 
   soundness := by
     intro i0 env input_var input h_input assumptions h_holds
-    simp only [circuit_norm, main] at h_holds ⊢
-    dsimp only [Num2Bits.main, AliasCheck.circuit] at h_holds ⊢
+    simp only [circuit_norm, mainN] at h_holds ⊢
+    dsimp only [Num2Bits.main, AliasCheck.circuitN] at h_holds ⊢
     simp_all only [circuit_norm, Vector.map_mapRange]
     simp only [Num2Bits.lc_eq, Fin.forall_iff,
       mul_eq_zero, sub_eq_zero] at h_holds
@@ -77,24 +81,36 @@ def circuit : FormalCircuit (F p) field (fields 254) where
 
   completeness := by
     intro i0 env input_var h_env input h_input assumptions
-    simp only [circuit_norm, main, Num2Bits.main] at h_env h_input ⊢
-    dsimp only [circuit_norm, AliasCheck.circuit] at h_env ⊢
+    simp only [circuit_norm, mainN, Num2Bits.main] at h_env h_input ⊢
+    dsimp only [circuit_norm, AliasCheck.circuitN] at h_env ⊢
     simp only [h_input, circuit_norm] at h_env ⊢
     simp only [Num2Bits.lc_eq, Fin.forall_iff,
       mul_eq_zero, sub_eq_zero] at h_env ⊢
-    have h_bits i (hi : i < 254) : env.get (i0 + i) = 0 ∨ env.get (i0 + i) = 1 := by
+    have h_bits i (hi : i < n) : env.get (i0 + i) = 0 ∨ env.get (i0 + i) = 1 := by
       rw [h_env i hi]
       rcases Nat.mod_two_eq_zero_or_one (ZMod.val input >>> i) with h | h <;> simp [h]
-    set bits := Vector.mapRange 254 fun i => env.get (i0 + i)
-    have h_eq : bits = fieldToBits 254 input := by
+    set bits := Vector.mapRange n fun i => env.get (i0 + i)
+    have h_eq : bits = fieldToBits n input := by
       ext i hi; simp only [bits, Vector.getElem_mapRange, h_env i hi, getElem_fieldToBits]
-    have input_lt : input.val < 2^254 := by
-      linarith [‹Fact (p < 2^254)›.elim, ZMod.val_lt input]
+    have input_lt : input.val < 2^n := lt_trans (ZMod.val_lt input) hp_lt
     use h_bits
     simp_rw [h_eq, fieldFromBits_fieldToBits input_lt,
       fieldToBits, Vector.map_map, val_natCast_toBits,
       fromBits_toBits input_lt, ZMod.val_lt]
     use trivial, h_bits
+
+/-- 254-bit `Num2Bits_strict` (BN254 / circomlib default). -/
+def main [Fact (p < 2^254)] [Fact (p > 2^253)] (input : Expression (F p)) :=
+  mainN 254 (by decide) ‹Fact (p < 2^254)›.elim CompConstant.hp_sumBits_254 input
+
+/-- 254-bit `Num2Bits_strict` formal circuit (BN254 / circomlib default). -/
+def circuit [Fact (p < 2^254)] [Fact (p > 2^253)] : FormalCircuit (F p) field (fields 254) :=
+  circuitN 254 (by decide) ‹Fact (p < 2^254)›.elim CompConstant.hp_sumBits_254
+
+/-- 255-bit `Num2Bits_strict` formal circuit (BLS12-381). -/
+def circuit255 [Fact (p < 2^255)] [Fact (p > 2^254)] : FormalCircuit (F p) field (fields 255) :=
+  circuitN 255 (by decide) ‹Fact (p < 2^255)›.elim CompConstant.hp_sumBits_255
+
 end Num2Bits_strict
 
 namespace Bits2Num_strict
@@ -114,34 +130,52 @@ template Bits2Num_strict() {
     b2n.out ==> out;
 }
 -/
-def main (input : Vector (Expression (F p)) 254) := do
-  -- Check that the bits represent a value less than p
-  AliasCheck.circuit input
 
-  -- Convert bits to number
-  Bits2Num.circuit 254 input
+variable {p : ℕ} [Fact p.Prime]
+
+/-- General `n`-bit `Bits2Num_strict` combining `AliasCheck` and `Bits2Num`. -/
+def mainN (n : ℕ) (hn : 0 < n) (hp_lt : p < 2^n)
+    (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs n))
+    (input : Vector (Expression (F p)) n) := do
+  AliasCheck.circuitN n hn hp_lt hp_sum input
+  Bits2Num.circuit n input
 
 set_option linter.constructorNameAsVariable false
 
-def circuit : GeneralFormalCircuit (F p) (fields 254) field where
-  main
+def circuitN (n : ℕ) (hn : 0 < n) (hp_lt : p < 2^n)
+    (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs n)) :
+    GeneralFormalCircuit (F p) (fields n) field where
+  main := mainN n hn hp_lt hp_sum
 
-  ProverAssumptions (input : fields 254 (F p)) _ _ :=
-    (∀ i (_ : i < 254), input[i] = 0 ∨ input[i] = 1) ∧ fromBits (input.map ZMod.val) < p
-  Assumptions (input : fields 254 (F p)) _ :=
-    (∀ i (_ : i < 254), input[i] = 0 ∨ input[i] = 1)
-  Spec (input : fields 254 (F p)) output _ :=
+  ProverAssumptions (input : fields n (F p)) _ _ :=
+    (∀ i (_ : i < n), input[i] = 0 ∨ input[i] = 1) ∧ fromBits (input.map ZMod.val) < p
+  Assumptions (input : fields n (F p)) _ :=
+    (∀ i (_ : i < n), input[i] = 0 ∨ input[i] = 1)
+  Spec (input : fields n (F p)) output _ :=
     output.val = fromBits (input.map ZMod.val)
 
   soundness := by
-    circuit_proof_start [AliasCheck.circuit, Bits2Num.circuit]
+    circuit_proof_start [mainN, AliasCheck.circuitN, Bits2Num.circuit]
     have h_lt := h_holds.1 h_assumptions
     have h_value := (h_holds.2 h_assumptions).1
     rw [h_value, fieldFromBits, ZMod.val_natCast_of_lt h_lt]
 
   completeness := by
-    circuit_proof_start [AliasCheck.circuit, Bits2Num.circuit]
+    circuit_proof_start [mainN, AliasCheck.circuitN, Bits2Num.circuit]
     exact ⟨h_assumptions, h_assumptions.1⟩
+
+/-- 254-bit `Bits2Num_strict` (BN254 / circomlib default). -/
+def main [Fact (p < 2^254)] [Fact (p > 2^253)] (input : Vector (Expression (F p)) 254) :=
+  mainN 254 (by decide) ‹Fact (p < 2^254)›.elim CompConstant.hp_sumBits_254 input
+
+/-- 254-bit `Bits2Num_strict` formal circuit (BN254 / circomlib default). -/
+def circuit [Fact (p < 2^254)] [Fact (p > 2^253)] : GeneralFormalCircuit (F p) (fields 254) field :=
+  circuitN 254 (by decide) ‹Fact (p < 2^254)›.elim CompConstant.hp_sumBits_254
+
+/-- 255-bit `Bits2Num_strict` formal circuit (BLS12-381). -/
+def circuit255 [Fact (p < 2^255)] [Fact (p > 2^254)] : GeneralFormalCircuit (F p) (fields 255) field :=
+  circuitN 255 (by decide) ‹Fact (p < 2^255)›.elim CompConstant.hp_sumBits_255
+
 end Bits2Num_strict
 
 namespace Num2BitsNeg
@@ -168,6 +202,9 @@ template Num2BitsNeg(n) {
     lc1 + isZero.out * 2**n === 2**n - in;
 }
 -/
+
+variable {p : ℕ} [Fact p.Prime] [Fact (p > 2)]
+
 def main (n : ℕ) (input : Expression (F p)) := do
   -- Witness the bits of 2^n - input (when n > 0)
   let diff : Expression (F p) := (2^n : F p) - input
@@ -202,7 +239,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
 
     by_cases h_n : n = 0
     · rw [h_n] at h_eq h_iszero ⊢
-      simp_all only [Nat.reducePow, gt_iff_lt, pow_zero, add_zero, lt_self_iff_false,
+      simp_all only [gt_iff_lt, pow_zero, add_zero, lt_self_iff_false,
         ↓reduceDIte, Fin.foldl_zero, mul_one, ↓reduceIte]
       unfold Vector.mapRange
       simp only [Vector.mk_eq, Array.empty_eq, Vector.toArray_eq_empty_iff]
@@ -222,7 +259,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
         simp only [dite_eq_ite, sub_zero] at h_eq ⊢
         rw [← h_eq]
         have h_f := fieldToBits_fieldFromBits hn bits h_bits'
-        simp_all only [Nat.reducePow, gt_iff_lt, dite_eq_ite, ↓reduceIte, one_mul,
+        simp_all only [gt_iff_lt, dite_eq_ite, ↓reduceIte, one_mul,
           add_eq_right, zero_add]
         ext i hi
         simp only [fieldToBits, toBits, Vector.getElem_mapRange, Vector.getElem_map]
@@ -252,7 +289,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
     simp only [h_input, circuit_norm] at h_env ⊢
     by_cases h_n : n = 0
     · rw [h_n] at h_env ⊢
-      simp_all only [Nat.reducePow, gt_iff_lt, pow_zero, IsEmpty.forall_iff,
+      simp_all only [gt_iff_lt, pow_zero, IsEmpty.forall_iff,
         add_zero, lt_self_iff_false, ↓reduceDIte, true_and, Fin.foldl_zero, mul_one]
       by_cases h_input_zero : input = 0
       · rw [h_input_zero]
@@ -270,7 +307,7 @@ def circuit (n : ℕ) (hn : 2^n < p) : GeneralFormalCircuit (F p) field (fields 
         rcases Nat.mod_two_eq_zero_or_one (ZMod.val ((2 ^ n : F p) - input) >>> i.val) with h | h <;>
           rw [h] <;> simp
       · rw [h_eq]
-        simp_all only [Nat.reducePow, gt_iff_lt, dite_eq_ite, ite_mul, one_mul, zero_mul]
+        simp_all only [gt_iff_lt, dite_eq_ite, ite_mul, one_mul, zero_mul]
         let bits_vars := Vector.mapRange n fun i => var (F := F p) { index := i0 + i }
 
         have h_expr_fold : (Fin.foldl n (fun acc i ↦ acc + var { index := i0 + ↑i } * Expression.const (2 ^ (Fin.val i))) 0)
