@@ -8,7 +8,7 @@ consumed by the snarkjs toolchain:
 * binary `.r1cs` (`compileR1CSBin`) — the r1csfile format read by
   `snarkjs r1cs info`, `groth16 setup`, and the other `r1cs` subcommands.
 
-Uses the shared flattening logic from Compile.lean.
+Uses the shared layout and flattening logic from Compile.lean.
 -/
 module
 
@@ -92,55 +92,60 @@ def constraintToJson (c : Constraint F) : Json :=
   let (a, b, c') := c
   Json.arr #[linCombToJson a, linCombToJson b, linCombToJson c']
 
+private structure CompiledConstraints (F : Type) where
+  constraints : List (Constraint F)
+  nVars : ℕ
+  n8 : ℕ
+  nPubInputs : ℕ
+  nPrvInputs : ℕ
+
 /--
 Flatten the operations and extract the constraints, using the WASM compiler's
-VarMap so the signal layout matches the witness-generation module.
-Returns (constraints, nVars, n8), where n8 is the byte width of a field element.
-`outputVarIdx` switches the signal numbering to the outputs-first layout,
-matching `compileModule` with the same argument.
+shared `prepareCircuitPlan` so the signal layout matches the witness-generation
+module (including outputs-first and public/private input partitioning).
 -/
-private def compileConstraints (fieldPrime numInputs : ℕ) (inputNames : List String := []) (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ) :
-    Except String (List (Constraint F) × ℕ × ℕ) := do
-  let numOutputs := outputVarIdx.length
-  if !inputNames.isEmpty ∧ inputNames.length ≠ numInputs then
-    throw s!"compileR1CS: {inputNames.length} input names for {numInputs} inputs (either none, or one per input)"
-  if outputVarIdx.length ≠ outputVarIdx.eraseDups.length then
-    throw "compileR1CS: outputVarIdx must not contain duplicate variables"
-  if !(outputVarIdx.all fun v => v ≥ numInputs) then
-    throw "compileR1CS: outputVarIdx must be witness circuit variables (indices ≥ numInputs)"
-  let flatOps := Operations.toFlat ops
-  let vm := { (VarMap.init numInputs numWords fieldPrime) with numOutputs, outputVars := outputVarIdx }
-  let (_, finalVarIdx, _) ← processFlatOps flatOps vm numInputs {}
-  -- finalVarIdx = numInputs + total witness outputs (steps don't count)
-  let witnessCount := finalVarIdx - numInputs
-  if !(outputVarIdx.all fun v => v < finalVarIdx) then
-    throw "compileR1CS: outputVarIdx contains a variable outside the witness range"
-  let totalSignals := 1 + numInputs + witnessCount  -- +1 for constant signal
+private def compileConstraints (fieldPrime numInputs : ℕ) (inputNames : List String := [])
+    (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
+    Except String (CompiledConstraints F) := do
+  let plan ← prepareCircuitPlan "compileR1CS" fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
+  let totalSignals := 1 + numInputs + plan.witnessCount  -- +1 for constant signal
   let st : FlattenState F := { nextSignal := totalSignals }
-  let (allConstraints, nVars) ← processOps vm flatOps st
+  let (allConstraints, nVars) ← processOps plan.vm plan.flatOps st
   let primeBits := Nat.log2 fieldPrime + 1
   let n8 : ℕ := (primeBits + bitsPerByte - 1) / bitsPerByte
-  pure (allConstraints.reverse, nVars, n8)
+  pure {
+    constraints := allConstraints.reverse
+    nVars
+    n8
+    nPubInputs := plan.numPubInputs
+    nPrvInputs := plan.numPrvInputs
+  }
 
 /--
 Compile Clean circuit operations to R1CS JSON (snarkjs-compatible format).
 Returns a pretty-printed JSON string, or an error for operations that cannot
 be represented in R1CS (lookups, interactions) or witness IR the WASM
 backend cannot compile.
+
+`numPrvInputs` / `privateInputIdx` partition the `numInputs` inputs into public
+inputs and private inputs, matching `compileModule` and `compileR1CSBin`.
 -/
-def compileR1CS (fieldPrime numInputs : ℕ) (inputNames : List String := []) (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ) :
+def compileR1CS (fieldPrime numInputs : ℕ) (inputNames : List String := [])
+    (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
     Except String String := do
-  let (constraints, nVars, n8) ← compileConstraints fieldPrime numInputs inputNames outputVarIdx ops numWords
-  let constraintsArr := Json.arr (constraints.map constraintToJson |>.toArray)
+  let cc ← compileConstraints fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
+  let constraintsArr := Json.arr (cc.constraints.map constraintToJson |>.toArray)
   let json := Json.mkObj [
-    ("n8", Json.num n8),
+    ("n8", Json.num cc.n8),
     ("prime", Json.str (toString fieldPrime)),
-    ("nVars", Json.num nVars),
+    ("nVars", Json.num cc.nVars),
     ("nOutputs", Json.num outputVarIdx.length),
-    ("nPubInputs", Json.num numInputs),
-    ("nPrvInputs", Json.num 0),
-    ("nLabels", Json.num nVars),
-    ("nConstraints", Json.num constraints.length),
+    ("nPubInputs", Json.num cc.nPubInputs),
+    ("nPrvInputs", Json.num cc.nPrvInputs),
+    ("nLabels", Json.num cc.nVars),
+    ("nConstraints", Json.num cc.constraints.length),
     ("constraints", constraintsArr)
   ]
   pure json.pretty
@@ -189,33 +194,35 @@ Compile Clean circuit operations to a binary `.r1cs` file (the r1csfile
 format consumed by `snarkjs r1cs info`, `groth16 setup`, ...).
 Returns the raw bytes, or an error for operations that cannot be
 represented in R1CS.
+
+`numPrvInputs` / `privateInputIdx` partition the `numInputs` inputs into public
+inputs and private inputs, matching `compileModule` and `compileR1CS`.
 -/
-def compileR1CSBin (fieldPrime numInputs : ℕ) (inputNames : List String := []) (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ) :
+def compileR1CSBin (fieldPrime numInputs : ℕ) (inputNames : List String := [])
+    (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
     Except String ByteArray := do
-  let (constraints, nVars, _) ← compileConstraints fieldPrime numInputs inputNames outputVarIdx ops numWords
+  let cc ← compileConstraints fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
   let primeBits := Nat.log2 fieldPrime + 1
   -- snarkjs's r1csfile builds the field from the prime and reads each
   -- coefficient with that field's byte width (`8·⌈bitLength/limbBits⌉`); the
   -- file's n8 must match it or coefficient reads go out of bounds. For BN254
-  -- that width is 32, which equals the minimal n8; for smaller primes
-  -- (p1009 → 8) it is larger, so pad to it (values are < p < 2^(8·n8),
-  -- encoding unchanged).
-  -- 64-bit field words (matches Compile.lean's private `limbBits`).
+  -- and BLS12-381 that width is 32; for smaller primes (p1009 → 8) it is padded.
   let n8Bin := 8 * ((primeBits + fieldWordBits - 1) / fieldWordBits)
   -- Header section payload
   let header := ByteArray.empty
   let header := putUInt32LE header n8Bin
   let header := putNatLE header n8Bin fieldPrime
-  let header := putUInt32LE header nVars
+  let header := putUInt32LE header cc.nVars
   let header := putUInt32LE header outputVarIdx.length
-  let header := putUInt32LE header numInputs
-  let header := putUInt32LE header 0  -- nPrvInputs
-  let header := putUInt64LE header nVars  -- nLabels
-  let header := putUInt32LE header constraints.length
+  let header := putUInt32LE header cc.nPubInputs
+  let header := putUInt32LE header cc.nPrvInputs
+  let header := putUInt64LE header cc.nVars  -- nLabels
+  let header := putUInt32LE header cc.constraints.length
   -- Constraints section payload
-  let conSec := constraints.foldl (fun arr c => constraintToBin arr n8Bin c) ByteArray.empty
+  let conSec := cc.constraints.foldl (fun arr c => constraintToBin arr n8Bin c) ByteArray.empty
   -- Wire-to-label section payload: identity map, one u64 label per wire
-  let mapSec := (List.range nVars).foldl (fun arr i => putUInt64LE arr i) ByteArray.empty
+  let mapSec := (List.range cc.nVars).foldl (fun arr i => putUInt64LE arr i) ByteArray.empty
   -- Assemble: magic, version, nSections, then each section id u32 + size u64 + payload
   let arr := "r1cs".toUTF8
   let arr := putUInt32LE arr 1

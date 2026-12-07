@@ -2,6 +2,7 @@ module
 
 public import Clean.Backends.Circom.Compile
 public import Clean.Backends.Circom.R1CS
+public import Clean.Backends.Circom.Formal
 public import Clean.Utils.Field
 public import Clean.Utils.FiniteField
 public import Clean.Utils.Primes
@@ -11,9 +12,13 @@ public import Clean.Circomlib.Poseidon
 public import Clean.Circomlib.Bitify
 public import Clean.Circomlib.Bitify2
 public import Clean.Circomlib.Sign
+public import Clean.Gadgets.Equality
+public import Clean.Gadgets.SHA256.SHA256Compress
+public import CompPoly.Fields.BLS12_381
 
 public meta import Clean.Backends.Circom.Compile
 public meta import Clean.Backends.Circom.R1CS
+public meta import Clean.Backends.Circom.Formal
 public meta import Clean.Utils.Field
 public meta import Clean.Utils.FiniteField
 public meta import Clean.Utils.Primes
@@ -23,6 +28,9 @@ public meta import Clean.Circomlib.Poseidon
 public meta import Clean.Circomlib.Bitify
 public meta import Clean.Circomlib.Bitify2
 public meta import Clean.Circomlib.Sign
+public meta import Clean.Gadgets.Equality
+public meta import Clean.Gadgets.SHA256.SHA256Compress
+public meta import CompPoly.Fields.BLS12_381
 
 open Clean
 
@@ -788,5 +796,408 @@ instance : Fact (p1009 > 2) := ⟨by native_decide⟩
   if !hasSubstr pubJson (toString expectedOut) then
     throw <| IO.userError s!"FAIL: BLS12-381 groth16 public.json missing expected output {expectedOut}: {pubJson}"
   IO.println "OK: BLS12-381 Groth16 setup → prove → verify smoke test passed"
+
+/-! ## Private inputs (`nPrvInputs`) tests -/
+
+/- Negative validation checks for private-input and input-name parameters. -/
+#eval! expectBinaryError "numPrvInputs > numInputs rejected" "exceeds"
+  (compileModule p1009 1 [] [] addOps 1 (numPrvInputs := 2))
+
+#eval! expectBinaryError "privateInputIdx out of range rejected" "outside valid range"
+  (compileModule p1009 1 [] [] addOps 1 (privateInputIdx := [1]))
+
+#eval! expectBinaryError "duplicate privateInputIdx rejected" "duplicate"
+  (compileModule p1009 2 [] [] ([] : List (Operation (F p1009))) 1 (privateInputIdx := [0, 0]))
+
+#eval! expectBinaryError "conflicting numPrvInputs and privateInputIdx rejected" "conflicts"
+  (compileModule p1009 2 [] [] ([] : List (Operation (F p1009))) 1 (numPrvInputs := 2) (privateInputIdx := [1]))
+
+#eval! expectBinaryError "duplicate inputNames rejected" "duplicate"
+  (compileModule p1009 2 ["a", "a"] [] ([] : List (Operation (F p1009))) 1)
+
+/- Private inputs in both JSON and binary `.r1cs` (tail split + reordered split,
+   both strict named inputs and lenient mode), verified with `snarkjs r1cs info`,
+   `wtns calculate`, and `wtns check`. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := Specs.Poseidon.BN254_PRIME
+  -- w = a * b + 5, assert w === a * b + 5; 2 inputs (var 0 = a, var 1 = b), output = var 2.
+  let ops : List (Operation Specs.Poseidon.F) :=
+    [.witness 1 (.ir [] (.lit #v[.add (.mul (.expr (.var ⟨0⟩)) (.expr (.var ⟨1⟩))) (.const 5)])),
+     .assert (.add (.var ⟨2⟩) (.mul (.const (-1)) (.add (.mul (.var ⟨0⟩) (.var ⟨1⟩)) (.const 5))))]
+  -- 1. Tail private input: var 0 public ("pub"), var 1 private ("priv").
+  let json ← match compileR1CS p 2 ["pub", "priv"] [2] ops 4 (numPrvInputs := 1) with
+    | .ok s => pure s | .error e => throw <| IO.userError s!"FAIL prv json: {e}"
+  if !hasSubstr json "\"nOutputs\": 1" then throw <| IO.userError "FAIL prv json: nOutputs != 1"
+  if !hasSubstr json "\"nPubInputs\": 1" then throw <| IO.userError "FAIL prv json: nPubInputs != 1"
+  if !hasSubstr json "\"nPrvInputs\": 1" then throw <| IO.userError "FAIL prv json: nPrvInputs != 1"
+  let r1csBin ← match compileR1CSBin p 2 ["pub", "priv"] [2] ops 4 (numPrvInputs := 1) with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL prv r1csBin: {e}"
+  let wasm ← match compileModule p 2 ["pub", "priv"] [2] ops 4 (numPrvInputs := 1) with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL prv wasm: {e}"
+  let wasmPath := "/tmp/test_prv_tail.wasm"
+  let r1csPath := "/tmp/test_prv_tail.r1cs"
+  let inPath := "/tmp/test_prv_tail_in.json"
+  let wtnsPath := "/tmp/test_prv_tail.wtns"
+  IO.FS.writeBinFile wasmPath wasm
+  IO.FS.writeBinFile r1csPath r1csBin
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv wasm-validate: {v.stderr}"
+  let info ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", r1csPath] }
+  if info.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv r1cs info: {info.stderr}"
+  if !hasSubstr info.stdout "# of Outputs: 1" then throw <| IO.userError s!"FAIL prv info outputs: {info.stdout}"
+  if !hasSubstr info.stdout "# of Public Inputs: 1" then throw <| IO.userError s!"FAIL prv info pub: {info.stdout}"
+  if !hasSubstr info.stdout "# of Private Inputs: 1" then throw <| IO.userError s!"FAIL prv info prv: {info.stdout}"
+  IO.FS.writeFile inPath "{\"pub\": \"3\", \"priv\": \"4\"}"
+  let wc ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wasmPath, inPath, wtnsPath] }
+  if wc.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv wtns calculate: {wc.stderr}"
+  let wchk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, wtnsPath] }
+  if wchk.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv wtns check: {wchk.stderr}"
+  let wit ← witnessFor wasmPath "{\"pub\": \"3\", \"priv\": \"4\"}"
+  -- Layout: [1, out=17, pub=3, priv=4, intermediate=12]
+  if wit ≠ [1, 17, 3, 4, 12] then throw <| IO.userError s!"FAIL prv tail witness: {wit}"
+  -- 2. Reordered private input: var 0 is private, var 1 is public (both strict & lenient).
+  let r1csReord ← match compileR1CSBin p 2 [] [2] ops 4 (privateInputIdx := [0]) with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL prv reord r1csBin: {e}"
+  let wasmLenient ← match compileModule p 2 [] [2] ops 4 (privateInputIdx := [0]) with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL prv reord lenient wasm: {e}"
+  let wasmStrict ← match compileModule p 2 ["priv", "pub"] [2] ops 4 (privateInputIdx := [0]) with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL prv reord strict wasm: {e}"
+  let r1csReordPath := "/tmp/test_prv_reord.r1cs"
+  let wasmLenPath := "/tmp/test_prv_reord_lenient.wasm"
+  let wasmStrPath := "/tmp/test_prv_reord_strict.wasm"
+  IO.FS.writeBinFile r1csReordPath r1csReord
+  IO.FS.writeBinFile wasmLenPath wasmLenient
+  IO.FS.writeBinFile wasmStrPath wasmStrict
+  let v2 ← IO.Process.output { cmd := "wasm-validate", args := #[wasmLenPath] }
+  if v2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv reord lenient validate: {v2.stderr}"
+  -- var 0 = 4 (private -> signal 3), var 1 = 3 (public -> signal 2), out = 17 (signal 1)
+  let witLen ← witnessFor wasmLenPath "{\"in\": [\"4\", \"3\"]}"
+  if witLen ≠ [1, 17, 3, 4, 12] then throw <| IO.userError s!"FAIL prv reord lenient witness: {witLen}"
+  let witStr ← witnessFor wasmStrPath "{\"priv\": \"4\", \"pub\": \"3\"}"
+  if witStr ≠ [1, 17, 3, 4, 12] then throw <| IO.userError s!"FAIL prv reord strict witness: {witStr}"
+  IO.FS.writeFile "/tmp/test_prv_reord_in.json" "{\"priv\": \"4\", \"pub\": \"3\"}"
+  let wc2 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wasmStrPath, "/tmp/test_prv_reord_in.json", "/tmp/test_prv_reord.wtns"] }
+  if wc2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv reord wtns calc: {wc2.stderr}"
+  let wchk2 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csReordPath, "/tmp/test_prv_reord.wtns"] }
+  if wchk2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv reord wtns check: {wchk2.stderr}"
+  IO.println "OK: private inputs (tail & reordered, strict & lenient) pass r1cs info + wtns check"
+
+/-! ## Type-safe `FormalCircuit` compilation + Groth16 private-input verification -/
+
+/-- Simple verified `FormalCircuit` over any prime field: `out = pub * priv + 5`. -/
+def mulAddFormal (p : ℕ) [Fact p.Prime] : FormalCircuit (F p) (ProvablePair field field) field where
+  main := fun (a, b) => do
+    let w <== a * b + 5
+    return w
+  Spec := fun (a, b) out => out = a * b + 5
+  soundness := by
+    circuit_proof_start
+    subst h_input
+    simp_all
+  completeness := by
+    circuit_proof_start
+    simp_all
+
+/-- Verified `FormalAssertion` over any prime field: asserts `a * b = c`. -/
+def mulAssertFormal (p : ℕ) [Fact p.Prime] : FormalAssertion (F p) fieldTriple where
+  main := fun (a, b, c) => do
+    assertZero (a * b - c)
+  Spec := fun (a, b, c) => a * b = c
+  soundness := by
+    circuit_proof_start
+    subst h_input
+    rw [sub_eq_zero] at h_holds
+    simp_all
+  completeness := by
+    circuit_proof_start
+    subst h_input
+    rw [sub_eq_zero]
+    simp_all
+
+/-- Edge-case `FormalCircuit` whose outputs include a pass-through input, a
+    compound expression, and a duplicate witness variable. -/
+def nonVarOutputFormal (p : ℕ) [Fact p.Prime] : FormalCircuit (F p) field (fields 4) where
+  main := fun x => do
+    let w <== x * x
+    return #v[x, x + 1, w, w]
+  Spec := fun x out => out = #v[x, x + 1, x * x, x * x]
+  soundness := by
+    circuit_proof_start
+    simp_all
+  completeness := by
+    circuit_proof_start
+    simp_all
+
+/- End-to-end Groth16 prove/verify on BN254 using `compileSplitCircuit`:
+   confirms `public.json` contains ONLY `[output, pubInput]` and excludes the
+   private input. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let compiled ← match compileSplitCircuit (mulAddFormal Specs.Poseidon.BN254_PRIME) ["pub", "priv"] with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL groth16 compileSplitCircuit: {e}"
+  let dir := "/tmp/test_groth16_prv"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", dir] }
+  let wasmPath := s!"{dir}/circuit.wasm"
+  let r1csPath := s!"{dir}/circuit.r1cs"
+  let inPath := s!"{dir}/input.json"
+  let wtnsPath := s!"{dir}/witness.wtns"
+  let pot0 := s!"{dir}/pot6_0000.ptau"
+  let pot1 := s!"{dir}/pot6_0001.ptau"
+  let potFinal := s!"{dir}/pot6_final.ptau"
+  let zkeyPath := s!"{dir}/circuit.zkey"
+  let vkeyPath := s!"{dir}/vkey.json"
+  let proofPath := s!"{dir}/proof.json"
+  let pubPath := s!"{dir}/public.json"
+  IO.FS.writeBinFile wasmPath compiled.wasm
+  IO.FS.writeBinFile r1csPath compiled.r1csBin
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL groth16 wasm-validate: {v.stderr}"
+  let info ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", r1csPath] }
+  if info.exitCode ≠ 0 then throw <| IO.userError s!"FAIL groth16 r1cs info: {info.stderr}"
+  if !hasSubstr info.stdout "# of Public Inputs: 1" || !hasSubstr info.stdout "# of Private Inputs: 1" then
+    throw <| IO.userError s!"FAIL groth16 r1cs info mismatch: {info.stdout}"
+  IO.FS.writeFile inPath "{\"pub\": \"3\", \"priv\": \"4\"}"
+  let runSnark (label : String) (args : Array String) : IO String := do
+    let r ← IO.Process.output { cmd := "snarkjs", args }
+    if r.exitCode ≠ 0 then throw <| IO.userError s!"FAIL groth16 {label}: {r.stderr}\n{r.stdout}"
+    pure r.stdout
+  let _ ← runSnark "wtns calculate" #["wtns", "calculate", wasmPath, inPath, wtnsPath]
+  let _ ← runSnark "wtns check" #["wtns", "check", r1csPath, wtnsPath]
+  let _ ← runSnark "pot new" #["powersoftau", "new", "bn128", "6", pot0]
+  let _ ← runSnark "pot contribute" #["powersoftau", "contribute", pot0, pot1, "--name=test", "-e=clean_test"]
+  let _ ← runSnark "pot prepare" #["powersoftau", "prepare", "phase2", pot1, potFinal]
+  let _ ← runSnark "groth16 setup" #["groth16", "setup", r1csPath, potFinal, zkeyPath]
+  let _ ← runSnark "export vkey" #["zkey", "export", "verificationkey", zkeyPath, vkeyPath]
+  let _ ← runSnark "groth16 prove" #["groth16", "prove", zkeyPath, wtnsPath, proofPath, pubPath]
+  let verifyOut ← runSnark "groth16 verify" #["groth16", "verify", vkeyPath, pubPath, proofPath]
+  if !hasSubstr verifyOut "OK!" then throw <| IO.userError s!"FAIL groth16 verify: {verifyOut}"
+  let pubJson ← IO.FS.readFile pubPath
+  let parsed ← match Lean.Json.parse pubJson with
+    | .ok j => pure j | .error e => throw <| IO.userError s!"FAIL parse public.json: {e}"
+  let expectedPub := Lean.Json.arr #[Lean.Json.str "17", Lean.Json.str "3"]
+  if parsed != expectedPub then
+    throw <| IO.userError s!"FAIL groth16 public.json: got {pubJson}, expected [\"17\", \"3\"] (private input must be excluded)"
+  IO.println "OK: Groth16 prove/verify with private input (public.json = [output, pubInput])"
+
+/- Typed `FormalCircuit` compilation on BN254 Poseidon1 & Poseidon2 (with private input). -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  -- Poseidon1 (1 public input, auto prime/numWords/outputVarIdx)
+  let p1 ← match compileFormalCircuit (Circomlib.Poseidon.circuit Specs.PoseidonOptimized.params_t2)
+      { inputNames := ["in"] } with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL typed Poseidon1: {e}"
+  let w1 := "/tmp/test_typed_poseidon1.wasm"
+  let r1 := "/tmp/test_typed_poseidon1.r1cs"
+  IO.FS.writeBinFile w1 p1.wasm
+  IO.FS.writeBinFile r1 p1.r1csBin
+  let v1 ← IO.Process.output { cmd := "wasm-validate", args := #[w1] }
+  if v1.exitCode ≠ 0 then throw <| IO.userError s!"FAIL typed Poseidon1 validate: {v1.stderr}"
+  let wit1 ← witnessFor w1 "{\"in\": \"0\"}"
+  if wit1.getD 1 0 ≠ 19014214495641488759237505126948346942972912379615652741039992445865937985820 then
+    throw <| IO.userError s!"FAIL typed Poseidon1 output mismatch: {wit1.getD 1 0}"
+  let chk1 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1, "/tmp/audit_witness.wtns"] }
+  if chk1.exitCode ≠ 0 then throw <| IO.userError s!"FAIL typed Poseidon1 wtns check: {chk1.stderr}"
+  -- Poseidon2 with 1 public + 1 private input
+  let p2 ← match compileFormalCircuit Circomlib.Poseidon.Poseidon2.circuit
+      { numPrvInputs := 1, inputNames := ["pub", "priv"] } with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL typed Poseidon2: {e}"
+  let w2 := "/tmp/test_typed_poseidon2.wasm"
+  let r2 := "/tmp/test_typed_poseidon2.r1cs"
+  IO.FS.writeBinFile w2 p2.wasm
+  IO.FS.writeBinFile r2 p2.r1csBin
+  let info2 ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", r2] }
+  if info2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL typed Poseidon2 r1cs info: {info2.stderr}"
+  if !hasSubstr info2.stdout "# of Outputs: 1" || !hasSubstr info2.stdout "# of Public Inputs: 1" || !hasSubstr info2.stdout "# of Private Inputs: 1" then
+    throw <| IO.userError s!"FAIL typed Poseidon2 r1cs info mismatch: {info2.stdout}"
+  let wit2 ← witnessFor w2 "{\"pub\": \"1\", \"priv\": \"2\"}"
+  let chk2 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r2, "/tmp/audit_witness.wtns"] }
+  if chk2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL typed Poseidon2 wtns check: {chk2.stderr}"
+  let expected2 := ZMod.val (Specs.PoseidonOptimized.poseidon Specs.PoseidonOptimized.params_t3 #v[1, 2])
+  if wit2.getD 1 0 ≠ expected2 then
+    throw <| IO.userError s!"FAIL typed Poseidon2 output mismatch: got {wit2.getD 1 0}, expected {expected2}"
+  IO.println "OK: typed FormalCircuit compiles Poseidon1 & Poseidon2 (with private input) + wtns check"
+
+/- Typed `FormalCircuit` compilation on 255-bit BLS12-381 scalar field (`defaultNumWords = 4`),
+   verified end-to-end with `wasm-validate`, `snarkjs r1cs info`, `wtns calculate`, and `wtns check`. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := BLS12_381.scalarFieldSize
+  if defaultNumWords p ≠ 4 then
+    throw <| IO.userError s!"FAIL BLS12-381 defaultNumWords = {defaultNumWords p}, expected 4"
+  let compiled ← match compileSplitCircuit (mulAddFormal p) ["pub", "priv"] with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL BLS12-381 compileSplitCircuit: {e}"
+  let wasmPath := "/tmp/test_bls12381.wasm"
+  let r1csPath := "/tmp/test_bls12381.r1cs"
+  IO.FS.writeBinFile wasmPath compiled.wasm
+  IO.FS.writeBinFile r1csPath compiled.r1csBin
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL BLS12-381 wasm-validate: {v.stderr}"
+  let info ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", r1csPath] }
+  if info.exitCode ≠ 0 then throw <| IO.userError s!"FAIL BLS12-381 r1cs info: {info.stderr}"
+  if !hasSubstr info.stdout "bls12-381" || !hasSubstr info.stdout "# of Private Inputs: 1" then
+    throw <| IO.userError s!"FAIL BLS12-381 r1cs info mismatch: {info.stdout}"
+  -- Boundary 255-bit values: pub = p - 2, priv = p - 3 => pub * priv + 5 ≡ (-2)*(-3) + 5 = 11 (mod p)
+  let a := p - 2
+  let b := p - 3
+  let wit ← witnessFor wasmPath (String.intercalate "" ["{\"pub\": \"", toString a, "\", \"priv\": \"", toString b, "\"}"])
+  if wit.getD 1 0 ≠ 11 then
+    throw <| IO.userError s!"FAIL BLS12-381 output: got {wit.getD 1 0}, expected 11"
+  if wit.getD 2 0 ≠ a || wit.getD 3 0 ≠ b then
+    throw <| IO.userError s!"FAIL BLS12-381 inputs mismatch"
+  let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+  if chk.exitCode ≠ 0 then throw <| IO.userError s!"FAIL BLS12-381 wtns check: {chk.stderr}"
+  IO.println "OK: BLS12-381 (255-bit, numWords=4) typed FormalCircuit + snarkjs wtns check"
+
+/- Typed `GeneralFormalCircuit`, `FormalAssertion`, and non-witness-var outputs
+   on small prime `p1009` (`defaultNumWords = 1`). -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  if defaultNumWords p1009 ≠ 1 then
+    throw <| IO.userError s!"FAIL p1009 defaultNumWords = {defaultNumWords p1009}, expected 1"
+  -- GeneralFormalCircuit: Num2Bits 8
+  let nb ← match compileGeneralCircuit (Circomlib.Num2Bits.arbitraryBitLengthCircuit (p := p1009) 8)
+      { inputNames := ["x"] } with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL typed Num2Bits: {e}"
+  let nbWasm := "/tmp/test_typed_num2bits.wasm"
+  let nbR1cs := "/tmp/test_typed_num2bits.r1cs"
+  IO.FS.writeBinFile nbWasm nb.wasm
+  IO.FS.writeBinFile nbR1cs nb.r1csBin
+  let v1 ← IO.Process.output { cmd := "wasm-validate", args := #[nbWasm] }
+  if v1.exitCode ≠ 0 then throw <| IO.userError s!"FAIL typed Num2Bits validate: {v1.stderr}"
+  let witNb ← witnessFor nbWasm "{\"x\": \"42\"}"
+  -- Outputs-first: signal 0 = 1, signals 1..8 = bits of 42 (0,1,0,1,0,1,0,0), signal 9 = 42
+  -- (followed by the 8 boolean intermediates from `b * (b - 1) === 0`).
+  if witNb.take 10 ≠ [1, 0, 1, 0, 1, 0, 1, 0, 0, 42] then
+    throw <| IO.userError s!"FAIL typed Num2Bits witness: {witNb}"
+  -- FormalAssertion: a * b = c with b private
+  let fa ← match compileFormalAssertion (mulAssertFormal p1009)
+      { privateInputIdx := [1], inputNames := ["a", "b", "c"] } with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL typed FormalAssertion: {e}"
+  let faWasm := "/tmp/test_typed_assert.wasm"
+  let faR1cs := "/tmp/test_typed_assert.r1cs"
+  IO.FS.writeBinFile faWasm fa.wasm
+  IO.FS.writeBinFile faR1cs fa.r1csBin
+  let infoFa ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", faR1cs] }
+  if infoFa.exitCode ≠ 0 then throw <| IO.userError s!"FAIL typed FormalAssertion info: {infoFa.stderr}"
+  if !hasSubstr infoFa.stdout "# of Outputs: 0" || !hasSubstr infoFa.stdout "# of Public Inputs: 2" || !hasSubstr infoFa.stdout "# of Private Inputs: 1" then
+    throw <| IO.userError s!"FAIL typed FormalAssertion info mismatch: {infoFa.stdout}"
+  let witFa ← witnessFor faWasm "{\"a\": \"3\", \"b\": \"7\", \"c\": \"21\"}"
+  -- Layout: [1, a=3, c=21, b=7, intermediate=21]
+  if witFa ≠ [1, 3, 21, 7, 21] then
+    throw <| IO.userError s!"FAIL typed FormalAssertion witness: {witFa}"
+  -- Non-witness-var outputs: returns #v[x, x + 1, w, w]
+  let nvo ← match compileFormalCircuit (nonVarOutputFormal p1009) { inputNames := ["x"] } with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL nonVarOutput: {e}"
+  let nvoWasm := "/tmp/test_typed_nonvar_out.wasm"
+  let nvoR1cs := "/tmp/test_typed_nonvar_out.r1cs"
+  IO.FS.writeBinFile nvoWasm nvo.wasm
+  IO.FS.writeBinFile nvoR1cs nvo.r1csBin
+  let v3 ← IO.Process.output { cmd := "wasm-validate", args := #[nvoWasm] }
+  if v3.exitCode ≠ 0 then throw <| IO.userError s!"FAIL nonVarOutput validate: {v3.stderr}"
+  let info3 ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", nvoR1cs] }
+  if !hasSubstr info3.stdout "# of Outputs: 4" then
+    throw <| IO.userError s!"FAIL nonVarOutput info: {info3.stdout}"
+  let witNvo ← witnessFor nvoWasm "{\"x\": \"6\"}"
+  -- Signals 1..4 = [6, 7, 36, 36], signal 5 = input 6
+  if witNvo.take 6 ≠ [1, 6, 7, 36, 36, 6] then
+    throw <| IO.userError s!"FAIL nonVarOutput witness: {witNvo}"
+  IO.println "OK: typed GeneralFormalCircuit, FormalAssertion, and materialized non-var outputs"
+
+/-! ## Scale & 50,000-local-limit regression tests -/
+
+/- Large multi-word BN254 circuit with 16,000 4-limb witnesses (= 64,000 limbs,
+   which previously exceeded WASM's 50,000-locals-per-function limit), plus
+   let-steps and R1CS assertions. Verified with `wasm-validate`, `snarkjs wtns
+   calculate`, and `snarkjs wtns check`. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := Specs.Poseidon.BN254_PRIME
+  let n := 16000
+  -- Chain: w_0 = x + 1; w_{i+1} = w_i + 1 (using a letF step on every 100th op
+  -- and an assert on every 100th op so steps, chunking, and R1CS all run at scale).
+  let ops : List (Operation Specs.Poseidon.F) :=
+    (List.range n).foldl (fun acc i =>
+      let prev := Expression.var (F := Specs.Poseidon.F) ⟨i⟩
+      let wOp : Operation Specs.Poseidon.F :=
+        if i % 100 = 0 then
+          .witness 1 (.ir [.letF (.add (.expr prev) (.const 1))] (.lit #v[.localVar 0]))
+        else
+          .witness 1 (.ir [] (.lit #v[.add (.expr prev) (.const 1)]))
+      if i % 100 = 0 then
+        let aOp : Operation Specs.Poseidon.F :=
+          .assert (.add (.var ⟨i + 1⟩) (.mul (.const (-1)) (.add prev (.const 1))))
+        aOp :: wOp :: acc
+      else
+        wOp :: acc
+    ) [] |>.reverse
+  let t0 ← IO.monoMsNow
+  let wasm ← match compileModule p 1 ["x"] [n] ops 4 with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL 16K BN254 compileModule: {e}"
+  let t1 ← IO.monoMsNow
+  let r1cs ← match compileR1CSBin p 1 ["x"] [n] ops 4 with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL 16K BN254 compileR1CSBin: {e}"
+  let t2 ← IO.monoMsNow
+  let wasmPath := "/tmp/test_scale_16k_bn254.wasm"
+  let r1csPath := "/tmp/test_scale_16k_bn254.r1cs"
+  IO.FS.writeBinFile wasmPath wasm
+  IO.FS.writeBinFile r1csPath r1cs
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL 16K BN254 wasm-validate: {v.stderr}"
+  let wit ← witnessFor wasmPath "{\"x\": \"42\"}"
+  if wit.length ≠ n + 2 then
+    throw <| IO.userError s!"FAIL 16K BN254 witness len: {wit.length}, expected {n + 2}"
+  if wit.getD 1 0 ≠ 42 + n then
+    throw <| IO.userError s!"FAIL 16K BN254 output: got {wit.getD 1 0}, expected {42 + n}"
+  let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+  if chk.exitCode ≠ 0 then throw <| IO.userError s!"FAIL 16K BN254 wtns check: {chk.stderr}"
+  IO.println s!"OK: 16,000 4-limb BN254 witnesses (64K limbs) compile ({t1 - t0} ms WASM, {t2 - t1} ms R1CS, {wasm.size} bytes) + wasm-validate + snarkjs wtns check"
+
+/- Many named inputs (> 1,000 inputs): verifies flat dispatch avoids V8's
+   1,000-param and 1,000-control-depth limits. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let nInputs := 1050
+  let names := (List.range nInputs).map fun i => s!"x{i}"
+  -- Output = x0 + x1049
+  let ops : List (Operation (F p1009)) :=
+    [.witness 1 (.ir [] (.lit #v[.add (.expr (.var ⟨0⟩)) (.expr (.var ⟨nInputs - 1⟩))]))]
+  let wasm ← match compileModule p1009 nInputs names [nInputs] ops 1 with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL 1050 inputs: {e}"
+  let wasmPath := "/tmp/test_scale_1050_inputs.wasm"
+  IO.FS.writeBinFile wasmPath wasm
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL 1050 inputs validate: {v.stderr}"
+  let inputObj := Lean.Json.mkObj ((List.range nInputs).map fun i =>
+    (s!"x{i}", Lean.Json.str (if i = 0 then "13" else if i = nInputs - 1 then "29" else "0")))
+  let wit ← witnessFor wasmPath inputObj.compress
+  if wit.getD 1 0 ≠ 42 then
+    throw <| IO.userError s!"FAIL 1050 inputs output: got {wit.getD 1 0}, expected 42"
+  IO.println s!"OK: 1,050 named inputs validate and compute under V8/snarkjs"
+
+/- Real `SHA256.CompressBlock.circuit` over `pSHA256` (34-bit prime, `numWords = 2`,
+   768 input bits = 1,536 limbs + ~32K two-limb witnesses = >64K limbs, which
+   previously exceeded BOTH V8's 1,000-param limit and WASM's 50,000-local limit).
+   Compiled via the typed `compileFormalCircuit` entry point, validated with
+   `wasm-validate`, executed by `snarkjs wtns calculate`, and checked against
+   `Specs.SHA256.compressBlock` on the standard SHA-256 initial state + zero block. -/
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let t0 ← IO.monoMsNow
+  let wasm ← match compileFormalCircuitWasm (Gadgets.SHA256.CompressBlock.circuit (p := pSHA256)) with
+    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL SHA256Compress compile: {e}"
+  let t1 ← IO.monoMsNow
+  let wasmPath := "/tmp/test_scale_sha256_compress.wasm"
+  IO.FS.writeBinFile wasmPath wasm
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL SHA256Compress wasm-validate: {v.stderr}"
+  -- Encode initial SHA-256 state `Specs.SHA256.H0` (8 x 32-bit words, LSB-first per word)
+  -- and a 16-word all-zero block (768 bits total).
+  let stateBits : List ℕ := Specs.SHA256.H0.toList >>= fun w =>
+    (List.range 32).map fun b => (w >>> b) % 2
+  let blockBits : List ℕ := List.replicate 512 0
+  let allInputs : List ℕ := stateBits ++ blockBits
+  let inJson := Lean.Json.mkObj [("in", Lean.Json.arr (allInputs.map (fun b => Lean.Json.str (toString b)) |>.toArray))]
+  let wit ← witnessFor wasmPath inJson.compress
+  -- Outputs-first: signals 1..256 are the 8 output 32-bit words (LSB-first).
+  let expectedState := Specs.SHA256.compressBlock Specs.SHA256.H0 (Vector.replicate 16 0)
+  let expectedBits : List ℕ := expectedState.toList >>= fun w =>
+    (List.range 32).map fun b => (w >>> b) % 2
+  let actualBits := (wit.drop 1).take 256
+  if actualBits ≠ expectedBits then
+    throw <| IO.userError "FAIL SHA256Compress output mismatch vs Specs.SHA256.compressBlock"
+  IO.println s!"OK: SHA256.CompressBlock ({wit.length} signals, {wasm.size} bytes WASM, {t1 - t0} ms) validates and matches Specs.SHA256.compressBlock"
 
 end TestWasmCompile
