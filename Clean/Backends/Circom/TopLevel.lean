@@ -23,7 +23,7 @@ module
 public import Clean.Circuit.Formal
 public import Clean.Backends.Circom.Compile
 public import Clean.Backends.Circom.R1CS
-import Std.Data.HashMap
+public import Std.Data.HashMap
 
 open Clean
 
@@ -86,6 +86,29 @@ namespace TopLevelCircuit
 
 /-! ## Output resolution and compilation -/
 
+/-- Auxiliary recursion for `resolveOutputVars`, exposed for formal soundness proofs. -/
+@[expose] def resolveOutputVarsAux {p : ℕ} [Fact p.Prime]
+    (flatOps : List (FlatOperation (F p))) (numInputs totalVars : ℕ)
+    (nextVar : ℕ) (used : Std.HashMap ℕ Unit)
+    (extraRev : List (FlatOperation (F p))) (outRev : List ℕ) :
+    List (Expression (F p)) → List (FlatOperation (F p)) × List ℕ
+  | [] =>
+    let finalOps := if extraRev.isEmpty then flatOps else flatOps ++ extraRev.reverse
+    (finalOps, outRev.reverse)
+  | e :: rest =>
+    match e with
+    | .var ⟨v⟩ =>
+      if v ≥ numInputs ∧ v < totalVars ∧ !used.contains v then
+        resolveOutputVarsAux flatOps numInputs totalVars nextVar (used.insert v ()) extraRev (v :: outRev) rest
+      else
+        let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
+        let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
+        resolveOutputVarsAux flatOps numInputs totalVars (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
+    | _ =>
+      let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
+      let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
+      resolveOutputVarsAux flatOps numInputs totalVars (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
+
 /-- Inspect a circuit's output expressions against already-flattened operations
     and return `(flatOps', outputVarIdx)`:
     - Distinct witness variables (`v ∈ [numInputs, numInputs + witnessTotal)`)
@@ -93,7 +116,7 @@ namespace TopLevelCircuit
     - Constants, compound expressions, pass-through inputs (`v < numInputs`),
       or duplicate output variables are materialized into fresh equality-constrained
       output witnesses (`w ← witness e; w === e`) appended to `flatOps`. -/
-private def resolveOutputVars {p : ℕ} [Fact p.Prime]
+@[expose] def resolveOutputVars {p : ℕ} [Fact p.Prime]
     (flatOps : List (FlatOperation (F p))) (numInputs : ℕ)
     (outExprs : List (Expression (F p))) :
     List (FlatOperation (F p)) × List ℕ :=
@@ -103,26 +126,7 @@ private def resolveOutputVars {p : ℕ} [Fact p.Prime]
       | .witness m _ => w + m
       | _ => w) 0
   let totalVars := numInputs + witnessTotal
-  let rec go (nextVar : ℕ) (used : Std.HashMap ℕ Unit)
-      (extraRev : List (FlatOperation (F p))) (outRev : List ℕ) :
-      List (Expression (F p)) → List (FlatOperation (F p)) × List ℕ
-    | [] =>
-      let finalOps := if extraRev.isEmpty then flatOps else flatOps ++ extraRev.reverse
-      (finalOps, outRev.reverse)
-    | e :: rest =>
-      match e with
-      | .var ⟨v⟩ =>
-        if v ≥ numInputs ∧ v < totalVars ∧ !used.contains v then
-          go nextVar (used.insert v ()) extraRev (v :: outRev) rest
-        else
-          let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
-          let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
-          go (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
-      | _ =>
-        let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
-        let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
-        go (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
-  go totalVars {} [] [] outExprs
+  resolveOutputVarsAux flatOps numInputs totalVars totalVars {} [] [] outExprs
 
 section Compile
 
@@ -130,7 +134,7 @@ variable {p : ℕ} [Fact p.Prime]
   {PubInput PrvInput Output : TypeMap}
   [ProvableType PubInput] [ProvableType PrvInput] [ProvableType Output]
 
-private def preparePlan (caller : String)
+@[expose] def preparePlan (caller : String)
     (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CircuitPlan (F p)) :=
   let numInputs := size (ProvablePair PubInput PrvInput)
@@ -163,7 +167,7 @@ def toWasm (top : TopLevelCircuit (F p) PubInput PrvInput Output)
   compileModuleFromPlan opts.inputNames plan
 
 /-- Extract R1CS constraints and metadata from a `TopLevelCircuit`. -/
-def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+@[expose] def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledConstraints (F p)) := do
   let plan ← top.preparePlan "TopLevelCircuit.toR1CS" opts
   compileConstraintsFromPlan plan

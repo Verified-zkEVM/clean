@@ -48,9 +48,9 @@ variable {F : Type} [FiniteField F]
 /-! ## Named constants -/
 
 -- Memory / signal layout
-private def srwmBaseAddress  : ℕ := 4   -- offset past 4-byte computed flag
-private def bytesPerI32      : ℕ := 4   -- 32-bit word width in bytes
-private def bytesPerI64      : ℕ := 8   -- 64-bit word width in bytes
+@[expose] def srwmBaseAddress  : ℕ := 4   -- offset past 4-byte computed flag
+@[expose] def bytesPerI32      : ℕ := 4   -- 32-bit word width in bytes
+@[expose] def bytesPerI64      : ℕ := 8   -- 64-bit word width in bytes
 private def alignmentI32     : ℕ := 2   -- i32 alignment exponent (2^2 = 4)
 private def alignmentI64     : ℕ := 3   -- i64 alignment exponent (2^3 = 8)
 private def wasmPageSize     : ℕ := 65536
@@ -61,18 +61,18 @@ private def computedFlagSet  : ℕ := 1
 private def constSignalValue : ℕ := 1   -- signal 0 (the constant 1)
 
 -- Multi-word arithmetic layout
-private def i32PerLimb        : ℕ := 2  -- 32-bit words per 64-bit limb
+@[expose] def i32PerLimb        : ℕ := 2  -- 32-bit words per 64-bit limb
 private def accumScratchSlots : ℕ := 4  -- lo, hi, carry, sum in genSchoolbookAccum
-private def minMultiWordWords : ℕ := 2  -- numWords minimum when the prime needs multi-word
+@[expose] def minMultiWordWords : ℕ := 2  -- numWords minimum when the prime needs multi-word
 
 -- Limb / word arithmetic
-private def limbBits         : ℕ := 64
+@[expose] def limbBits         : ℕ := 64
 private def limbModulus      : ℕ := 2^64
 private def low32Mask        : ℕ := 0xFFFFFFFF
 private def hiWordShift      : ℕ := 32
 
 -- Validation
-private def singleWordPrimeMax : ℕ := 2^32
+@[expose] def singleWordPrimeMax : ℕ := 2^32
 
 -- snarkjs ABI
 private def snarkjsProtocolVersion : ℕ := 2
@@ -531,20 +531,26 @@ private def genFromMontAt (nw : ℕ) : Func :=
 /-! ## Signal layout and validation (shared by WASM and R1CS backends) -/
 
 /-- Check in O(n) that every element in `xs` lies in `[lo, hi)` and is distinct. -/
-private def checkDistinctInRange (label : String) (xs : List ℕ) (lo hi : ℕ) : Except String Unit := do
-  let mut seen := Array.replicate (hi - lo) false
-  for v in xs do
+@[expose] def checkDistinctInRangeAux (label : String) (lo hi : ℕ) (seen : Array Bool) :
+    List ℕ → Except String Unit
+  | [] => pure ()
+  | v :: rest =>
     if v < lo then
-      throw s!"{label}: index {v} is below minimum {lo}"
-    if v ≥ hi then
-      throw s!"{label}: index {v} is outside valid range [{lo}, {hi})"
-    let idx := v - lo
-    if seen[idx]! then
-      throw s!"{label}: duplicate variable index {v}"
-    seen := seen.set! idx true
+      .error s!"{label}: index {v} is below minimum {lo}"
+    else if v ≥ hi then
+      .error s!"{label}: index {v} is outside valid range [{lo}, {hi})"
+    else
+      let idx := v - lo
+      if seen.getD idx false then
+        .error s!"{label}: duplicate variable index {v}"
+      else
+        checkDistinctInRangeAux label lo hi (seen.setIfInBounds idx true) rest
+
+@[expose] def checkDistinctInRange (label : String) (xs : List ℕ) (lo hi : ℕ) : Except String Unit :=
+  checkDistinctInRangeAux label lo hi (Array.replicate (hi - lo) false) xs
 
 /-- Check in O(n) whether a list of strings contains duplicates. -/
-private def hasDuplicateStrings (xs : List String) : Bool :=
+def hasDuplicateStrings (xs : List String) : Bool :=
   let rec go (seen : Std.HashMap String Unit) : List String → Bool
     | [] => false
     | x :: rest => if seen.contains x then true else go (seen.insert x ()) rest
@@ -555,7 +561,7 @@ private def hasDuplicateStrings (xs : List String) : Bool :=
       (`[numInputs - numPrvInputs .. numInputs - 1]`) are private.
     - When `privateInputIdx` is non-empty, those explicit input indices are
       private (if `numPrvInputs ≠ 0`, it must equal `privateInputIdx.length`). -/
-def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
+@[expose] def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
     (privateInputIdx : List ℕ) : Except String (List ℕ) := do
   if privateInputIdx.isEmpty then
     if numPrvInputs > numInputs then
@@ -568,6 +574,26 @@ def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
     checkDistinctInRange s!"{caller}: privateInputIdx" privateInputIdx 0 numInputs
     pure privateInputIdx
 
+/-- Mark each index in `vs` as `true` in `flags` (in-place when `flags` is unshared). -/
+@[expose] def markFlags (flags : Array Bool) : List ℕ → Array Bool
+  | [] => flags
+  | v :: vs => markFlags (flags.setIfInBounds v true) vs
+
+/-- Assign consecutive signal indices starting at `nextSig` to circuit variables `vs`. -/
+@[expose] def fillSignals (tbl : Array ℕ) (nextSig : ℕ) : List ℕ → Array ℕ
+  | [] => tbl
+  | v :: vs => fillSignals (tbl.setIfInBounds v nextSig) (nextSig + 1) vs
+
+/-- Circuit variables ordered by their Circom 2 / snarkjs R1CS signal index
+    (`1 .. totalVars`): outputs, public inputs, private inputs, remaining witnesses. -/
+@[expose] def signalOrder (totalVars numInputs : ℕ) (outputVars prvInputVars : List ℕ) : List ℕ :=
+  let isPrv := markFlags (Array.replicate numInputs false) prvInputVars
+  let pubInputVars := (List.range numInputs).filter fun v => !isPrv.getD v false
+  let isOut := markFlags (Array.replicate totalVars false) outputVars
+  let otherWitnessVars :=
+    (List.range (totalVars - numInputs)).map (numInputs + ·) |>.filter fun v => !isOut.getD v false
+  outputVars ++ pubInputVars ++ prvInputVars ++ otherWitnessVars
+
 /-- Build an O(1) lookup table mapping circuit variable `v ∈ [0, totalVars)` to
     its Circom 2 / snarkjs R1CS signal index in `[1, totalVars]`:
     - signal `0`: constant `1` (not in table)
@@ -578,36 +604,8 @@ def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
       inputs (`prvInputVars`, in order)
     - remaining signals: remaining witness vars (`numInputs .. totalVars - 1`
       not in `outputVars`, ascending) -/
-def buildVarToSignal (totalVars numInputs : ℕ) (outputVars prvInputVars : List ℕ) : Array ℕ := Id.run do
-  let mut tbl := Array.replicate totalVars 0
-  let mut assigned := Array.replicate totalVars false
-  let mut nextSig := 1
-  for o in outputVars do
-    if o < totalVars then
-      tbl := tbl.set! o nextSig
-      assigned := assigned.set! o true
-      nextSig := nextSig + 1
-  let mut isPrv := Array.replicate numInputs false
-  for v in prvInputVars do
-    if v < numInputs then
-      isPrv := isPrv.set! v true
-  for v in List.range numInputs do
-    if !isPrv[v]! then
-      tbl := tbl.set! v nextSig
-      assigned := assigned.set! v true
-      nextSig := nextSig + 1
-  for v in prvInputVars do
-    if v < numInputs then
-      tbl := tbl.set! v nextSig
-      assigned := assigned.set! v true
-      nextSig := nextSig + 1
-  for i in List.range (totalVars - numInputs) do
-    let v := numInputs + i
-    if !assigned[v]! then
-      tbl := tbl.set! v nextSig
-      assigned := assigned.set! v true
-      nextSig := nextSig + 1
-  return tbl
+@[expose] def buildVarToSignal (totalVars numInputs : ℕ) (outputVars prvInputVars : List ℕ) : Array ℕ :=
+  fillSignals (Array.replicate totalVars 0) 1 (signalOrder totalVars numInputs outputVars prvInputVars)
 
 /-- Representation of `U64Expr.idx` inside a `mapRange` body. -/
 inductive LoopIdx where
@@ -657,7 +655,7 @@ deriving Inhabited
 /-- Checked O(1) R1CS signal index of circuit variable `v`.
     Returns an error if `v` is outside `[0, totalVars)` rather than silently
     falling back to an unchecked offset. -/
-def signalOfVar (vm : VarMap) (v : ℕ) : Except String ℕ :=
+@[expose] def signalOfVar (vm : VarMap) (v : ℕ) : Except String ℕ :=
   match vm.varToSignal[v]? with
   | some sig => pure sig
   | none => .error s!"variable index {v} is out of range (circuit has {vm.varToSignal.size} variables)"
@@ -685,10 +683,20 @@ structure CircuitPlan (F : Type) where
   numPrvInputs : ℕ
   prvInputVars : List ℕ
 
+/-- Count total witnesses, max let-steps per witness op, and detect any `native` witness. -/
+@[expose] def scanWitnessStats (flatOps : List (FlatOperation F)) : ℕ × ℕ × Bool :=
+  flatOps.foldl
+    (fun ((w, ms, nat) : ℕ × ℕ × Bool) (op : FlatOperation F) =>
+      match op with
+      | .witness m (.ir steps _) => (w + m, max ms steps.length, nat)
+      | .witness m (.native _) => (w + m, ms, true)
+      | _ => (w, ms, nat))
+    (0, 0, false)
+
 /-- Validate prime, limb width, inputs, outputs, and `native` witnesses on an
     already-flattened operation list, and build the shared signal layout.
     Used by `compileModule`, `R1CS`, and `TopLevel`. -/
-def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
+@[expose] def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
     (inputNames : List String) (outputVarIdx : List ℕ)
     (flatOps : List (FlatOperation F)) (numWords : ℕ)
     (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
@@ -712,13 +720,7 @@ def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
   let prvInputVars ← resolvePrivateInputs caller numInputs numPrvInputs privateInputIdx
   let resolvedPrv := prvInputVars.length
   let resolvedPub := numInputs - resolvedPrv
-  let (witnessTotal, maxSteps, hasNative) := flatOps.foldl
-    (fun ((w, ms, nat) : ℕ × ℕ × Bool) (op : FlatOperation F) =>
-      match op with
-      | .witness m (.ir steps _) => (w + m, max ms steps.length, nat)
-      | .witness m (.native _) => (w + m, ms, true)
-      | _ => (w, ms, nat))
-    (0, 0, false)
+  let (witnessTotal, maxSteps, hasNative) := scanWitnessStats flatOps
   if hasNative then
     throw s!"{caller}: cannot compile a `native` witness (arbitrary Lean closure); rewrite it as structured witness IR"
   let totalVars := numInputs + witnessTotal
@@ -754,7 +756,7 @@ def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
 
 /-- Validate inputs, flatten operations, check for `native` witnesses, and build
     the shared signal layout. Used by both `compileModule` and `compileConstraints`. -/
-def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
+@[expose] def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
     (inputNames : List String) (outputVarIdx : List ℕ)
     (ops : List (Operation F)) (numWords : ℕ)
     (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
@@ -1065,20 +1067,20 @@ end
 /-! ## Expression flattening (shared by WASM and R1CS compilers) -/
 
 -- sparse (signalIndex × fieldCoefficient) pairs
-@[expose] def LinComb (F : Type) := List (ℕ × F)
-@[expose] def Constraint (F : Type) := List (ℕ × F) × List (ℕ × F) × List (ℕ × F)
+abbrev LinComb (F : Type) := List (ℕ × F)
+abbrev Constraint (F : Type) := List (ℕ × F) × List (ℕ × F) × List (ℕ × F)
 
 structure FlattenState (F : Type) where
   nextSignal : ℕ := 1
   constraints : List (Constraint F) := []
 
-def isConstant (lc : List (ℕ × F)) : Bool :=
+@[expose] def isConstant (lc : List (ℕ × F)) : Bool :=
   match lc with | [(0, _)] => true | _ => false
 
-def scaleLinComb (c : F) (lc : List (ℕ × F)) : List (ℕ × F) :=
+@[expose] def scaleLinComb (c : F) (lc : List (ℕ × F)) : List (ℕ × F) :=
   lc.map fun (i, coeff) => (i, c * coeff)
 
-def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
+@[expose] def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
   match a, b with
   | [], _ => b
   | _, [] => a
@@ -1090,7 +1092,7 @@ def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
     else (i2, c2) :: addLinCombs ((i1, c1) :: xs) ys
 
 open Expression (var const add mul) in
-def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → Except String (List (ℕ × F) × FlattenState F)
+@[expose] def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → Except String (List (ℕ × F) × FlattenState F)
   | .var i, st => do
     let sig ← signalOfVar vm i.index
     pure ([(sig, (1 : F))], st)

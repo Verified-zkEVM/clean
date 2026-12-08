@@ -28,56 +28,24 @@ open Expression (const add mul)
 
 variable {F : Type} [FiniteField F]
 
-private def bitsPerByte : ℕ := 8
+@[expose] def bitsPerByte : ℕ := 8
 
-def processOps (vm : VarMap) (ops : List (FlatOperation F)) (st : FlattenState F) :
+/-- Lower one assert `e = 0`: flatten `e` and emit the linear row `lc · 1 = 0`. -/
+@[expose] def lowerAssert (vm : VarMap) (e : Expression F) (st : FlattenState F) :
+    Except String (FlattenState F) := do
+  let (lc, st1) ← flattenExpr vm e st
+  pure { nextSignal := st1.nextSignal, constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
+
+/-- Lower a list of flat operations to constraints, accumulated (most recent first) in the
+    state. Lookups and interactions cannot be represented in R1CS and are rejected. -/
+@[expose] def processOps (vm : VarMap) (ops : List (FlatOperation F)) (st : FlattenState F) :
     Except String (List (Constraint F) × ℕ) :=
   match ops with
   | [] => pure (st.constraints, st.nextSignal)
   | .witness _ _ :: rest => processOps vm rest st
-  | .assert e@(.add (.mul a b) (.mul (.const c) z)) :: rest => do
-    if c = -1 ∨ c = 1 then
-      let (la, st1) ← flattenExpr vm a st
-      let (lb, st2) ← flattenExpr vm b st1
-      -- Linearize a·b exactly like the WASM witness module does (it flattens
-      -- the whole assert in order: the product first, then z), so intermediate
-      -- numbering stays in sync: k = a·b, then k ± z = 0. A constant factor
-      -- collapses into a scalar, no intermediate.
-      if isConstant la ∨ isConstant lb then
-        let (lz, st3) ← flattenExpr vm z st2
-        let lz' := if c = -1 then lz else scaleLinComb (-1 : F) lz
-        processOps vm rest { st3 with constraints := (la, lb, lz') :: st3.constraints }
-      else
-        let k := st2.nextSignal
-        let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-        let (lz, st4) ← flattenExpr vm z st3
-        let lz' := if c = -1 then scaleLinComb (-1 : F) lz else lz
-        let lc := addLinCombs [(k, (1 : F))] lz'
-        processOps vm rest { st4 with constraints := (lc, [(0, (1 : F))], []) :: st4.constraints }
-    else
-      let (lc, st1) ← flattenExpr vm e st
-      processOps vm rest { st1 with constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
-  | .assert e@(.add (.mul (.const c) z) (.mul a b)) :: rest => do
-    if c = -1 ∨ c = 1 then
-      -- Match the original expression order used by WASM: z before a*b.
-      let (lz, stZ) ← flattenExpr vm z st
-      let (la, st1) ← flattenExpr vm a stZ
-      let (lb, st2) ← flattenExpr vm b st1
-      if isConstant la ∨ isConstant lb then
-        let lz' := if c = -1 then lz else scaleLinComb (-1 : F) lz
-        processOps vm rest { st2 with constraints := (la, lb, lz') :: st2.constraints }
-      else
-        let k := st2.nextSignal
-        let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-        let lz' := if c = -1 then scaleLinComb (-1 : F) lz else lz
-        let lc := addLinCombs [(k, (1 : F))] lz'
-        processOps vm rest { st3 with constraints := (lc, [(0, (1 : F))], []) :: st3.constraints }
-    else
-      let (lc, st1) ← flattenExpr vm e st
-      processOps vm rest { st1 with constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
   | .assert e :: rest => do
-      let (lc, st1) ← flattenExpr vm e st
-      processOps vm rest { st1 with constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
+    let st' ← lowerAssert vm e st
+    processOps vm rest st'
   | .lookup _ :: _ => .error "processOps: lookup constraints cannot be represented in R1CS"
   | .interact _ :: _ => .error "processOps: interactions cannot be represented in R1CS"
 
@@ -104,7 +72,7 @@ structure CompiledConstraints (F : Type) where
 
 /-- Extract R1CS constraints from a validated `CircuitPlan` (shared with `TopLevel.lean`
     so operation flattening and layout validation only run once). -/
-def compileConstraintsFromPlan (plan : CircuitPlan F) :
+@[expose] def compileConstraintsFromPlan (plan : CircuitPlan F) :
     Except String (CompiledConstraints F) := do
   let totalSignals := 1 + plan.vm.numInputs + plan.witnessCount  -- +1 for constant signal
   let st : FlattenState F := { nextSignal := totalSignals }
