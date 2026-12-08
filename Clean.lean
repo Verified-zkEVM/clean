@@ -20,6 +20,7 @@ public import Clean.Circomlib.Bitify2
 public import Clean.Circomlib.Gates
 public import Clean.Circomlib.Comparators
 public import Clean.Circomlib.CompConstant
+public import Clean.Circomlib.EscalarMul
 public import Clean.Circomlib.EscalarMulAny
 public import Clean.Circomlib.EscalarMulFix
 public import Clean.Circomlib.MiMC
