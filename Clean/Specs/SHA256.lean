@@ -116,6 +116,84 @@ def pad (msg : List ℕ) : List (Vector ℕ 16) :=
 def sha256 (msg : List ℕ) : Vector ℕ 8 :=
   (pad msg).foldl compressBlock H0
 
+/-! ## Bit-level SHA-256 specification and word-packing helpers (FIPS 180-4)
+
+These definitions generalize byte-oriented `pad` / `sha256` to arbitrary bit-length messages
+(as required by `sha256.circom` and `sha256_2.circom`), reusing `compressBlock` and `H0`. -/
+
+/-- Unpack a flat `n * 32`-bit vector into `n` 32-bit words with LSB-first bit order per word. -/
+def unpackWordsLE {α : Type} (n : ℕ) (v : Vector α (n * 32)) : Vector (Vector α 32) n :=
+  Vector.mapFinRange n fun i =>
+    Vector.mapFinRange 32 fun k => v[i.val * 32 + k.val]'(by omega)
+
+/-- Unpack a flat `n * 32`-bit vector into `n` 32-bit words with MSB-first (big-endian) bit order
+per word, returning each word in LSB-first order. -/
+def unpackWordsBE {α : Type} (n : ℕ) (v : Vector α (n * 32)) : Vector (Vector α 32) n :=
+  Vector.mapFinRange n fun i =>
+    Vector.mapFinRange 32 fun k => v[i.val * 32 + 31 - k.val]'(by omega)
+
+/-- Pack `n` LSB-first 32-bit words into a flat `n * 32`-bit vector in big-endian bit order per word. -/
+def packWordsBE {α : Type} (n : ℕ) (w : Vector (Vector α 32) n) : Vector α (n * 32) :=
+  Vector.mapFinRange (n * 32) fun j =>
+    (w[j.val / 32]'(by omega))[31 - j.val % 32]'(by omega)
+
+/-- Pack `n` LSB-first 32-bit words into a flat `n * 32`-bit vector in little-endian bit order per word. -/
+def packWordsLE {α : Type} (n : ℕ) (w : Vector (Vector α 32) n) : Vector α (n * 32) :=
+  Vector.mapFinRange (n * 32) fun j =>
+    (w[j.val / 32]'(by omega))[j.val % 32]'(by omega)
+
+/-- Reverse the 32 bits inside each 32-bit word of a flat `n * 32`-bit vector. -/
+def reverseWords32 {α : Type} (n : ℕ) (v : Vector α (n * 32)) : Vector α (n * 32) :=
+  Vector.mapFinRange (n * 32) fun j =>
+    v[(j.val / 32) * 32 + (31 - j.val % 32)]'(by omega)
+
+/-- Number of 512-bit SHA-256 blocks for an `nBits`-bit message (FIPS 180-4 §5.1.1). -/
+def numBlocks (nBits : ℕ) : ℕ :=
+  ((nBits + 64) / 512) + 1
+
+/-- FIPS 180-4 bit-level padding into `numBlocks nBits` 512-bit blocks of 16 big-endian 32-bit words.
+Appends a `1` bit, then `0` bits until length ≡ 448 (mod 512), then the 64-bit big-endian bit length. -/
+def padBits (nBits : ℕ) (bits : Vector ℕ nBits) : Vector (Vector ℕ 16) (numBlocks nBits) :=
+  let nBlocks := numBlocks nBits
+  let totalBits := nBlocks * 512
+  let padded : Vector ℕ totalBits := Vector.mapFinRange totalBits fun k =>
+    if h : k.val < nBits then bits[k.val]'h
+    else if k.val = nBits then 1
+    else if k.val < totalBits - 64 then 0
+    else (nBits >>> (totalBits - 1 - k.val)) &&& 1
+  Vector.mapFinRange nBlocks fun b =>
+    Vector.mapFinRange 16 fun w =>
+      Fin.foldl 32 (fun acc k =>
+        acc + padded[b.val * 512 + w.val * 32 + 31 - k.val]'(by omega) * 2 ^ k.val) 0
+
+/-- Bit-level SHA-256 over an arbitrary-length MSB-first bit vector (matches `sha256.circom`),
+reusing `compressBlock` and `H0`. -/
+def sha256Bits (nBits : ℕ) (bits : Vector ℕ nBits) : Vector ℕ 8 :=
+  Fin.foldl (numBlocks nBits)
+    (fun state i => compressBlock state (padBits nBits bits)[i])
+    H0
+
+/-- Interpret 8 big-endian 32-bit SHA-256 digest words as a single 256-bit natural number. -/
+def digestWordsToNat (words : Vector ℕ 8) : ℕ :=
+  Fin.foldl 8 (fun acc i => acc + words[i] * 2 ^ (32 * (7 - i.val))) 0
+
+/-- Expand a byte list into its MSB-first bit vector (for comparing `sha256Bits` with `sha256`). -/
+def bytesToBitsBE (bytes : List ℕ) : Vector ℕ (bytes.length * 8) :=
+  Vector.mapFinRange (bytes.length * 8) fun k =>
+    (bytes.getD (k.val / 8) 0 >>> (7 - k.val % 8)) &&& 1
+
+/-- The 432-bit big-endian message formed by concatenating the 216-bit big-endian encodings of
+`a` and `b` (`sha256_2.circom`). -/
+def sha256_2MessageBits (a b : ℕ) : Vector ℕ 432 :=
+  Vector.mapFinRange 432 fun i =>
+    if i.val < 216 then (a >>> (215 - i.val)) &&& 1
+    else (b >>> (431 - i.val)) &&& 1
+
+/-- Specification of `sha256_2.circom`: SHA-256 of the 432-bit concatenation of the 216-bit
+big-endian encodings of `a` and `b`, truncated to its low 216 bits. -/
+def sha256_2 (a b : ℕ) : ℕ :=
+  digestWordsToNat (sha256Bits 432 (sha256_2MessageBits a b)) % 2 ^ 216
+
 end Specs.SHA256
 
 namespace Specs.SHA256.Tests
@@ -257,5 +335,45 @@ example : (pad [])[0]! = #v[
   0x80000000, 0, 0, 0, 0, 0, 0, 0,
   0,          0, 0, 0, 0, 0, 0, 0
 ] := by native_decide
+
+-- Bit-level SHA-256 (`numBlocks`, `padBits`, `sha256Bits`, `digestWordsToNat`, `sha256_2`) tests.
+
+example : numBlocks 0 = 1 := rfl
+example : numBlocks 447 = 1 := rfl
+example : numBlocks 448 = 2 := rfl
+example : numBlocks 512 = 2 := rfl
+
+-- Byte-aligned bit-level SHA-256 agrees with byte-level `sha256` on FIPS 180-4 vectors.
+#guard sha256Bits 0 (bytesToBitsBE []) == sha256 []
+#guard sha256Bits (3 * 8) (bytesToBitsBE [0x61, 0x62, 0x63]) == sha256 [0x61, 0x62, 0x63]
+#guard sha256Bits (56 * 8) (bytesToBitsBE [
+  0x61, 0x62, 0x63, 0x64, 0x62, 0x63, 0x64, 0x65, 0x63, 0x64, 0x65, 0x66,
+  0x64, 0x65, 0x66, 0x67, 0x65, 0x66, 0x67, 0x68, 0x66, 0x67, 0x68, 0x69,
+  0x67, 0x68, 0x69, 0x6a, 0x68, 0x69, 0x6a, 0x6b, 0x69, 0x6a, 0x6b, 0x6c,
+  0x6a, 0x6b, 0x6c, 0x6d, 0x6b, 0x6c, 0x6d, 0x6e, 0x6c, 0x6d, 0x6e, 0x6f,
+  0x6d, 0x6e, 0x6f, 0x70, 0x6e, 0x6f, 0x70, 0x71
+]) == sha256 [
+  0x61, 0x62, 0x63, 0x64, 0x62, 0x63, 0x64, 0x65, 0x63, 0x64, 0x65, 0x66,
+  0x64, 0x65, 0x66, 0x67, 0x65, 0x66, 0x67, 0x68, 0x66, 0x67, 0x68, 0x69,
+  0x67, 0x68, 0x69, 0x6a, 0x68, 0x69, 0x6a, 0x6b, 0x69, 0x6a, 0x6b, 0x6c,
+  0x6a, 0x6b, 0x6c, 0x6d, 0x6b, 0x6c, 0x6d, 0x6e, 0x6c, 0x6d, 0x6e, 0x6f,
+  0x6d, 0x6e, 0x6f, 0x70, 0x6e, 0x6f, 0x70, 0x71
+]
+
+-- Non-byte-aligned 1-bit SHA-256 vectors (`[0]` and `[1]`).
+#guard sha256Bits 1 #v[0] == #v[
+  0xbd4f9e98, 0xbeb68c6e, 0xad3243b1, 0xb4c7fed7,
+  0x5fa4feaa, 0xb1f84795, 0xcbd8a986, 0x76a2a375
+]
+#guard sha256Bits 1 #v[1] == #v[
+  0xb9debf7d, 0x52f36e64, 0x68a54817, 0xc1fa0711,
+  0x66c3a63d, 0x384850e1, 0x575b42f7, 0x02dc5aa1
+]
+
+-- `digestWordsToNat` and `sha256_2` reference vectors (verified against Python `hashlib.sha256`).
+#guard digestWordsToNat (sha256 []) ==
+  0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+#guard sha256_2 0 0 == 0x8619b3767c057fdf8e6d99fde2680c5d8517eb06761c0878d40c40
+#guard sha256_2 1 2 == 0xb0737bf459bcbdf05eb8a8d4aad5b097ed84c37f5de06faea1278b
 
 end Specs.SHA256.Tests

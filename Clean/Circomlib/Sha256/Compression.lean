@@ -28,9 +28,11 @@ open Utils.Bits
 
 namespace Sha256
 
+open Specs.SHA256 (unpackWordsLE unpackWordsBE packWordsBE packWordsLE reverseWords32)
+
 variable {p : ℕ} [Fact p.Prime] [Fact (p > 2)]
 
-/-! ## Word-packing helpers and bit-level SHA-256 specification -/
+/-! ## Circuit word types and `F p` bit-layout lemmas -/
 
 abbrev StateWords := ProvableVector (fields 32) 8
 abbrev BlockWords := ProvableVector (fields 32) 16
@@ -41,54 +43,6 @@ def AllBoolWords {n : ℕ} (w : Vector (Vector (F p) 32) n) : Prop :=
 
 def wordsToNat {n : ℕ} (w : Vector (Vector (F p) 32) n) : Vector ℕ n :=
   w.map bitsVal
-
-def unpackWordsLE {α : Type} (n : ℕ) (v : Vector α (n * 32)) : Vector (Vector α 32) n :=
-  Vector.mapFinRange n fun i =>
-    Vector.mapFinRange 32 fun k => v[i.val * 32 + k.val]'(by omega)
-
-def unpackWordsBE {α : Type} (n : ℕ) (v : Vector α (n * 32)) : Vector (Vector α 32) n :=
-  Vector.mapFinRange n fun i =>
-    Vector.mapFinRange 32 fun k => v[i.val * 32 + 31 - k.val]'(by omega)
-
-def packWordsBE {α : Type} (n : ℕ) (w : Vector (Vector α 32) n) : Vector α (n * 32) :=
-  Vector.mapFinRange (n * 32) fun j =>
-    (w[j.val / 32]'(by omega))[31 - j.val % 32]'(by omega)
-
-def packWordsLE {α : Type} (n : ℕ) (w : Vector (Vector α 32) n) : Vector α (n * 32) :=
-  Vector.mapFinRange (n * 32) fun j =>
-    (w[j.val / 32]'(by omega))[j.val % 32]'(by omega)
-
-def reverseWords32 {α : Type} (n : ℕ) (v : Vector α (n * 32)) : Vector α (n * 32) :=
-  Vector.mapFinRange (n * 32) fun j =>
-    v[(j.val / 32) * 32 + (31 - j.val % 32)]'(by omega)
-
-/-- Number of 512-bit SHA-256 blocks for an `nBits`-bit message (FIPS 180-4). -/
-def numBlocks (nBits : ℕ) : ℕ :=
-  ((nBits + 64) / 512) + 1
-
-/-- FIPS 180-4 bit-level padding into `numBlocks nBits` 512-bit blocks of 16 32-bit words. -/
-def padBits (nBits : ℕ) (bits : Vector ℕ nBits) : Vector (Vector ℕ 16) (numBlocks nBits) :=
-  let nBlocks := numBlocks nBits
-  let totalBits := nBlocks * 512
-  let padded : Vector ℕ totalBits := Vector.mapFinRange totalBits fun k =>
-    if h : k.val < nBits then bits[k.val]'h
-    else if k.val = nBits then 1
-    else if k.val < totalBits - 64 then 0
-    else (nBits >>> (totalBits - 1 - k.val)) &&& 1
-  Vector.mapFinRange nBlocks fun b =>
-    Vector.mapFinRange 16 fun w =>
-      fromBits (Vector.mapFinRange 32 fun k =>
-        padded[b.val * 512 + w.val * 32 + 31 - k.val]'(by omega))
-
-/-- Bit-level SHA-256 specification over arbitrary-length bit vectors (matches `sha256.circom`). -/
-def sha256Bits (nBits : ℕ) (bits : Vector ℕ nBits) : Vector ℕ 8 :=
-  Fin.foldl (numBlocks nBits)
-    (fun state i => Specs.SHA256.compressBlock state (padBits nBits bits)[i])
-    Specs.SHA256.H0
-
-/-- Interpret 8 big-endian 32-bit SHA-256 digest words as a 256-bit natural number. -/
-def digestWordsToNat (words : Vector ℕ 8) : ℕ :=
-  ∑ i : Fin 8, words[i] * 2 ^ (32 * (7 - i.val))
 
 lemma hp2_of_hp35 {q : ℕ} (hp : 2 ^ 35 < q) : 2 ^ nbits ((2 ^ 32 - 1) * 2) < q := by
   rw [nbits_32_2]; exact lt_of_le_of_lt (by norm_num) hp

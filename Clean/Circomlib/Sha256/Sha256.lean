@@ -28,6 +28,9 @@ open Utils.Bits
 
 namespace Sha256
 
+open Specs.SHA256 (unpackWordsLE unpackWordsBE packWordsBE packWordsLE reverseWords32
+  numBlocks padBits sha256Bits digestWordsToNat sha256_2MessageBits sha256_2)
+
 variable {p : ℕ} [Fact p.Prime] [Fact (p > 2)]
 
 /-! ## Sha256 (`sha256/sha256.circom`) -/
@@ -151,11 +154,11 @@ private lemma wordsToNat_blockSlice_paddedExpr {nBits : ℕ} (env : Environment 
     wordsToNat (unpackWordsBE 16 (eval env (blockSlice (numBlocks nBits) (paddedExpr nBits inpVar) b))) =
       (padBits nBits (inp.map ZMod.val))[b] := by
   apply Vector.ext; intro w hw
-  simp only [wordsToNat, unpackWordsBE, padBits, bitsVal, Vector.getElem_map,
+  simp only [wordsToNat, unpackWordsBE, padBits, bitsVal, fromBits, Vector.getElem_map,
     Vector.getElem_mapFinRange, Fin.getElem_fin]
-  apply congrArg fromBits
-  apply Vector.ext; intro k hk
+  congr 1; funext acc k
   simp only [eval_fields, blockSlice, paddedExpr, Vector.getElem_map, Vector.getElem_mapFinRange]
+  congr 1; congr 1
   have haux : ∀ i1 i2 (_ : i1 = i2),
       ZMod.val (Expression.eval env
         (if h : i1 < nBits then inpVar[i1]'h
@@ -519,12 +522,6 @@ deriving ProvableStruct
 lemma hp35_of_hp216 {q : ℕ} (hp : 2 ^ 216 < q) : 2 ^ 35 < q :=
   lt_of_le_of_lt (by decide) hp
 
-/-- The 432-bit big-endian message formed by concatenating the 216-bit representations of `a` and `b`. -/
-def messageBits (a b : ℕ) : Vector ℕ 432 :=
-  Vector.mapFinRange 432 fun i =>
-    if i.val < 216 then (a >>> (215 - i.val)) &&& 1
-    else (b >>> (431 - i.val)) &&& 1
-
 /-- Padded 512-bit SHA-256 input block for `Sha256_2` from 216-bit decompositions of `a` and `b`. -/
 def paddedBlock (bitsA bitsB : Vector (Expression (F p)) 216) : Vector (Expression (F p)) 512 :=
   Vector.mapFinRange 512 fun i =>
@@ -618,7 +615,12 @@ private lemma testBit_digestWordsToNat (w : Vector ℕ 8) (hw : ∀ i : Fin 8, w
           exact Nat.testBit_lt_two_pow (lt_of_lt_of_le (hw ⟨7 - m, h7m⟩) (Nat.pow_le_pow_right (by omega) (by omega)))
   have hrev : digestWordsToNat w =
       ∑ j ∈ Finset.range 8, (if hj : 7 - j < 8 then w[7 - j]'hj else 0) * 2 ^ (32 * j) := by
-    unfold digestWordsToNat
+    have hfold : digestWordsToNat w = ∑ i : Fin 8, w[i] * 2 ^ (32 * (7 - i.val)) := by
+      simp only [digestWordsToNat, Fin.foldl_succ_last, Fin.foldl_zero, Fin.sum_univ_eight,
+        Fin.val_zero, Fin.val_one, Fin.val_two, Fin.isValue, Fin.val_last,
+        Fin.getElem_fin, zero_add]
+      rfl
+    rw [hfold]
     rw [← Equiv.sum_comp (Fin.revPerm (n := 8))]
     trans ∑ j : Fin 8, (if hj : 7 - j.val < 8 then w[7 - j.val]'hj else 0) * 2 ^ (32 * j.val)
     · apply Finset.sum_congr rfl; intro j _
@@ -731,7 +733,7 @@ def ProverAssumptions (input : Inputs (F p)) (_ : ProverData (F p)) (_ : ProverH
 
 def Spec (input : Inputs (F p)) (output : F p) (_ : ProverData (F p)) : Prop :=
   input.a.val < 2 ^ 216 ∧ input.b.val < 2 ^ 216 ∧
-  output.val = digestWordsToNat (sha256Bits 432 (messageBits input.a.val input.b.val)) % 2 ^ 216
+  output.val = sha256_2 input.a.val input.b.val
 
 omit [Fact (p > 2)] in
 private lemma h_elaborated_localLength (x : Fin 8) :
@@ -787,13 +789,13 @@ private lemma wordsToNat_paddedBlock (env : Environment (F p))
     (ha_bits : eval env bitsA = fieldToBits 216 a)
     (hb_bits : eval env bitsB = fieldToBits 216 b) :
     wordsToNat (unpackWordsBE 16 (eval env (paddedBlock (p := p) bitsA bitsB))) =
-      (padBits 432 (messageBits a.val b.val))[0]'(Nat.succ_pos _) := by
+      (padBits 432 (sha256_2MessageBits a.val b.val))[0]'(Nat.succ_pos _) := by
   apply Vector.ext; intro w hw
   unfold padBits
-  simp only [wordsToNat, unpackWordsBE, bitsVal, Vector.getElem_map, Vector.getElem_mapFinRange]
-  apply congrArg fromBits
-  apply Vector.ext; intro k hk
-  simp only [eval_fields, Vector.getElem_map, Vector.getElem_mapFinRange, paddedBlock, messageBits]
+  simp only [wordsToNat, unpackWordsBE, bitsVal, fromBits, Vector.getElem_map, Vector.getElem_mapFinRange]
+  congr 1; funext acc k
+  simp only [eval_fields, Vector.getElem_map, Vector.getElem_mapFinRange, paddedBlock, sha256_2MessageBits]
+  congr 1; congr 1
   have hnb432 : numBlocks 432 = 1 := by decide
   have haux : ∀ i1 i2 (_ : i1 = i2) (_ : i1 < 512),
       ZMod.val (Expression.eval env
@@ -929,13 +931,13 @@ private lemma eval_lowBits216 (env : Environment (F p)) (dig : Vector (Expressio
 
 omit [Fact (Nat.Prime p)] [Fact (p > 2)] in
 private lemma sha256Bits_432 (a b : ℕ) :
-    sha256Bits 432 (messageBits a b) =
+    sha256Bits 432 (sha256_2MessageBits a b) =
       Specs.SHA256.compressBlock Specs.SHA256.H0
-        ((padBits 432 (messageBits a b))[0]'(Nat.succ_pos _)) := by
+        ((padBits 432 (sha256_2MessageBits a b))[0]'(Nat.succ_pos _)) := by
   unfold sha256Bits
   change Fin.foldl 1
     (fun state (i : Fin 1) => Specs.SHA256.compressBlock state
-      ((padBits 432 (messageBits a b))[i.val]'(Nat.lt_of_lt_of_le i.isLt (by decide))))
+      ((padBits 432 (sha256_2MessageBits a b))[i.val]'(Nat.lt_of_lt_of_le i.isLt (by decide))))
     Specs.SHA256.H0 = _
   rw [Fin.foldl_succ_last, Fin.foldl_zero]
   rfl
@@ -986,7 +988,7 @@ theorem soundness (hp : 2 ^ 216 < p) :
     lt_trans (bitsVal_lt hlow_all) hp
   have hfb : ∀ (v : Vector (F p) 216), fieldFromBits v = (bitsVal v : F p) := fun _ => rfl
   rw [hfb, ZMod.val_natCast_of_lt hlow_lt, hlow_ev, digest_low216_eq hdig_bool, hdig_eq,
-    hhin_words, hinp_words, sha256Bits_432]
+    hhin_words, hinp_words, sha256_2, sha256Bits_432]
 
 omit [Fact (p > 2)] in
 theorem completeness (hp : 2 ^ 216 < p) :
