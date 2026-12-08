@@ -21,6 +21,7 @@ public import Clean.Circomlib.Gates
 public import Clean.Circomlib.Comparators
 public import Clean.Circomlib.CompConstant
 public import Clean.Circomlib.EscalarMulAny
+public import Clean.Circomlib.EscalarMulFix
 public import Clean.Circomlib.MiMC
 public import Clean.Circomlib.MiMCSponge
 public import Clean.Circomlib.Montgomery
