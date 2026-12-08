@@ -10,10 +10,10 @@ Because the compiler itself is written in Lean, every output is built from the s
 ## What it has to offer
 
 - **Circom 2 ABI compatibility** : the emitted module exports the full witness-calculator interface (`init`, `witness`, `getWitness`, `setInputSignal`, ...), so it drops into the standard snarkjs flow without wrappers.
-- **Multiprecision field arithmetic** : Montgomery multiplication for BN254 and other primes up to 254 bits, written in Lean and checked end-to-end against Lean ground truth; single-word fast paths for primes ≤ 2³².
+- **Multiprecision field arithmetic** : Montgomery multiplication for BN254 (254-bit), BLS12-381 (255-bit), and other primes up to 256 bits in 4 64-bit limbs (or arbitrarily wider with larger `numWords`), written in Lean and checked end-to-end against Lean ground truth; single-word fast paths for primes ≤ 2³².
 - **Never silently wrong** : the compiler is total: every unsupported instruction or unknown label fails at *compile time* with a descriptive `Except String` error instead of emitting a broken or incorrect module (see [Error handling](#error-handling)).
 - **No runtime dependencies** : the output is a self-contained binary `.wasm` file plus `.r1cs`/`.json` constraint files; no Lean runtime or WASI needed.
-- **Multi-word arithmetic** : fields larger than one 64-bit limb (e.g. BN254, 4 limbs) are fully supported, including Montgomery-form representation and conversion at boundaries.
+- **Multi-word arithmetic** : fields larger than one 64-bit limb (e.g. BN254 and BLS12-381, both 4 limbs with `n8 = 32` and `n32 = 8`) are fully supported, including Montgomery-form representation and conversion at boundaries.
 
 
 
@@ -51,7 +51,8 @@ import Clean.Backends.Circom.Compile
 import Clean.Backends.Circom.R1CS
 import Clean.Utils.Field          -- the field type `F p`
 import Clean.Utils.Primes         -- small test primes, e.g. `p1009`
-import Clean.Specs.Poseidon       -- `BN254_PRIME`
+import Clean.Utils.PairingPrimes  -- pairing-friendly primes (`pBN254`, `pBLS12_381`)
+import Clean.Specs.Poseidon       -- `BN254_PRIME`, `BLS12_381_PRIME`
 import Clean.Circomlib.Poseidon   -- generic verified Poseidon gadget
 open Backends.Circom
 
@@ -98,7 +99,7 @@ def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
 
 | Parameter       | Meaning                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |
-| `fieldPrime`    | The field prime (e.g. `1009` for small test fields, `BN254_PRIME` for BN254)   |
+| `fieldPrime`    | The field prime (e.g. `1009` for small test fields, `BN254_PRIME` for BN254, `pBLS12_381` for BLS12-381) |
 | `numInputs`     | Number of public input signals                                                 |
 | `inputNames`    | Optional input names (one per input). When given, the module validates input.json keys by FNV-1a hash, like circom: unknown keys are rejected. When empty, any key is accepted and the value array must hold all `numInputs` elements (see [Inputs](#inputs)). |
 | `outputVarIdx`  | Optional circuit-variable indices of the output witnesses. When given, the signal layout is outputs-first (see [Signal layout](#signal-layout)) and `groth16 public.json` contains the real outputs. |
@@ -139,7 +140,7 @@ For field elements smaller than 64 bits the coefficient byte width is padded up 
 
 - `numWords` must satisfy `numWords * 64 ≥ bitLength(fieldPrime)`; a smaller value is rejected with an error naming the minimum.
 - Use `1` only for primes ≤ 2³², so that the product of two field elements fits in an i64 before modular reduction (enforced with an error otherwise).
-- Use `2` for primes between 2³² and 2⁶⁴, and `4` for BN254 (254-bit prime).
+- Use `2` for primes between 2³² and 2⁶⁴, and `4` for BN254 (254-bit prime) and BLS12-381 (255-bit prime).
 
 
 
@@ -231,7 +232,7 @@ snarkjs wtns calculate circuit.wasm input.json witness.wtns
 
 Uses WASM `i64` operations. Multiplication is `i64.mul` followed by `i64.rem_u`, which is safe exactly when `(p-1)² < 2⁶⁴` — i.e. `p ≤ 2³²`; larger primes with `numWords = 1` are rejected with an error.
 
-### Multi-word (e.g. BN254)
+### Multi-word (e.g. BN254, BLS12-381)
 
 Full multi-precision arithmetic:
 
@@ -247,8 +248,8 @@ Values are kept in Montgomery form (`x·R mod p`, `R = 2^(N·64)`) throughout th
 `lake build CleanTests` runs `[TestWasmCompile.lean](TestWasmCompile.lean)`, which:
 
 - compiles representative circuits (empty, addition, let-steps, `flt`, `bit`, `bitsOf`, `envRange`, `append`, `listGet`, multi-word `val`) and validates the emitted binaries with `wasm-validate`;
-- compiles full **Poseidon1** to WASM, runs `snarkjs wtns calculate` on three inputs, and checks each witness against the Lean ground truth computed by `Specs.PoseidonOptimized.poseidon1Opt`;
-- checks negative cases: `native` witnesses, unsupported operations, and `numWords = 1` on BN254 all fail with the expected error.
+- compiles full **Poseidon1** (BN254) and **Poseidon2** (BLS12-381) plus 255-bit `Num2Bits_strict`/`AliasCheck`/`Sign` to WASM and R1CS, runs `snarkjs wtns calculate`, `snarkjs r1cs info`, `snarkjs wtns check`, and a BLS12-381 Groth16 setup/prove/verify smoke test, checking outputs against Lean ground truth;
+- checks negative cases: `native` witnesses, unsupported operations, and insufficient `numWords` on BN254 and BLS12-381 all fail with the expected error.
 
 For writing circuit witnesses, see `[doc/witgen-authoring.md](../../../doc/witgen-authoring.md)`.
 
@@ -287,7 +288,7 @@ For writing circuit witnesses, see `[doc/witgen-authoring.md](../../../doc/witge
 
 - **WASM local limit**: each witness output occupies `numWords` locals in the compute function, plus a shared scratch region of `2·numWords` and `numWords` per let-step. Circuits with tens of thousands of multi-word witnesses can approach WASM's 50,000-locals-per-function limit (e.g. SHA256Compress's 80K two-limb witnesses exceed it). Single-word circuits reserve two shared scratch locals.
 - `dataGet`**/**`hintGet`: these read committed/uncommitted prover data from the Lean environment, which is not representable in a standalone WASM module; they are rejected with `.error`.
-- **R1CS export**: lookups and interactions cannot be expressed as quadratic constraints and are rejected (see [Supported operations](#supported-operations)). Note that snarkjs's `r1cs export json` only works for primes of known curves (e.g. BN254); `r1cs info` and `groth16 setup` work for any prime.
+- **R1CS export**: lookups and interactions cannot be expressed as quadratic constraints and are rejected (see [Supported operations](#supported-operations)). Note that snarkjs's `r1cs export json` only works for primes of known curves (e.g. BN254, BLS12-381); `r1cs info` and `groth16 setup` work for any supported curve.
 - **`init(sanityCheck)`**: the Circom 2 `init` flag that enables constraint checking during witness generation is accepted but ignored — the module does not verify its own constraints at runtime. Use `snarkjs wtns check` on a supported curve instead.
 
 ## References

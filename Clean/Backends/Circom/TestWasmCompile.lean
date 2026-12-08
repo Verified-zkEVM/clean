@@ -5,18 +5,24 @@ public import Clean.Backends.Circom.R1CS
 public import Clean.Utils.Field
 public import Clean.Utils.FiniteField
 public import Clean.Utils.Primes
+public import Clean.Utils.PairingPrimes
 public import Clean.Specs.Poseidon
 public import Clean.Circomlib.Poseidon
 public import Clean.Circomlib.Bitify
+public import Clean.Circomlib.Bitify2
+public import Clean.Circomlib.Sign
 
 public meta import Clean.Backends.Circom.Compile
 public meta import Clean.Backends.Circom.R1CS
 public meta import Clean.Utils.Field
 public meta import Clean.Utils.FiniteField
 public meta import Clean.Utils.Primes
+public meta import Clean.Utils.PairingPrimes
 public meta import Clean.Specs.Poseidon
 public meta import Clean.Circomlib.Poseidon
 public meta import Clean.Circomlib.Bitify
+public meta import Clean.Circomlib.Bitify2
+public meta import Clean.Circomlib.Sign
 
 open Clean
 
@@ -496,5 +502,291 @@ instance : Fact (p1009 > 2) := ⟨by native_decide⟩
   match r with
   | .ok _ => IO.println s!"OK: Num2Bits 128 exports R1CS ({t3 - t2} ms)"
   | .error e => throw <| IO.userError s!"FAIL: Num2Bits 128 compileR1CS: {e}") : IO Unit)
+
+/-! ## BLS12-381 (255-bit scalar field, numWords = 4) end-to-end verification -/
+
+#eval! expectBinaryError "BLS12-381 with 1 word rejected" "2^32"
+  (compileModule pBLS12_381 0 [] [] ([] : List (Operation (F pBLS12_381))) 1)
+#eval! expectBinaryError "BLS12-381 with 3 words rejected" "4"
+  (compileModule pBLS12_381 0 [] [] ([] : List (Operation (F pBLS12_381))) 3)
+#eval! expectBinaryOk "BLS12-381 with 4 words compiles" ""
+  (compileModule pBLS12_381 0 [] [] ([] : List (Operation (F pBLS12_381))) 4)
+
+/-! ### BLS12-381 `flt`, `feq`, `bit 254` around `2^254` and `r - 1` -/
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  let ops : List (Operation (F pBLS12_381)) :=
+    [.witness 3 (.ir [] (.lit #v[
+      .ite (.flt (.expr (.var ⟨0⟩)) (.expr (.var ⟨1⟩))) (.const 1) (.const 0),
+      .ite (.feq (.expr (.var ⟨0⟩)) (.expr (.var ⟨1⟩))) (.const 1) (.const 0),
+      .bit (.expr (.var ⟨0⟩)) 254]))]
+  let wasmPath := "/tmp/bls_cmp_bit254.wasm"
+  let wasm ← match compileModule p 2 ["a", "b"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 cmp/bit254: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL: wasm-validate: {v.stderr}"
+  let cases : List (ℕ × ℕ × ℕ × ℕ × ℕ) := [
+    (2^254 - 1, 2^254,     1, 0, 0),
+    (2^254,     2^254,     0, 1, 1),
+    (2^254,     p - 1,     1, 0, 1),
+    (p - 1,     2^254,     0, 0, 1),
+    (p - 1,     p - 1,     0, 1, 1)
+  ]
+  for (a, b, expLt, expEq, expBit) in cases do
+    let wit ← witnessFor wasmPath
+      (Lean.Json.mkObj [("a", Lean.Json.str (toString a)), ("b", Lean.Json.str (toString b))]).compress
+    if wit.getD 3 99 ≠ expLt || wit.getD 4 99 ≠ expEq || wit.getD 5 99 ≠ expBit then
+      throw <| IO.userError s!"FAIL: BLS12-381 cmp/bit254 ({a}, {b}): got [{wit.getD 3 99}, {wit.getD 4 99}, {wit.getD 5 99}], expected [{expLt}, {expEq}, {expBit}]"
+  IO.println "OK: BLS12-381 flt, feq, bit 254 verified around 2^254 and r - 1"
+
+/-! ### BLS12-381 `Num2Bits_strict` / `AliasCheck` / `Sign` (255-bit odd width) -/
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  let ops : List (Operation (F pBLS12_381)) :=
+    (Circomlib.Num2Bits_strict.circuit255.main (varFromOffset field 0)).operations 1
+  let wasmPath := "/tmp/bls_num2bits_strict.wasm"
+  let r1csPath := "/tmp/bls_num2bits_strict.r1cs"
+  let wasm ← match compileModule p 1 ["in"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Num2Bits_strict wasm: {e}"
+  let r1cs ← match compileR1CSBin p 1 ["in"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Num2Bits_strict r1cs: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  IO.FS.writeBinFile (System.FilePath.mk r1csPath) r1cs
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL: wasm-validate: {v.stderr}"
+  let info ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", r1csPath] }
+  if info.exitCode ≠ 0 || !hasSubstr info.stdout "bls12-381" then
+    throw <| IO.userError s!"FAIL: snarkjs r1cs info: {info.stdout} {info.stderr}"
+  for x in [0, 2^254 - 1, 2^254, 2^254 + 12345, p - 1] do
+    let wit ← witnessFor wasmPath (Lean.Json.mkObj [("in", Lean.Json.str (toString x))]).compress
+    let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+    if chk.exitCode ≠ 0 then
+      throw <| IO.userError s!"FAIL: BLS12-381 Num2Bits_strict wtns check for x={x}: {chk.stdout} {chk.stderr}"
+    -- Signals 2..256 are the 255 output bits (signal 0 = 1, signal 1 = input).
+    let gotBits := (List.range 255).map fun i => wit.getD (2 + i) 99
+    let expBits := (List.range 255).map fun i => (x >>> i) % 2
+    if gotBits ≠ expBits then
+      throw <| IO.userError s!"FAIL: BLS12-381 Num2Bits_strict bits mismatch for x={x}"
+  IO.println "OK: BLS12-381 Num2Bits_strict (255-bit + AliasCheck) verified via wasm-validate + snarkjs wtns check"
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  -- Feed an arbitrary 255-bit vector into `AliasCheck.circuit255` by witnessing the
+  -- 128 low bits and 127 high bits from two field inputs `(lo, hi)` (staying well
+  -- within WASM's 1000-parameter FuncType limit). No extra constraints are added, so
+  -- the R1CS contains only `AliasCheck.circuit255`'s constraints.
+  let aliasCheckFromHalves (lo hi : Expression (F pBLS12_381)) :
+      Circuit (F pBLS12_381) Unit := do
+    let loBits ← witnessVector 128 (lo.bits 128)
+    let hiBits ← witnessVector 127 (hi.bits 127)
+    Circomlib.AliasCheck.circuit255 (loBits.append hiBits)
+  let ops : List (Operation (F pBLS12_381)) :=
+    (aliasCheckFromHalves (varFromOffset field 0) (varFromOffset field 1)).operations 2
+  let wasmPath := "/tmp/bls_aliascheck255.wasm"
+  let r1csPath := "/tmp/bls_aliascheck255.r1cs"
+  let wasm ← match compileModule p 2 ["lo", "hi"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 AliasCheck wasm: {e}"
+  let r1cs ← match compileR1CSBin p 2 ["lo", "hi"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 AliasCheck r1cs: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  IO.FS.writeBinFile (System.FilePath.mk r1csPath) r1cs
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL: wasm-validate: {v.stderr}"
+  let halvesJson (x : ℕ) : String :=
+    (Lean.Json.mkObj [
+      ("lo", Lean.Json.str (toString (x % 2^128))),
+      ("hi", Lean.Json.str (toString (x / 2^128)))
+    ]).compress
+  let checkWitnessBits (label : String) (x : ℕ) (wit : List ℕ) : IO Unit := do
+    -- Signal 0 = 1, signal 1 = lo, signal 2 = hi, signals 3..257 = the 255 bits.
+    let gotBits := (List.range 255).map fun i => wit.getD (3 + i) 99
+    let expBits := (List.range 255).map fun i => (x >>> i) % 2
+    if gotBits ≠ expBits then
+      throw <| IO.userError s!"FAIL: BLS12-381 AliasCheck witness bit encoding mismatch for {label}"
+  -- Canonical boundary: p - 1 must pass R1CS check.
+  let okWit ← witnessFor wasmPath (halvesJson (p - 1))
+  checkWitnessBits "p - 1" (p - 1) okWit
+  let okChk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+  if okChk.exitCode ≠ 0 then
+    throw <| IO.userError s!"FAIL: BLS12-381 AliasCheck rejected canonical p - 1: {okChk.stdout} {okChk.stderr}"
+  -- Negative R1CS checks: bit vectors encoding p and 2^255 - 1 must be rejected.
+  for (label, badVal) in [("pBLS12_381", p), ("2^255 - 1", 2^255 - 1)] do
+    let badWit ← witnessFor wasmPath (halvesJson badVal)
+    checkWitnessBits label badVal badWit
+    let badChk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+    if badChk.exitCode = 0 then
+      throw <| IO.userError s!"FAIL: BLS12-381 AliasCheck unexpectedly accepted {label}"
+  IO.println "OK: BLS12-381 AliasCheck (255-bit) accepts p - 1 and rejects p and 2^255 - 1 in snarkjs wtns check"
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  let half := (p - 1) / 2
+  -- Compose Num2Bits_strict (255-bit) -> Sign (255-bit) and Bits2Num_strict (255-bit)
+  -- from a single field input x, exercising all four 255-bit gadgets end-to-end.
+  let signRoundtrip (x : Expression (F pBLS12_381)) :
+      Circuit (F pBLS12_381) (Expression (F pBLS12_381) × Expression (F pBLS12_381)) := do
+    let bits ← Circomlib.Num2Bits_strict.circuit255 x
+    let sgn ← Circomlib.Sign.circuit255 bits
+    let back ← Circomlib.Bits2Num_strict.circuit255 bits
+    return (sgn, back)
+  let ((sgnVar, backVar), ops) := signRoundtrip (varFromOffset field 0) 1
+  let sgnIdx ← match sgnVar with
+    | .var v => pure v.index
+    | _ => throw <| IO.userError "FAIL: BLS12-381 signRoundtrip: Sign output is not a circuit variable"
+  let backIdx ← match backVar with
+    | .var v => pure v.index
+    | _ => throw <| IO.userError "FAIL: BLS12-381 signRoundtrip: Bits2Num_strict output is not a circuit variable"
+  let wasmPath := "/tmp/bls_sign_bits2num255.wasm"
+  let r1csPath := "/tmp/bls_sign_bits2num255.r1cs"
+  let wasm ← match compileModule p 1 ["in"] [sgnIdx, backIdx] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Sign/Bits2Num_strict wasm: {e}"
+  let r1cs ← match compileR1CSBin p 1 ["in"] [sgnIdx, backIdx] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Sign/Bits2Num_strict r1cs: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  IO.FS.writeBinFile (System.FilePath.mk r1csPath) r1cs
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL: wasm-validate: {v.stderr}"
+  for (x, expSign) in [(0, 0), (half, 0), (half + 1, 1), (2^254, 1), (p - 1, 1)] do
+    let wit ← witnessFor wasmPath (Lean.Json.mkObj [("in", Lean.Json.str (toString x))]).compress
+    let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+    if chk.exitCode ≠ 0 then
+      throw <| IO.userError s!"FAIL: BLS12-381 Sign/Bits2Num_strict wtns check for x={x}: {chk.stdout} {chk.stderr}"
+    if wit.getD 1 99 ≠ expSign then
+      throw <| IO.userError s!"FAIL: BLS12-381 Sign({x}) = {wit.getD 1 99}, expected {expSign}"
+    let gotBack := wit.getD 2 (p + 1)
+    if gotBack ≠ x then
+      throw <| IO.userError s!"FAIL: BLS12-381 Bits2Num_strict(Num2Bits_strict({x})) = {gotBack}, expected {x}"
+  IO.println "OK: BLS12-381 Sign & Bits2Num_strict (255-bit) verified around (r-1)/2, 2^254, and r-1"
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  let ops : List (Operation (F pBLS12_381)) :=
+    ((Circomlib.Num2BitsNeg.circuit (p := pBLS12_381) 64
+      (lt_trans (by decide : 2^64 < 2^254) (Fact.out (p := pBLS12_381 > 2^254)))).main
+      (varFromOffset field 0)).operations 1
+  let wasmPath := "/tmp/bls_num2bitsneg64.wasm"
+  let r1csPath := "/tmp/bls_num2bitsneg64.r1cs"
+  let wasm ← match compileModule p 1 ["in"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Num2BitsNeg 64 wasm: {e}"
+  let r1cs ← match compileR1CSBin p 1 ["in"] [] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Num2BitsNeg 64 r1cs: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  IO.FS.writeBinFile (System.FilePath.mk r1csPath) r1cs
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL: wasm-validate: {v.stderr}"
+  for x in [0, 1, 42, 2^64 - 1] do
+    let wit ← witnessFor wasmPath (Lean.Json.mkObj [("in", Lean.Json.str (toString x))]).compress
+    let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+    if chk.exitCode ≠ 0 then
+      throw <| IO.userError s!"FAIL: BLS12-381 Num2BitsNeg 64 wtns check for x={x}: {chk.stdout} {chk.stderr}"
+    -- Signals 2..65 are the 64 output bits (signal 0 = 1, signal 1 = input).
+    let gotBits := (List.range 64).map fun i => wit.getD (2 + i) 99
+    let expBits := (List.range 64).map fun i => ((2^64 - x) >>> i) % 2
+    if gotBits ≠ expBits then
+      throw <| IO.userError s!"FAIL: BLS12-381 Num2BitsNeg 64 bits mismatch for x={x}"
+  IO.println "OK: BLS12-381 Num2BitsNeg 64 verified via wasm-validate + snarkjs wtns calculate + wtns check"
+
+/-! ### End-to-end: BLS12-381 Poseidon → WASM + R1CS → wasm-validate → snarkjs wtns calculate + r1cs info + wtns check -/
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  let ops : List (Operation (F pBLS12_381)) :=
+    (Circomlib.Poseidon.BLS12_381.Poseidon2.circuit.main
+      #v[varFromOffset field 0, varFromOffset field 1]).operations 2
+  -- State width 3, nPartial = 56: local witnesses = 32*3 + 56*7 + 1 = 489, local output = 488, offset 2 → var 490.
+  let outVar := 490
+  let wasmPath := "/tmp/poseidon2_bls12_381_e2e.wasm"
+  let r1csPath := "/tmp/poseidon2_bls12_381_e2e.r1cs"
+  let wasm ← match compileModule p 2 ["in0", "in1"] [outVar] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Poseidon2 wasm: {e}"
+  let r1cs ← match compileR1CSBin p 2 ["in0", "in1"] [outVar] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 Poseidon2 r1cs: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  IO.FS.writeBinFile (System.FilePath.mk r1csPath) r1cs
+  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wasmPath] }
+  if v.exitCode ≠ 0 then throw <| IO.userError s!"FAIL: wasm-validate: {v.stderr}"
+  let info ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", r1csPath] }
+  if info.exitCode ≠ 0 || !hasSubstr info.stdout "bls12-381" then
+    throw <| IO.userError s!"FAIL: snarkjs r1cs info: {info.stdout} {info.stderr}"
+  let cases : List (ℕ × ℕ) := [(1, 2), (0, 0), (p - 1, 2^254)]
+  for (x0, x1) in cases do
+    let wit ← witnessFor wasmPath
+      (Lean.Json.mkObj [("in0", Lean.Json.str (toString x0)), ("in1", Lean.Json.str (toString x1))]).compress
+    let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, "/tmp/audit_witness.wtns"] }
+    if chk.exitCode ≠ 0 then
+      throw <| IO.userError s!"FAIL: BLS12-381 Poseidon2 wtns check ({x0}, {x1}): {chk.stdout} {chk.stderr}"
+    let expected := ZMod.val <| Specs.PoseidonOptimized.poseidon Specs.PoseidonOptimized.BLS12_381.params_t3
+      #v[(x0 : F pBLS12_381), (x1 : F pBLS12_381)]
+    let gotOut := wit.getD 1 (p + 1)
+    if gotOut ≠ expected then
+      throw <| IO.userError s!"FAIL: BLS12-381 Poseidon2({x0}, {x1}) = {gotOut}, expected {expected}"
+  IO.println s!"OK: BLS12-381 Poseidon2 → wasm-validate + snarkjs r1cs info + wtns check (3 inputs verified, {wasm.size} bytes WASM)"
+
+/-! ### BLS12-381 snarkjs Groth16 setup/prove/verify smoke test -/
+
+#eval! withTools ["wasm-validate", "snarkjs"] do
+  let p := pBLS12_381
+  let mulAddBLS (a b : Expression (F pBLS12_381)) : Circuit (F pBLS12_381) (Expression (F pBLS12_381)) := do
+    let w ← witness (.expr (a * b + 5))
+    w === a * b + 5
+    return w
+  let ops := (mulAddBLS (varFromOffset field 0) (varFromOffset field 1)).operations 2
+  let wasmPath := "/tmp/bls_groth16_smoke.wasm"
+  let r1csPath := "/tmp/bls_groth16_smoke.r1cs"
+  let inPath := "/tmp/bls_groth16_input.json"
+  let wtnsPath := "/tmp/bls_groth16_witness.wtns"
+  let ptau0 := "/tmp/bls_groth16_pot5_0.ptau"
+  let ptauF := "/tmp/bls_groth16_pot5_final.ptau"
+  let zkeyPath := "/tmp/bls_groth16.zkey"
+  let vkeyPath := "/tmp/bls_groth16_vkey.json"
+  let proofPath := "/tmp/bls_groth16_proof.json"
+  let pubPath := "/tmp/bls_groth16_public.json"
+  let wasm ← match compileModule p 2 ["a", "b"] [2] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 groth16 wasm: {e}"
+  let r1cs ← match compileR1CSBin p 2 ["a", "b"] [2] ops 4 with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"FAIL: BLS12-381 groth16 r1cs: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk wasmPath) wasm
+  IO.FS.writeBinFile (System.FilePath.mk r1csPath) r1cs
+  let runSnark (args : Array String) : IO Unit := do
+    let r ← IO.Process.output { cmd := "snarkjs", args }
+    if r.exitCode ≠ 0 then
+      throw <| IO.userError s!"FAIL: snarkjs {args}: {r.stdout} {r.stderr}"
+  let removeIfExists (path : String) : IO Unit := do
+    try IO.FS.removeFile (System.FilePath.mk path) catch _ => pure ()
+  for f in [ptau0, ptauF, zkeyPath, vkeyPath, proofPath, pubPath] do
+    removeIfExists f
+  let a := 2^254 + 7
+  let b := p - 3
+  IO.FS.writeFile (System.FilePath.mk inPath)
+    (Lean.Json.mkObj [("a", Lean.Json.str (toString a)), ("b", Lean.Json.str (toString b))]).compress
+  runSnark #["wtns", "calculate", wasmPath, inPath, wtnsPath]
+  runSnark #["wtns", "check", r1csPath, wtnsPath]
+  runSnark #["powersoftau", "new", "bls12381", "5", ptau0]
+  runSnark #["powersoftau", "prepare", "phase2", ptau0, ptauF]
+  runSnark #["groth16", "setup", r1csPath, ptauF, zkeyPath]
+  runSnark #["zkey", "export", "verificationkey", zkeyPath, vkeyPath]
+  runSnark #["groth16", "prove", zkeyPath, wtnsPath, proofPath, pubPath]
+  runSnark #["groth16", "verify", vkeyPath, pubPath, proofPath]
+  let pubJson ← IO.FS.readFile (System.FilePath.mk pubPath)
+  let expectedOut := (a * b + 5) % p
+  if !hasSubstr pubJson (toString expectedOut) then
+    throw <| IO.userError s!"FAIL: BLS12-381 groth16 public.json missing expected output {expectedOut}: {pubJson}"
+  IO.println "OK: BLS12-381 Groth16 setup → prove → verify smoke test passed"
 
 end TestWasmCompile

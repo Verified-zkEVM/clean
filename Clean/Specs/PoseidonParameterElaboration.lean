@@ -24,20 +24,38 @@ meta def matrixSyntax (matrix : Matrix) : TermElabM (TSyntax `term) := do
   let rows ← matrix.mapM vectorSyntax
   `(#v[$rows,*])
 
-/-- Generate typed C/M/P/S vector literals while elaborating the surrounding
-module. The generator executes once for this term; later uses see ordinary
-vector data and do not rerun it. -/
-elab "poseidon_parameters% " widthSyntax:num nPartialSyntax:num : term <= expectedType => do
-  let some width := Syntax.isNatLit? widthSyntax
-    | throwErrorAt widthSyntax "expected a literal state width"
-  let some nPartial := Syntax.isNatLit? nPartialSyntax
-    | throwErrorAt nPartialSyntax "expected a literal partial-round count"
-  let generated := reproduce width nPartial
+meta def elabPoseidonParameters (cfg : FieldConfig) (width nPartial : ℕ)
+    (expectedType : Option Expr) : TermElabM Expr := do
+  let generated := reproduceWith cfg width nPartial
   let c ← vectorSyntax generated.C
   let m ← matrixSyntax generated.M
   let p ← matrixSyntax generated.P
   let s ← vectorSyntax generated.S
   let term ← `({ C := $c, M := $m, P := $p, S := $s })
   elabTerm term expectedType
+
+/-- Generate typed C/M/P/S vector literals for BN254 while elaborating the
+surrounding module. The generator executes once for this term; later uses see
+ordinary vector data and do not rerun it. -/
+elab "poseidon_parameters% " widthSyntax:num nPartialSyntax:num : term <= expectedType => do
+  let some width := Syntax.isNatLit? widthSyntax
+    | throwErrorAt widthSyntax "expected a literal state width"
+  let some nPartial := Syntax.isNatLit? nPartialSyntax
+    | throwErrorAt nPartialSyntax "expected a literal partial-round count"
+  elabPoseidonParameters bn254Config width nPartial expectedType
+
+/-- Generate typed C/M/P/S vector literals for an explicit `(prime, fieldSize)`
+field configuration while elaborating the surrounding module. -/
+elab "poseidon_parameters% " "(" primeSyntax:num "," fieldSizeSyntax:num ")"
+    widthSyntax:num nPartialSyntax:num : term <= expectedType => do
+  let some prime := Syntax.isNatLit? primeSyntax
+    | throwErrorAt primeSyntax "expected a literal prime modulus"
+  let some fieldSize := Syntax.isNatLit? fieldSizeSyntax
+    | throwErrorAt fieldSizeSyntax "expected a literal field bit-size"
+  let some width := Syntax.isNatLit? widthSyntax
+    | throwErrorAt widthSyntax "expected a literal state width"
+  let some nPartial := Syntax.isNatLit? nPartialSyntax
+    | throwErrorAt nPartialSyntax "expected a literal partial-round count"
+  elabPoseidonParameters { prime, fieldSize } width nPartial expectedType
 
 end Specs.Poseidon.ParameterGeneration

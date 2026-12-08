@@ -1,8 +1,10 @@
 # Verified optimized Poseidon circuits
 
 `Clean.Circomlib.Poseidon` implements the optimized circomlib Poseidon
-schedule over the BN254 scalar field. The circuit is verified once for a
-symbolic state width and then specialized through parameter bundles.
+schedule parameterized over an arbitrary prime field `{p : ℕ} [Fact p.Prime]`
+(covering both the BN254 and BLS12-381 scalar fields). The circuit is verified
+once for a symbolic prime and state width and then specialized through
+parameter bundles.
 
 The implementation follows six phases:
 
@@ -16,11 +18,11 @@ The implementation follows six phases:
 
 ## Generic specification
 
-`Specs.PoseidonOptimized.Params t` contains the round count and indexed
-constant tables for state width `t`:
+`Specs.PoseidonOptimized.Params p t` contains the round count and indexed
+constant tables for prime `p` and state width `t`:
 
 ```lean
-structure Params (t : ℕ) where
+structure Params (p t : ℕ) where
   nPartial : ℕ
   C : Vector ℕ (8 * t + nPartial)
   M : Vector (Vector ℕ t) t
@@ -30,21 +32,30 @@ structure Params (t : ℕ) where
   nPartial_pos : 0 < nPartial := by decide
 ```
 
+Indexing `Params` by `p` prevents mixing curve-specific constant tables across
+fields at compile time (e.g. `Params BN254_PRIME t` vs `Params BLS12_381_PRIME t`).
 The vector lengths encode the constant-index bounds used by the proof. The
 pure function
 
 ```lean
-Specs.PoseidonOptimized.poseidon params : Vector F (t - 1) → F
+Specs.PoseidonOptimized.poseidon (params : Params p t) : Vector (ZMod p) (t - 1) → ZMod p
 ```
 
 is the semantic specification of the circuit. Parameter bundles exist for
-every circomlib-supported state width from 2 through 17 (`params_t2` through
-`params_t17`), corresponding to input arities 1 through 16.
+every supported state width from 2 through 17 on both curves:
 
-The constant tables are deterministically generated during Lean elaboration
-from the parameters used by iden3/circomlib commit
-`35e54ea21da3e8762557234298dbb553c175ea8d`. The generated definitions retain
-the same statically sized vector types and public names as the old literals.
+- **BN254**: `Specs.PoseidonOptimized.params_t2` through `params_t17`
+  (`R_F = 8`, `R_P = [56, 57, 56, 60, 60, 63, 64, 63, 60, 66, 60, 65, 70, 60, 64, 68]`),
+  matching iden3/circomlib commit `35e54ea21da3e8762557234298dbb553c175ea8d`.
+- **BLS12-381**: `Specs.PoseidonOptimized.BLS12_381.params_t2` through `params_t17`
+  (`R_F = 8`, `R_P = [56, 56, 56, 56, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57]`),
+  matching the official HadesHash Grain-LFSR specification (`generate_params_poseidon.sage`,
+  128-bit security, `fieldSize = 255`, `alpha = 5`, zero initial capacity `[0, inputs...]`).
+
+Both constant tables are deterministically generated during Lean elaboration
+via `poseidon_parameters%` (`Clean/Specs/PoseidonConstants.lean` for BN254 and
+`Clean/Specs/PoseidonConstantsBLS12_381.lean` for BLS12-381). The generated
+definitions retain the same statically sized vector types and public names.
 
 ## Verified circuit boundaries
 
@@ -71,8 +82,8 @@ specifications. The top-level proof does not unfold child operation traces.
 `Clean.Circomlib.Poseidon.Generic` exposes:
 
 ```lean
-Circomlib.Poseidon.circuit (params : Params t) :
-  FormalCircuit F (fields (t - 1)) field
+Circomlib.Poseidon.circuit {p t : ℕ} [Fact p.Prime] (params : Params p t) :
+  FormalCircuit (F p) (fields (t - 1)) field
 ```
 
 Its specification is:
@@ -127,7 +138,47 @@ Poseidon16.circuit : FormalCircuit F (fields 16) field
 `PoseidonN.circuit` specializes `Circomlib.Poseidon.circuit` with
 `params_t(N+1)`. No arity-specific soundness or completeness proof is needed.
 For example, the generic witness-count formula gives 496 local witnesses for
-`Poseidon2` and 577 for `Poseidon3`.
+BN254 `Poseidon2` (`R_P = 57`) and 577 for BN254 `Poseidon3` (`R_P = 56`).
+
+BLS12-381 aliases are provided under `Circomlib.Poseidon.BLS12_381`:
+
+```lean
+Circomlib.Poseidon.BLS12_381.Poseidon1.circuit  : FormalCircuit F_BLS12_381 (fields 1) field
+Circomlib.Poseidon.BLS12_381.Poseidon2.circuit  : FormalCircuit F_BLS12_381 (fields 2) field
+...
+Circomlib.Poseidon.BLS12_381.Poseidon16.circuit : FormalCircuit F_BLS12_381 (fields 16) field
+```
+
+For example, BLS12-381 `Poseidon2` (`t = 3`, `R_P = 56`) has 489 local
+witnesses (output at local offset 488, circuit variable 490 at input offset 2).
+
+## BLS12-381 parameter provenance
+
+The BLS12-381 parameter set follows the standard HadesHash / Circom convention
+for the BLS12-381 scalar field:
+
+- **Prime modulus**: `r = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001`
+  (`CompPoly.Fields.BLS12_381.scalarFieldSize`, 255-bit prime with Pratt certificate proof).
+- **Grain-LFSR parameters**: `field = 1` (prime field), `sbox = 0` (`x^alpha`),
+  `fieldSize = 255`, `alpha = 5`, `R_F = 8`, 128-bit security level.
+- **Partial rounds `R_P`** (for `t = 2..17`):
+  `[56, 56, 56, 56, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57]`,
+  computed identically by both HadesHash `generate_params_poseidon.sage` and
+  `calc_round_numbers.py`.
+- **Sponge layout**: initial state `[0, in_0, ..., in_{t-2}]` (zero capacity),
+  output `state[0]`.
+- **Upstream verification**: all 11,650 base round constants and MDS matrix
+  entries across widths `t = 2..17` match both
+  `jmagan/poseidon-bls12381` (commit `3c9cbf9a466721ebd2f8d19286a5f5a67b7574a0`)
+  and `jmagan/poseidon-bls12381-circom`
+  (`circuits/poseidon255_constants.circom`, commit
+  `d4f60a7ee906aa2aa06179d6a3d2b7a8dbb2b36e`, SHA-256
+  `77aa69beaffe8686bae8cc022bc414203a81879c3aeac83247b8e94fa6657396`)
+  bit-for-bit. The optimized C/M/P/S transformation preserves exact permutation
+  equivalence across all 16 widths, matching the upstream `poseidon2([1, 2])`
+  vector `0x3fb8310b0e962b75bffec5f9cfcbf3f965a7b1d2dcac8d95ccb13d434e08e5fa`
+  and verified for `[1, ..., n]` across all 16 arities in
+  `Clean/Specs/PoseidonReferenceVectorsBLS12_381.lean`.
 
 ## Guarantees and regression coverage
 
@@ -139,7 +190,8 @@ Lean proves:
 - the same results for the arity-specific aliases.
 
 Compile-time vectors compare the optimized specification with the independent
-non-optimized Poseidon specification for widths 2, 3, and 4. For every new
+non-optimized Poseidon specification for widths 2, 3, and 4 (and width 6 on
+BLS12-381, covering both the `R_P = 56` and `R_P = 57` partial-round buckets). For every new
 input arity 4 through 16, `PoseidonReferenceVectors.lean` checks the input
 `[1, 2, ..., n]` against an output generated by both the reference and
 optimized implementations from iden3/circomlibjs commit
@@ -152,6 +204,7 @@ Useful verification commands:
 ```bash
 lake build Clean.Circomlib.Poseidon
 lake build Clean.Specs.PoseidonReferenceVectors
+lake build Clean.Specs.PoseidonReferenceVectorsBLS12_381
 lake build Clean.Examples.WasmDemo
 lake build Clean.Backends.Circom.TestWasmCompile
 ```
@@ -159,34 +212,39 @@ lake build Clean.Backends.Circom.TestWasmCompile
 The constants are produced by `PoseidonParameterGeneration.lean` from the
 Grain-LFSR, Cauchy MDS construction, constant compression, and sparse-matrix
 factorization. `PoseidonParameterElaboration.lean` runs that executable Lean
-generator once per width while compiling `PoseidonConstants.lean`, and emits
-ordinary typed vector terms. Downstream modules therefore consume constants,
-not computations that regenerate them on every use.
+generator once per width while compiling `PoseidonConstants.lean` (BN254) and
+`PoseidonConstantsBLS12_381.lean` (BLS12-381), and emits ordinary typed vector
+terms. Downstream modules therefore consume constants, not computations that
+regenerate them on every use.
 
 This arrangement replaces the former 1.69 MB literal source file. Before the
-literals were removed, Lean checked all 24,060 generated C/M/P/S values for
-exact equality with that table. An independent Python implementation checked
-the same values against `poseidon_constants.circom` from circomlib commit
-`35e54ea21da3e8762557234298dbb553c175ea8d` (source SHA-256
-`94c9e4b5ea891ab4d1ba626f1d719f8c661014d9b628f6096c803f75f39e3eee`).
-The resulting per-width and combined digests are retained by the independent
-Python audit:
+literals were removed, Lean checked all 24,060 generated BN254 C/M/P/S values
+for exact equality with that table, and an independent Python implementation
+checked the same values against `poseidon_constants.circom` from circomlib
+commit `35e54ea21da3e8762557234298dbb553c175ea8d` (source SHA-256
+`94c9e4b5ea891ab4d1ba626f1d719f8c661014d9b628f6096c803f75f39e3eee`). The same
+Python audit also checks all 22,084 generated BLS12-381 C/M/P/S values against
+pinned digests (combined SHA-256
+`aa078a183653ae6ba043c7b4d12af9e13371b7e7a97a754de5b7cdb98351cff6`):
 
 ```bash
 python3 scripts/reproduce_poseidon_constants.py --trials 1
 ```
 
 This offline command needs only Python's standard library. It regenerates all
-values, checks the pinned digests, and reports separate base generation,
-optimization, and total timings. Normal Lean builds are also deterministic and
-offline; neither path downloads circomlib or requires an external checkout.
+BN254 and BLS12-381 values, checks the pinned digests, and reports separate
+base generation, optimization, and total timings. Normal Lean builds are also
+deterministic and offline; neither path downloads external repositories.
 
-For a full value-by-value audit against a local copy of the original pinned
-circomlib source, run:
+For a full value-by-value audit against a local copy of the pinned upstream
+sources, run:
 
 ```bash
 python3 scripts/reproduce_poseidon_constants.py \
-  --source /path/to/circomlib/circuits/poseidon_constants.circom --trials 1
+  --curve bn254 --source /path/to/circomlib/circuits/poseidon_constants.circom --trials 1
+
+python3 scripts/reproduce_poseidon_constants.py \
+  --curve bls12-381 --source /path/to/poseidon-bls12381-circom/circuits/poseidon255_constants.circom --trials 1
 ```
 
 The script rejects a source file whose SHA-256 differs from the pinned source.

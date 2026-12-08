@@ -22,5 +22,6 @@ public import Clean.Halo2.Tests.TestSelectorFree
 public import Clean.Halo2.Tests.TestPdqsortCertify
 public import Clean.Halo2.Tests.TestSelectorBitsets
 public import Clean.Halo2.Tests.TestComputableWitnesses
+public import Clean.Specs.PoseidonReferenceVectorsBLS12_381
 
 @[expose] public section
