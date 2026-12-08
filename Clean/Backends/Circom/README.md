@@ -12,7 +12,9 @@ Because the compiler itself is written in Lean, every output is built from the s
 - **Circom 2 ABI compatibility**: the emitted module exports the full witness-calculator interface (`init`, `witness`, `getWitness`, `setInputSignal`, ...), with runtime bounds checks on `setInputSignal` / `getWitness` and canonical mod-`p` input reduction, so it drops into the standard snarkjs flow without wrappers.
 - **Public & private inputs (`nPubInputs` / `nPrvInputs`)**: supports partitioning circuit inputs into public and private inputs in both WASM witness generation and JSON/binary `.r1cs`, following the standard Circom 2 signal layout (`0` = constant 1, outputs, public inputs, private inputs, remaining witnesses, intermediates).
 - **Soundness-enforcing `TopLevelCircuit` API**: `TopLevel.lean` defines `TopLevelCircuit F PubInput PrvInput Output` with an explicit `(PubInput, PrvInput)` boundary — `soundness` may only assume `PublicAssumptions` on `PubInput` (never on `PrvInput`), while honest-prover preconditions on private inputs belong in `ProverAssumptions`. Dot-notation methods (`top.compile`, `top.toWasm`, `top.toR1CS`, `top.toR1CSBin`, `top.toR1CSJson`) derive `fieldPrime`, `numWords`, `numInputs`, `numPrvInputs := size PrvInput`, and `outputVarIdx` directly from the Lean types and `ElaboratedCircuit`.
-- **Scalable, memory-backed WASM lowering**: modeled after Circom's WASM witness generator, all signals and per-op let-steps live in WASM linear memory and large circuits are chunked across helper functions with a constant `2·numWords + 3` WASM locals and 0 parameters per function (tested on 16K 4-limb BN254 witnesses and full 80,705-signal `SHA256.CompressBlock`).
+- **Scalable, memory-backed WASM lowering**: modeled after Circom's WASM witness generator, all signals and per-op let-steps live in WASM linear memory and large circuits are chunked across helper functions with a constant `2·numWords + 3` WASM locals and 0 parameters per function (tested on 16K 4-limb BN254 witnesses and full `SHA256.CompressBlock`).
+- **Certified R1CS `--O1` / `--O2` optimization & wire compaction**: symbolic product absorption and O(M) deduplication at `--O0`, certified linear elimination (`--O1`) and sparse Gaussian elimination with Markowitz pivot scoring (`--O2`), and certified wire compaction (`compactWires`) that keeps `.r1cs` Section 3 (`wire2label`) and the WASM `$getWitness` indirection table in sync — hitting exact Circom `--O2` constraint and wire parity on Poseidon1 (`213` constraints / `215` wires) and Poseidon2 (`240` constraints / `243` wires).
+- **Formally verified export soundness & completeness**: end-to-end Lean theorems (`R1CSSemantics.lean`, `R1CSSoundness.lean`) prove that any witness satisfying the exported (and optionally `--O1`/`--O2` optimized + wire-compacted) R1CS constraints satisfies the `TopLevelCircuit`'s semantic `Spec` assuming only `PublicAssumptions`, and that pulling back an `.O0` witness through `wireToLabel` (`$getWitness`) satisfies the compacted constraints.
 - **Multiprecision field arithmetic**: CIOS Montgomery multiplication for primes up to arbitrary width (including 254-bit BN254 and 255-bit BLS12-381 at `numWords = 4`, `n8 = 32`, `n32 = 8`), checked end-to-end against Lean ground truth and integer modular arithmetic; single-word fast path for primes ≤ 2³².
 - **Never silently wrong**: the compiler is total: every unsupported instruction, unknown label, mismatched field prime, invalid input/output index, or `native` witness fails at *compile time* with a descriptive `Except String` error instead of emitting a broken module.
 - **No runtime dependencies**: the output is a self-contained binary `.wasm` file plus `.r1cs`/`.json` constraint files; no Lean runtime or WASI needed.
@@ -25,21 +27,25 @@ Both backends share a single layout-planning and flattening pass over the circui
 TopLevelCircuit (F p) PubInput PrvInput Output (TopLevel.lean)
         │  derives p, numWords, numInputs, numPrvInputs = size PrvInput, outputVarIdx
         ▼
-Clean circuit operations (List (Operation F))
+Clean circuit operations (List (Operation F))   [optional: FormalCircuit.simplify]
         │  prepareCircuitPlanFromFlat (Operations.toFlat + O(1) varToSignal table)
         ▼
 List (FlatOperation F)
-        ├──► Compile.lean ──► Ast.lean (typed WASM AST) ──► Binary.lean ──► .wasm
-        └──► R1CS.lean    ──► R1CS JSON + binary .r1cs (constraints + prime metadata)
+        ├──► R1CS.lean ──► Optimize.lean (--O1/--O2 + compactWires) ──► .r1cs / JSON
+        │                       │ optional wireToLabel table
+        └──► Compile.lean ◄─────┘ ──► Ast.lean ──► Binary.lean ──► .wasm
 ```
 
-| File            | Role                                                                                   |
-| --------------- | -------------------------------------------------------------------------------------- |
-| `TopLevel.lean` | `TopLevelCircuit` boundary, dot-notation compilation API, and `of*` gadget wrappers    |
-| `Compile.lean`  | Shared layout planner, memory-backed chunked WASM code generation, Circom 2 ABI        |
-| `Ast.lean`      | Typed WASM AST (instructions, functions, modules)                                      |
-| `Binary.lean`   | LEB128/binary encoding of the AST into a `.wasm` byte array, with validation errors    |
-| `R1CS.lean`     | Quadratic-constraint extraction, JSON serialization, binary `.r1cs` encoding           |
+| File                 | Role                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| `TopLevel.lean`      | `TopLevelCircuit` boundary, dot-notation compilation API, and `of*` gadget wrappers               |
+| `Compile.lean`       | Shared layout planner, absorbing quadratic lowering, memory-backed chunked WASM codegen, ABI      |
+| `Ast.lean`           | Typed WASM AST (instructions, functions, modules)                                                 |
+| `Binary.lean`        | LEB128/binary encoding of the AST into a `.wasm` byte array, with validation errors               |
+| `R1CS.lean`          | Quadratic-constraint extraction, O(M) dedup, JSON serialization, binary `.r1cs` encoding          |
+| `Optimize.lean`      | Certified `--O1`/`--O2` sparse Gaussian elimination (`optimizeConstraints`) & `compactWires`      |
+| `R1CSSemantics.lean` | Formal R1CS semantics (`Sat`, `Equisat`, `RenumberEquisat`, `AcyclicSteps`, renumbering, dedup)   |
+| `R1CSSoundness.lean` | End-to-end export soundness, completeness, `--O1`/`--O2` equisatisfiability, & witness pullback   |
 
 ### Linear Memory & Chunked WASM Lowering
 
@@ -52,7 +58,8 @@ Byte offset                                      Contents
 4 .. 4 + abiN32 * 4 - 1                          Shared RW memory (SRWM, abiN32 × i32)
 signalBase .. stepBase - 1                       Signal array (8-byte aligned, totalSignals × signalBytes)
 stepBase .. inputTableBase - 1                   Reusable let-step frame (maxSteps × signalBytes)
-inputTableBase .. memNeeded - 1                  Optional lenient-mode input address table
+inputTableBase .. wireTableBase - 1              Optional lenient-mode input address table
+wireTableBase .. memNeeded - 1                   Optional compacted wire→origSignal table (`u32` each)
 ```
 
 - **Constant locals per function**: every compute chunk uses 0 parameters and `2·numWords + 3` locals (`2·numWords` expression scratch, 1 `listGet` index, 1 `mapRange` loop index, 1 `mapRange` output pointer — 11 locals for BN254/BLS12-381). Every intermediate chunk uses 0 parameters and `numWords` locals. `$getWitness` and `$witness` use 0 extra locals and delegate to a shared `$runWitness` helper.
@@ -87,8 +94,9 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
 
 -- Automatically derives BN254_PRIME, numWords = 4, nPubInputs = 1, nPrvInputs = 1,
 -- and the output variable index from the types and ElaboratedCircuit.
+-- Pass `optLevel := .O2` for certified Circom `--O2` optimization + wire compaction (240 constraints / 243 wires).
 def compiled : Except String (CompiledCircuit Specs.Poseidon.F) :=
-  poseidon2Private.compile { inputNames := ["pub", "priv"] }
+  poseidon2Private.compile { inputNames := ["pub", "priv"], optLevel := .O2 }
 ```
 
 For quick tests or wrapping an existing gadget directly, convenience constructors live under `TopLevelCircuit`:
@@ -141,6 +149,7 @@ End-to-end examples (including `wasm-validate`, `snarkjs wtns check`, BLS12-381,
 ```lean
 structure TopLevelOptions where
   inputNames : List String := [] -- optional FNV-1a input names (empty = lenient single-key array)
+  optLevel : OptLevel := .O0     -- certified R1CS optimization & wire compaction (`.O0` / `.O1` / `.O2`)
 ```
 
 Dot-notation compilation methods on `top : TopLevelCircuit (F p) PubInput PrvInput Output`:
@@ -168,15 +177,18 @@ These operate on raw `List (Operation F)` without enforcing `TopLevelCircuit` so
 ```lean
 def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) : Except String ByteArray
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
+    (wireToOrigSig : Option (Array ℕ) := none) : Except String ByteArray
 
 def compileR1CS (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) : Except String String
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
+    (optLevel : OptLevel := .O0) : Except String String
 
 def compileR1CSBin (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) : Except String ByteArray
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
+    (optLevel : OptLevel := .O0) : Except String ByteArray
 ```
 
 | Parameter         | Meaning                                                                                                                                                     |
@@ -245,16 +257,46 @@ The generated WASM module exports `getFieldNumLen32`, `getRawPrime`, `readShared
 - **Single-word (`p ≤ 2³²`)**: WASM `i64` arithmetic (`i64.mul` + `i64.rem_u`), with input reduction mod `p` at `setInputSignal`.
 - **Multi-word (`numWords ≥ 2`, e.g. BN254 & BLS12-381)**: CIOS Montgomery multiplication (`$mul64x64`, `$fmul`, `$fadd`, `$finv`) with 64-bit limbs, valid for any odd prime `p < 2^(64·numWords)`. Values stay in Montgomery form (`x·R mod p`, `R = 2^(64·numWords)`) throughout witness and intermediate computation and are converted in-place at the entry/exit boundaries via `$toMontAt` / `$fromMontAt`.
 
+## Certified R1CS Optimization & Wire Compaction
+
+Three certified optimization levels are available via `TopLevelOptions.optLevel` (or `optLevel` on `compileR1CS` / `compileR1CSBin`):
+
+- **`.O0`** (default): shared symbolic product absorption (eliminates redundant intermediate wires for linear combinations around products), constant-row tautology/contradiction folding, and O(M) `Std.HashSet` row deduplication. Wire indices are unchanged (`wire2label` = identity).
+- **`.O1`**: multi-round certified linear elimination of 1- and 2-variable linear constraints (`x = 0`, `x = k`, `a·x + b·y + c = 0`), preserving public signals `0 .. nOutputs + nPubInputs`, followed by certified wire compaction (`compactWires`).
+- **`.O2`**: multi-round certified sparse Gaussian elimination over arbitrary-length linear constraints with single-pass O(M) length-bucket reordering, Markowitz `(quadOcc, totOcc)` pivot scoring (preferring internal witnesses over private inputs while still eliminating private-only rows such as `iden3/circom#252`), bounded fill-in, and certified wire compaction (`compactWires`).
+
+At `.O1` and `.O2`, `compactWires` fixes the snarkjs witness prefix `0 .. nOutputs + nPubInputs + nPrvInputs` (`[1, outputs..., pubInputs..., prvInputs...]`) at identity and densely renumbers surviving witness wires `0 .. nVars - 1`. The `wireToLabel` map (`newWire ↦ origSignal`) is written both into `.r1cs` Section 3 (`wire2label`, with header `nLabels = nOrig`) and into a static `u32` WASM data segment so `$getWitnessSize` returns `nVars` and `$getWitness(i)` performs one `i32.load` indirection.
+
+In addition, `FormalCircuit.simplify` (`Clean/Circuit/SimplifyFormal.lean`) provides a certified `Operations`-level multi-round simplifier that can eliminate linear constraints directly on a `FormalCircuit` before lowering.
+
+### Certified soundness guarantees
+
+- `TopLevelCircuit.soundness_r1cs` & `TopLevelCircuit.soundness_r1cs_opt` (`R1CSSoundness.lean`): for any `OptLevel` (`.O0`/`.O1`/`.O2`), any witness satisfying the exported (and wire-compacted) R1CS constraints satisfies `top.Spec` on its public inputs and outputs (with existential private inputs for optimized/compacted circuits), assuming only `top.PublicAssumptions`.
+- `compileConstraintsFromPlan_opt_forward_witness` (`R1CSSoundness.lean`): any witness `w` satisfying the `.O0` constraints satisfies the compacted `.O1`/`.O2` constraints when pulled back via `wireToLabel` (`fun i => w (tbl.getD i i)`), directly certifying the WASM `$getWitness` indirection table.
+- `compileConstraintsFromPlan_complete` (`R1CSSoundness.lean`): valid Clean environments induce satisfying R1CS witnesses.
+
+### Benchmark results (constraints / wires)
+
+| Circuit (field)                             | Pre-absorption baseline | `--O0` (absorbing) | `--O1` (compacted) | `--O2` (compacted) | Circom `--O2` target |
+| ------------------------------------------- | ----------------------- | ------------------ | ------------------ | ------------------ | -------------------- |
+| Poseidon1 `t = 2` (BN254)                   | 617c / 619w             | 401c / 403w        | 338c / 340w        | **213c / 215w**    | 213c / 215w          |
+| Poseidon2 `t = 3`, 1 pub + 1 prv (BN254)    | —                       | 496c / 499w        | 433c / 436w        | **240c / 243w**    | 240c / 243w          |
+| `CompConstant` (BN254)                      | —                       | 265c / 519w        | —                  | **262c / 516w**    | —                    |
+| `Num2Bits 64` (BN254)                       | —                       | 65c / 66w          | —                  | **65c / 66w**      | 65c / 66w            |
+| `blsSplitCircuit` 1 pub + 1 prv (BLS12-381) | —                       | 3c / 6w            | —                  | **1c / 4w**        | 1c / 4w              |
+| `SHA256.CompressBlock` (`pSHA256`)          | — / 80,705w             | 40,880c / 41,049w  | —                  | **39,656c / 39,825w** | —                 |
+
 ## Verification & testing
 
-`lake build CleanTests` runs [TestWasmCompile.lean](TestWasmCompile.lean) and [TestWasmSemantics.lean](TestWasmSemantics.lean), which test:
+`lake build CleanTests` runs [TestWasmCompile.lean](TestWasmCompile.lean), [TestWasmSemantics.lean](TestWasmSemantics.lean), [TestR1CSSoundness.lean](TestR1CSSoundness.lean), [TestOptimize.lean](TestOptimize.lean), and [TestSimplify.lean](../../Utils/Test/TestSimplify.lean), which test:
 
 - Representative IR constructs (`let`-steps, `flt`, `bit`, `bitsOf`, `envRange`, `append`, `listGet`, looped & unrolled `mapRange`, multi-word `val`, UInt64 division/remainder by 0) and negative validation checks (including `fieldPrime ≠ FiniteField.size F`);
 - Direct multi-word modular arithmetic conformance for full-width 128-bit and 255-bit BLS12-381 primes, single-word `p = 2` inversion, WASM instance reuse, single-word mod-`p` input canonicalization, and `setInputSignal` / `getWitness` out-of-range trapping;
 - BLS12-381 end-to-end verification: 255-bit `Num2Bits_strict` / `AliasCheck` / `Sign` / `Bits2Num_strict` / `Num2BitsNeg`, BLS12-381 Poseidon2, and a BLS12-381 Groth16 setup/prove/verify smoke test;
 - Private inputs (`numPrvInputs` tail split and `privateInputIdx` arbitrary reordering, strict & lenient modes) verified with `snarkjs r1cs info`, `wtns calculate`, `wtns check`, and full BN254 `groth16` prove/verify confirming `public.json` excludes private inputs;
+- Certified R1CS soundness, completeness, `--O1`/`--O2` optimization, wire compaction, and `FormalCircuit.simplify`: `#425` contradiction preservation, `#252` private-input elimination vs public-input preservation, compacted `--O2` Poseidon1 (`213c/215w`), Poseidon2 (`240c/243w`, including full BN254 `groth16` prove/verify), BLS12-381 (`1c/4w`), `CompConstant`, `Num2Bits 64`, and `SHA256.CompressBlock` (`39,656c/39,825w`);
 - Direct `TopLevelCircuit` definitions (including split public/private circuits, Poseidon2 with private input, and in-circuit constrained private boolean XOR) plus `TopLevelCircuit.of*` wrappers (`ofPublic`, `ofPrivate`, `ofSplit`, `ofGeneral*`, `ofAssertion*`) and materialized non-witness outputs;
-- Large-circuit scale tests: 16,000 4-limb BN254 witnesses (64K limbs, `wasm-validate` + `snarkjs wtns check`), 1,050 named inputs, and full `SHA256.CompressBlock` (80,705 signals, all-public via `TopLevelCircuit.ofPublic`, verified against `Specs.SHA256.compressBlock`).
+- Large-circuit scale tests: 16,000 4-limb BN254 witnesses (64K limbs, `wasm-validate` + `snarkjs wtns check`), 1,050 named inputs, and full `SHA256.CompressBlock` (all-public via `TopLevelCircuit.ofPublic`, verified against `Specs.SHA256.compressBlock`).
 
 For writing circuit witnesses, see [doc/witgen-authoring.md](../../../doc/witgen-authoring.md).
 

@@ -1166,25 +1166,27 @@ theorem reorderForO2_equisat (P : ℕ → Prop) (cs : List (Constraint F)) :
 
 /-! ## Multi-round `--O1` and `--O2` pipelines -/
 
-/-- Default score for `--O1` (prefers larger signal index). -/
-def defaultScore (_ : ℕ) : ℕ × ℕ := (0, 0)
+/-- Score for `--O1`: prefers eliminating internal witnesses (`i > nFixed`) over
+private inputs (`nPub < i ≤ nFixed`), which stay fixed in the compacted `.r1cs` prefix. -/
+def scoreO1 (nFixed : ℕ) (i : ℕ) : ℕ × ℕ :=
+  (if i ≤ nFixed then 1 else 0, 0)
 
 /-- Multi-round `--O1` elimination loop (`len ≤ 2`: `x = 0`, `x = k`, `cx·x + cy·y = 0`). -/
-def optO1Rounds (fb : ℕ → Bool) : ℕ → List (Constraint F) → List (Constraint F)
+def optO1Rounds (fb : ℕ → Bool) (nFixed : ℕ) : ℕ → List (Constraint F) → List (Constraint F)
   | 0, cs => cs
   | rounds + 1, cs =>
-    let (cs', changed) := optRound fb defaultScore (fun len _ => decide (len ≤ 2)) cs
-    if changed then optO1Rounds fb rounds cs' else cs'
+    let (cs', changed) := optRound fb (scoreO1 nFixed) (fun len _ => decide (len ≤ 2)) cs
+    if changed then optO1Rounds fb nFixed rounds cs' else cs'
 
-theorem optO1Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) :
+theorem optO1Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) (nFixed : ℕ) :
     ∀ (rounds : ℕ) (cs : List (Constraint F)),
-      Equisat (fun p => fb p = true) cs (optO1Rounds fb rounds cs)
+      Equisat (fun p => fb p = true) cs (optO1Rounds fb nFixed rounds cs)
   | 0, cs => Equisat.refl _ cs
   | rounds + 1, cs => by
     unfold optO1Rounds
     dsimp only
     split_ifs
-    · exact (optRound_equisat fb h0 _ _ cs).trans (optO1Rounds_equisat fb h0 rounds _)
+    · exact (optRound_equisat fb h0 _ _ cs).trans (optO1Rounds_equisat fb h0 nFixed rounds _)
     · exact optRound_equisat fb h0 _ _ cs
 
 /-- Fill-in guard for `--O2`: eliminates all linear constraints up to a generous
@@ -1195,62 +1197,307 @@ def allowElimO2 (qOcc tOcc : Std.HashMap ℕ ℕ) (len x : ℕ) : Bool :=
   let t := tOcc.getD x 0
   len ≤ 2 || t ≤ 1 || q == 0 || (len - 1) * (t - 1) ≤ 1024
 
+/-- Large score penalty for private inputs (`nPub < i ≤ nFixed`) so `--O2` prefers
+eliminating internal witnesses (which wire compaction actually removes) while still
+eliminating a private input when it is the only non-public variable in a row (e.g. `#252`). -/
+def prvInputScorePenalty : ℕ := 1000000
+
 /-- Multi-round `--O2` sparse Gaussian elimination loop with length-bucket reordering and
 Markowitz pivot scoring. -/
-def optO2Rounds (fb : ℕ → Bool) : ℕ → List (Constraint F) → List (Constraint F)
+def optO2Rounds (fb : ℕ → Bool) (nFixed : ℕ) : ℕ → List (Constraint F) → List (Constraint F)
   | 0, cs => cs
   | rounds + 1, cs =>
     let ordered := reorderForO2 cs
     let (qOcc, tOcc) := countOccs ordered
-    let score (i : ℕ) : ℕ × ℕ := (qOcc.getD i 0, tOcc.getD i 0)
+    let score (i : ℕ) : ℕ × ℕ :=
+      (qOcc.getD i 0 + (if i ≤ nFixed then prvInputScorePenalty else 0), tOcc.getD i 0)
     let (cs', changed) := optRound fb score (allowElimO2 qOcc tOcc) ordered
-    if changed then optO2Rounds fb rounds cs' else cs'
+    if changed then optO2Rounds fb nFixed rounds cs' else cs'
 
-theorem optO2Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) :
+theorem optO2Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) (nFixed : ℕ) :
     ∀ (rounds : ℕ) (cs : List (Constraint F)),
-      Equisat (fun p => fb p = true) cs (optO2Rounds fb rounds cs)
+      Equisat (fun p => fb p = true) cs (optO2Rounds fb nFixed rounds cs)
   | 0, cs => Equisat.refl _ cs
   | rounds + 1, cs => by
     unfold optO2Rounds
     dsimp only
     set ordered := reorderForO2 cs
     set occs := countOccs ordered
-    set score : ℕ → ℕ × ℕ := fun i => (occs.1.getD i 0, occs.2.getD i 0)
+    set score : ℕ → ℕ × ℕ :=
+      fun i => (occs.1.getD i 0 + (if i ≤ nFixed then prvInputScorePenalty else 0), occs.2.getD i 0)
     have hstep := (reorderForO2_equisat (fun p => fb p = true) cs).trans
       (optRound_equisat fb h0 score (allowElimO2 occs.1 occs.2) ordered)
     split_ifs
-    · exact hstep.trans (optO2Rounds_equisat fb h0 rounds _)
+    · exact hstep.trans (optO2Rounds_equisat fb h0 nFixed rounds _)
     · exact hstep
 
 /-- Default maximum fixpoint rounds for R1CS optimization. -/
 def defaultOptRounds : ℕ := 20
 
 /-- **Certified R1CS optimizer.** Preserves all public signals `0 .. nPub`
-(`nPub = nOutputs + nPubInputs`; private inputs `> nPub` may be eliminated). -/
-def optimizeConstraints (level : OptLevel) (nPub : ℕ) (cs : List (Constraint F)) :
+(`nPub = nOutputs + nPubInputs`; private inputs `> nPub` may be eliminated).
+`nFixed` (default `nPub`) marks the prefix kept by wire compaction (`nPub + nPrvInputs`)
+so pivot selection prefers eliminating internal witnesses over private inputs when both
+appear in a linear row. -/
+def optimizeConstraints (level : OptLevel) (nPub : ℕ) (cs : List (Constraint F))
+    (nFixed : ℕ := nPub) :
     List (Constraint F) :=
   match level with
   | .O0 => cs
-  | .O1 => dedupConstraints (optO1Rounds (fun i => decide (i ≤ nPub)) defaultOptRounds cs)
-  | .O2 => dedupConstraints (optO2Rounds (fun i => decide (i ≤ nPub)) defaultOptRounds cs)
+  | .O1 => dedupConstraints (optO1Rounds (fun i => decide (i ≤ nPub)) nFixed defaultOptRounds cs)
+  | .O2 => dedupConstraints (optO2Rounds (fun i => decide (i ≤ nPub)) nFixed defaultOptRounds cs)
 
 /-- **Master soundness & completeness theorem for `optimizeConstraints`**: for every
-`OptLevel`, the optimized constraint list is `Equisat` to the original with respect to
-all public signals `0 .. nPub`. -/
-theorem optimizeConstraints_equisat (level : OptLevel) (nPub : ℕ) (cs : List (Constraint F)) :
-    Equisat (fun s => s ≤ nPub) cs (optimizeConstraints level nPub cs) := by
+`OptLevel` and every fixed-prefix hint `nFixed`, the optimized constraint list is `Equisat`
+to the original with respect to all public signals `0 .. nPub`. -/
+theorem optimizeConstraints_equisat (level : OptLevel) (nPub : ℕ) (cs : List (Constraint F))
+    (nFixed : ℕ := nPub) :
+    Equisat (fun s => s ≤ nPub) cs (optimizeConstraints level nPub cs nFixed) := by
   have hpred : (fun s => decide (s ≤ nPub) = true) = (fun s => s ≤ nPub) := by
     funext s; exact decide_eq_true_eq
   have h0 : decide (0 ≤ nPub) = true := decide_eq_true (Nat.zero_le nPub)
   cases level with
   | O0 => exact Equisat.refl _ cs
   | O1 =>
-    have h1 := optO1Rounds_equisat (fun i => decide (i ≤ nPub)) h0 defaultOptRounds cs
+    have h1 := optO1Rounds_equisat (fun i => decide (i ≤ nPub)) h0 nFixed defaultOptRounds cs
     rw [hpred] at h1
     exact h1.trans (dedupConstraints_equisat _ _)
   | O2 =>
-    have h1 := optO2Rounds_equisat (fun i => decide (i ≤ nPub)) h0 defaultOptRounds cs
+    have h1 := optO2Rounds_equisat (fun i => decide (i ≤ nPub)) h0 nFixed defaultOptRounds cs
     rw [hpred] at h1
     exact h1.trans (dedupConstraints_equisat _ _)
+
+/-! ## Certified wire compaction (`compactWires`) -/
+
+/-- Result of compacting surviving R1CS wire indices into a dense range `0 .. nVars - 1`. -/
+structure CompactResult (F : Type) where
+  constraints : List (Constraint F)
+  nVars : ℕ
+  /-- Maps each compacted wire `i < nVars` to its original signal index (`wire2label`). -/
+  wireToOrig : Array ℕ
+
+/-- State of the single-pass wire-compaction scan. -/
+structure CompactState where
+  wireToOrig : Array ℕ
+  origToWire : Std.HashMap ℕ ℕ
+
+/-- Record one occurring signal `s` during wire compaction.
+Fixed prefix signals `s ≤ nFixed` remain at identity; surviving signals `s > nFixed`
+are assigned the next dense wire index in order of first appearance. -/
+def compactAddSig (nFixed : ℕ) (st : CompactState) (s : ℕ) : CompactState :=
+  if s ≤ nFixed then st
+  else if st.origToWire.contains s then st
+  else
+    let w := st.wireToOrig.size
+    { wireToOrig := st.wireToOrig.push s
+      origToWire := st.origToWire.insert s w }
+
+def compactAddLC (nFixed : ℕ) (st : CompactState) (lc : LinComb F) : CompactState :=
+  lc.foldl (fun acc (s, _) => compactAddSig nFixed acc s) st
+
+def compactAddConstraint (nFixed : ℕ) (st : CompactState) : Constraint F → CompactState
+  | (a, b, c) => compactAddLC nFixed (compactAddLC nFixed (compactAddLC nFixed st a) b) c
+
+/-- Initial compaction state keeping `0 .. nFixed` fixed at identity. -/
+def compactInit (nFixed : ℕ) : CompactState :=
+  { wireToOrig := Array.range (nFixed + 1), origToWire := ∅ }
+
+/-- **Wire compaction**: keeps signals `0 .. nFixed` (`nFixed = nOutputs + nPubInputs + nPrvInputs`)
+fixed at identity and packs all surviving constraint wires `s > nFixed` densely into
+`nFixed + 1 .. nVars - 1`, returning the renumbered constraints, compacted `nVars`,
+and the `wireToOrig` table (for `.r1cs` Section 3 `wire2label` and WASM `getWitness`). -/
+def compactWires (nFixed : ℕ) (cs : List (Constraint F)) : CompactResult F :=
+  let st := cs.foldl (compactAddConstraint nFixed) (compactInit nFixed)
+  let f (s : ℕ) : ℕ := if s ≤ nFixed then s else st.origToWire.getD s s
+  { constraints := renumberConstraints f cs
+    nVars := st.wireToOrig.size
+    wireToOrig := st.wireToOrig }
+
+/-- Invariant of `CompactState` during the single-pass wire-compaction scan. -/
+structure CompactInv (nFixed : ℕ) (st : CompactState) : Prop where
+  fixedLen : nFixed + 1 ≤ st.wireToOrig.size
+  fixedId : ∀ i, i ≤ nFixed → st.wireToOrig[i]? = some i
+  inv : ∀ (s w : ℕ), st.origToWire[s]? = some w → w < st.wireToOrig.size ∧ st.wireToOrig[w]? = some s
+  gtFixed : ∀ (s w : ℕ), st.origToWire[s]? = some w → nFixed < s
+
+private theorem compactInv_init (nFixed : ℕ) : CompactInv nFixed (compactInit nFixed) where
+  fixedLen := by simp [compactInit]
+  fixedId i hi := by
+    simp only [compactInit, Array.getElem?_eq_getElem (by simp; omega : i < (Array.range (nFixed + 1)).size),
+      Array.getElem_range]
+  inv _ _ h := by simp [compactInit] at h
+  gtFixed _ _ h := by simp [compactInit] at h
+
+private theorem compactAddSig_inv (nFixed : ℕ) {st : CompactState} (hinv : CompactInv nFixed st)
+    (s : ℕ) :
+    CompactInv nFixed (compactAddSig nFixed st s) ∧
+    (∀ (k w : ℕ), st.origToWire[k]? = some w → (compactAddSig nFixed st s).origToWire[k]? = some w) ∧
+    (nFixed < s → ∃ w, (compactAddSig nFixed st s).origToWire[s]? = some w) := by
+  unfold compactAddSig
+  split_ifs with hle hmem
+  · refine ⟨hinv, fun _ _ h => h, fun hgt => by omega⟩
+  · refine ⟨hinv, fun _ _ h => h, fun _ => ?_⟩
+    rw [Std.HashMap.contains_eq_isSome_getElem?] at hmem
+    cases hs : st.origToWire[s]? with
+    | none => simp [hs] at hmem
+    | some w => exact ⟨w, rfl⟩
+  · have hnone : st.origToWire[s]? = none := by
+      rw [Std.HashMap.contains_eq_isSome_getElem?] at hmem
+      cases hs : st.origToWire[s]? with
+      | none => rfl
+      | some w => simp [hs] at hmem
+    refine ⟨?_, ?_, ?_⟩
+    · refine ⟨by simp; have := hinv.fixedLen; omega, ?_, ?_, ?_⟩
+      · intro i hi
+        have hlt : i < st.wireToOrig.size := by have := hinv.fixedLen; omega
+        rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]
+        exact hinv.fixedId i hi
+      · intro k w hk
+        rw [Std.HashMap.getElem?_insert] at hk
+        by_cases hsk : s = k
+        · subst hsk
+          simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hk
+          subst hk
+          refine ⟨by simp, by rw [Array.getElem?_push_size]⟩
+        · simp only [beq_false_of_ne hsk, Bool.false_eq_true, ↓reduceIte] at hk
+          obtain ⟨hlt, hget⟩ := hinv.inv k w hk
+          refine ⟨by simp; omega, by rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt, hget]⟩
+      · intro k w hk
+        rw [Std.HashMap.getElem?_insert] at hk
+        by_cases hsk : s = k
+        · subst hsk; omega
+        · simp only [beq_false_of_ne hsk, Bool.false_eq_true, ↓reduceIte] at hk
+          exact hinv.gtFixed k w hk
+    · intro k w hk
+      have hsk : s ≠ k := by
+        rintro rfl
+        rw [hnone] at hk
+        cases hk
+      rw [Std.HashMap.getElem?_insert, beq_false_of_ne hsk]
+      exact hk
+    · intro _
+      refine ⟨st.wireToOrig.size, ?_⟩
+      simp
+
+omit [FiniteField F] in
+private theorem compactAddLC_inv (nFixed : ℕ) (lc : LinComb F) {st : CompactState}
+    (hinv : CompactInv nFixed st) :
+    CompactInv nFixed (compactAddLC nFixed st lc) ∧
+    (∀ (k w : ℕ), st.origToWire[k]? = some w → (compactAddLC nFixed st lc).origToWire[k]? = some w) ∧
+    (∀ s, LinComb.OccursIn s lc → nFixed < s → ∃ w, (compactAddLC nFixed st lc).origToWire[s]? = some w) := by
+  induction lc generalizing st with
+  | nil => exact ⟨hinv, fun _ _ h => h, fun _ ⟨_, h⟩ _ => by simp at h⟩
+  | cons hd tl ih =>
+    obtain ⟨i, c⟩ := hd
+    obtain ⟨hinv1, hmono1, hmem1⟩ := compactAddSig_inv nFixed hinv i
+    obtain ⟨hinv2, hmono2, hmem2⟩ := ih hinv1
+    refine ⟨hinv2, fun k w hk => hmono2 k w (hmono1 k w hk), fun s ⟨d, hd⟩ hgt => ?_⟩
+    rcases List.mem_cons.mp hd with heq | htl
+    · injection heq with hsi _
+      subst hsi
+      obtain ⟨w, hw⟩ := hmem1 hgt
+      exact ⟨w, hmono2 s w hw⟩
+    · exact hmem2 s ⟨d, htl⟩ hgt
+
+omit [FiniteField F] in
+private theorem compactAddConstraint_inv (nFixed : ℕ) (con : Constraint F) {st : CompactState}
+    (hinv : CompactInv nFixed st) :
+    CompactInv nFixed (compactAddConstraint nFixed st con) ∧
+    (∀ (k w : ℕ), st.origToWire[k]? = some w →
+      (compactAddConstraint nFixed st con).origToWire[k]? = some w) ∧
+    (∀ s, Constraint.OccursIn s con → nFixed < s →
+      ∃ w, (compactAddConstraint nFixed st con).origToWire[s]? = some w) := by
+  rcases con with ⟨a, b, c⟩
+  obtain ⟨ha1, ha2, ha3⟩ := compactAddLC_inv nFixed a hinv
+  obtain ⟨hb1, hb2, hb3⟩ := compactAddLC_inv nFixed b ha1
+  obtain ⟨hc1, hc2, hc3⟩ := compactAddLC_inv nFixed c hb1
+  refine ⟨hc1, fun k w hk => hc2 k w (hb2 k w (ha2 k w hk)), fun s hs hgt => ?_⟩
+  rcases hs with ha | hb | hc
+  · obtain ⟨w, hw⟩ := ha3 s ha hgt
+    exact ⟨w, hc2 s w (hb2 s w hw)⟩
+  · obtain ⟨w, hw⟩ := hb3 s hb hgt
+    exact ⟨w, hc2 s w hw⟩
+  · exact hc3 s hc hgt
+
+omit [FiniteField F] in
+private theorem foldl_compactAddConstraint_inv (nFixed : ℕ) (cs : List (Constraint F))
+    {st : CompactState} (hinv : CompactInv nFixed st) :
+    CompactInv nFixed (cs.foldl (compactAddConstraint nFixed) st) ∧
+    (∀ (k w : ℕ), st.origToWire[k]? = some w →
+      (cs.foldl (compactAddConstraint nFixed) st).origToWire[k]? = some w) ∧
+    (∀ c ∈ cs, ∀ s, Constraint.OccursIn s c → nFixed < s →
+      ∃ w, (cs.foldl (compactAddConstraint nFixed) st).origToWire[s]? = some w) := by
+  induction cs generalizing st with
+  | nil => exact ⟨hinv, fun _ _ h => h, fun _ h => by simp at h⟩
+  | cons hd tl ih =>
+    obtain ⟨h1, hmono1, hmem1⟩ := compactAddConstraint_inv nFixed hd hinv
+    obtain ⟨h2, hmono2, hmem2⟩ := ih h1
+    refine ⟨h2, fun k w hk => hmono2 k w (hmono1 k w hk), fun c hc s hs hgt => ?_⟩
+    rcases List.mem_cons.mp hc with rfl | htl
+    · obtain ⟨w, hw⟩ := hmem1 s hs hgt
+      exact ⟨w, hmono2 s w hw⟩
+    · exact hmem2 c htl s hs hgt
+
+omit [FiniteField F] in
+theorem compactWires_wireToOrig_size (nFixed : ℕ) (cs : List (Constraint F)) :
+    (compactWires nFixed cs).wireToOrig.size = (compactWires nFixed cs).nVars := rfl
+
+omit [FiniteField F] in
+theorem compactWires_prefix_id (nFixed : ℕ) (cs : List (Constraint F)) {i : ℕ} (hi : i ≤ nFixed) :
+    (compactWires nFixed cs).wireToOrig.getD i i = i := by
+  have hinv := (foldl_compactAddConstraint_inv nFixed cs (compactInv_init nFixed)).1
+  unfold compactWires
+  dsimp only
+  rw [Array.getD_eq_getD_getElem?, hinv.fixedId i hi]
+  rfl
+
+/-- Forward witness-map soundness: pulling back any satisfying witness `w` through the
+`wireToOrig` table (`fun i => w (wireToOrig.getD i i)`, matching WASM `getWitness(i) = signal[wireToOrig[i]]`)
+satisfies the compacted R1CS constraints. -/
+theorem compactWires_forward_witness (nFixed : ℕ) (cs : List (Constraint F))
+    {w : ℕ → F} (hw : Sat w cs) :
+    Sat (fun i => w ((compactWires nFixed cs).wireToOrig.getD i i))
+      (compactWires nFixed cs).constraints := by
+  obtain ⟨hinv, _, hall⟩ := foldl_compactAddConstraint_inv nFixed cs (compactInv_init nFixed)
+  set st := cs.foldl (compactAddConstraint nFixed) (compactInit nFixed)
+  set f : ℕ → ℕ := fun s => if s ≤ nFixed then s else st.origToWire.getD s s
+  set g : ℕ → ℕ := fun i => st.wireToOrig.getD i i
+  have hg0 : g 0 = 0 := by
+    simp only [g, Array.getD_eq_getD_getElem?, hinv.fixedId 0 (Nat.zero_le _), Option.getD_some]
+  have hleft : ∀ c ∈ cs, ∀ s, Constraint.OccursIn s c → g (f s) = s := by
+    intro c hc s hs
+    by_cases hle : s ≤ nFixed
+    · simp only [f, hle, ↓reduceIte, g, Array.getD_eq_getD_getElem?, hinv.fixedId s hle, Option.getD_some]
+    · have hgt : nFixed < s := by omega
+      obtain ⟨wIdx, hwIdx⟩ := hall c hc s hs hgt
+      obtain ⟨_, hget⟩ := hinv.inv s wIdx hwIdx
+      have hgetD : st.origToWire.getD s s = wIdx := by
+        rw [Std.HashMap.getD_eq_getD_getElem?, hwIdx]; rfl
+      simp only [f, hle, ↓reduceIte, hgetD, g, Array.getD_eq_getD_getElem?, hget, Option.getD_some]
+  exact sat_renumberConstraints_of_leftInv hg0 hleft hw
+
+/-- **Equisatisfiability of wire compaction**: for any `nPub ≤ nFixed`, `compactWires nFixed cs`
+is `RenumberEquisat` to `cs` on all public signals `0 .. nPub`. -/
+theorem compactWires_equisat (nPub nFixed : ℕ) (hPub : nPub ≤ nFixed) (cs : List (Constraint F)) :
+    RenumberEquisat (fun s => s ≤ nPub) cs (compactWires nFixed cs).constraints := by
+  obtain ⟨hinv, _, hall⟩ := foldl_compactAddConstraint_inv nFixed cs (compactInv_init nFixed)
+  set st := cs.foldl (compactAddConstraint nFixed) (compactInit nFixed)
+  set f : ℕ → ℕ := fun s => if s ≤ nFixed then s else st.origToWire.getD s s
+  set g : ℕ → ℕ := fun i => st.wireToOrig.getD i i
+  have hfP : ∀ p, p ≤ nPub → f p = p := fun p hp => by
+    simp only [f, show p ≤ nFixed by omega, ↓reduceIte]
+  have hgP : ∀ p, p ≤ nPub → g p = p := fun p hp => by
+    simp only [g, Array.getD_eq_getD_getElem?, hinv.fixedId p (by omega), Option.getD_some]
+  have hleft : ∀ c ∈ cs, ∀ s, Constraint.OccursIn s c → g (f s) = s := by
+    intro c hc s hs
+    by_cases hle : s ≤ nFixed
+    · simp only [f, hle, ↓reduceIte, g, Array.getD_eq_getD_getElem?, hinv.fixedId s hle, Option.getD_some]
+    · have hgt : nFixed < s := by omega
+      obtain ⟨wIdx, hwIdx⟩ := hall c hc s hs hgt
+      obtain ⟨_, hget⟩ := hinv.inv s wIdx hwIdx
+      have hgetD : st.origToWire.getD s s = wIdx := by
+        rw [Std.HashMap.getD_eq_getD_getElem?, hwIdx]; rfl
+      simp only [f, hle, ↓reduceIte, hgetD, g, Array.getD_eq_getD_getElem?, hget, Option.getD_some]
+  exact renumber_equisat f g cs (hfP 0 (Nat.zero_le _)) (hgP 0 (Nat.zero_le _)) hfP hgP hleft
 
 end Backends.Circom

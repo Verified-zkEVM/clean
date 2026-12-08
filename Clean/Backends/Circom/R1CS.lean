@@ -56,7 +56,11 @@ def constraintToJson (c : Constraint F) : Json :=
   Json.arr #[linCombToJson a, linCombToJson b, linCombToJson c']
 
 /-- Extracted R1CS constraints and header metadata ready for binary `.r1cs`
-    or JSON serialization. -/
+    or JSON serialization.
+    When wire compaction is enabled (`optLevel` is `.O1` or `.O2`), `nVars` is the
+    compacted wire count, `nLabels` is the original signal count, and
+    `wireToLabel = some tbl` stores `tbl[newWire] = origSignal` for both `.r1cs`
+    Section 3 (`wire2label`) and the WASM witness indirection table. -/
 structure CompiledConstraints (F : Type) where
   fieldPrime : ℕ
   constraints : List (Constraint F)
@@ -65,30 +69,52 @@ structure CompiledConstraints (F : Type) where
   n8 : ℕ
   nPubInputs : ℕ
   nPrvInputs : ℕ
+  nLabels : ℕ := nVars
+  wireToLabel : Option (Array ℕ) := none
 
 /-- Extract R1CS constraints from a validated `CircuitPlan` (shared with `TopLevel.lean`
     so operation flattening and layout validation only run once), optionally applying
-    certified `--O1`/`--O2` optimization preserving public signals `0 .. nOutputs + nPubInputs`. -/
+    certified `--O1`/`--O2` optimization (preserving public signals `0 .. nOutputs + nPubInputs`)
+    followed by certified wire compaction (fixing `0 .. nOutputs + nPubInputs + nPrvInputs`
+    and renumbering surviving witnesses contiguously). -/
 @[expose] def compileConstraintsFromPlan (plan : CircuitPlan F)
     (optLevel : OptLevel := .O0) :
     Except String (CompiledConstraints F) := do
   let totalSignals := 1 + plan.vm.numInputs + plan.witnessCount  -- +1 for constant signal
   let st : FlattenState F := { nextSignal := totalSignals }
-  let (allConstraints, nVars) ← processOps plan.vm plan.flatOps st
+  let (allConstraints, nOrig) ← processOps plan.vm plan.flatOps st
   let fieldPrime := plan.vm.prime
   let primeBits := Nat.log2 fieldPrime + 1
   let n8 : ℕ := (primeBits + bitsPerByte - 1) / bitsPerByte
   let raw := dedupConstraints allConstraints.reverse
-  let constraints := optimizeConstraints optLevel (plan.vm.numOutputs + plan.numPubInputs) raw
-  pure {
-    fieldPrime
-    constraints
-    nVars
-    nOutputs := plan.vm.numOutputs
-    n8
-    nPubInputs := plan.numPubInputs
-    nPrvInputs := plan.numPrvInputs
-  }
+  match optLevel with
+  | .O0 =>
+    pure {
+      fieldPrime
+      constraints := raw
+      nVars := nOrig
+      nOutputs := plan.vm.numOutputs
+      n8
+      nPubInputs := plan.numPubInputs
+      nPrvInputs := plan.numPrvInputs
+      nLabels := nOrig
+      wireToLabel := none
+    }
+  | .O1 | .O2 =>
+    let nFixed := plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs
+    let optimized := optimizeConstraints optLevel (plan.vm.numOutputs + plan.numPubInputs) raw nFixed
+    let compacted := compactWires nFixed optimized
+    pure {
+      fieldPrime
+      constraints := compacted.constraints
+      nVars := compacted.nVars
+      nOutputs := plan.vm.numOutputs
+      n8
+      nPubInputs := plan.numPubInputs
+      nPrvInputs := plan.numPrvInputs
+      nLabels := nOrig
+      wireToLabel := some compacted.wireToOrig
+    }
 
 /-- Serialize extracted constraints to pretty-printed snarkjs-compatible R1CS JSON. -/
 def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
@@ -100,7 +126,7 @@ def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
     ("nOutputs", Json.num cc.nOutputs),
     ("nPubInputs", Json.num cc.nPubInputs),
     ("nPrvInputs", Json.num cc.nPrvInputs),
-    ("nLabels", Json.num cc.nVars),
+    ("nLabels", Json.num cc.nLabels),
     ("nConstraints", Json.num cc.constraints.length),
     ("constraints", constraintsArr)
   ]
@@ -136,7 +162,8 @@ section 1 (header):      n8 u32, prime (n8 bytes), nVars u32, nOutputs u32,
                          nPubInputs u32, nPrvInputs u32, nLabels u64, nConstraints u32
 section 2 (constraints): per constraint, three linear combinations A B C;
                          each is a count u32, then (signalIdx u32, coeff n8 bytes)
-section 3 (wire2label):  one u64 label per wire (identity here)
+section 3 (wire2label):  one u64 original signal label per wire (identity at --O0,
+                         compacted `wireToLabel` table at --O1 and --O2)
 ```
 -/
 
@@ -180,12 +207,14 @@ def CompiledConstraints.toBin (cc : CompiledConstraints F) : ByteArray :=
   let header := putUInt32LE header cc.nOutputs
   let header := putUInt32LE header cc.nPubInputs
   let header := putUInt32LE header cc.nPrvInputs
-  let header := putUInt64LE header cc.nVars  -- nLabels
+  let header := putUInt64LE header cc.nLabels  -- nLabels
   let header := putUInt32LE header cc.constraints.length
   -- Constraints section payload
   let conSec := cc.constraints.foldl (fun arr c => constraintToBin arr n8Bin c) ByteArray.empty
-  -- Wire-to-label section payload: identity map, one u64 label per wire
-  let mapSec := (List.range cc.nVars).foldl (fun arr i => putUInt64LE arr i) ByteArray.empty
+  -- Wire-to-label section payload: one u64 original signal label per wire
+  let mapSec := match cc.wireToLabel with
+    | some tbl => tbl.foldl (fun arr lbl => putUInt64LE arr lbl) ByteArray.empty
+    | none => (List.range cc.nVars).foldl (fun arr i => putUInt64LE arr i) ByteArray.empty
   -- Assemble: magic, version, nSections, then each section id u32 + size u64 + payload
   let arr := "r1cs".toUTF8
   let arr := putUInt32LE arr 1

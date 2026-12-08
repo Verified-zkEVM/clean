@@ -1509,8 +1509,13 @@ private def u32BytesLE (n : ℕ) : List ℕ :=
   (List.range 4).map fun i => (n >>> (8 * i)) % 256
 
 /-- Compile a validated `CircuitPlan` to a WASM binary module (LEB128-encoded WASM).
-    Shared by `compileModule` and `TopLevel.lean` so `prepareCircuitPlan` only runs once. -/
-def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
+    Shared by `compileModule` and `TopLevel.lean` so `prepareCircuitPlan` only runs once.
+    When `wireToOrigSig = some tbl` is supplied (from wire compaction after `--O1`/`--O2`),
+    `$getWitnessSize` returns `tbl.size` and `$getWitness(i)` checks `i < witnessSize`
+    before looking up `tbl[i]` in a static `u32` data-segment table to read the original
+    signal slot. -/
+def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F)
+    (wireToOrigSig : Option (Array ℕ) := none) :
     Except String ByteArray := do
   let fieldPrime := plan.vm.prime
   let numInputs := plan.vm.numInputs
@@ -1524,12 +1529,23 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   let startSignal := 1 + numInputs + plan.witnessCount
   let (numInt, intConstraints) ← discoverIntermediates plan.vm plan.flatOps startSignal
   let totalSignals := startSignal + numInt
+  let wireTable : Option (Array ℕ) ←
+    match wireToOrigSig with
+    | none => pure none
+    | some tbl =>
+      if tbl.any (fun origSig => origSig ≥ totalSignals) then
+        throw s!"compileModule: wire compaction table references out-of-range signal (totalSignals={totalSignals})"
+      else pure (some tbl)
+  let witnessSize := match wireTable with
+    | some tbl => tbl.size
+    | none => totalSignals
   -- Linear memory layout:
   --   [0..3]                                    : computedFlag
   --   [srwmBase .. srwmBase + abiN32 * 4)       : SRWM (`abiN32` 32-bit words)
   --   [signalBase .. stepBase)                  : signal array (`totalSignals` × `nw` limbs)
   --   [stepBase .. inputTableBase)              : reusable let-step frame (`maxSteps` × `nw` limbs)
-  --   [inputTableBase .. memNeeded)             : optional lenient-mode input address table
+  --   [inputTableBase .. wireTableBase)         : optional lenient-mode input address table
+  --   [wireTableBase .. memNeeded)              : optional compacted wire→origSignal table (`u32` each)
   let stepBase := signalBase + totalSignals * signalBytes
   let vm := { plan.vm with stepBase }
   let inputsContiguous ← (List.range numInputs).foldlM (fun ok j => do
@@ -1538,7 +1554,11 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   let needsInputTable := inputNames.isEmpty ∧ !inputsContiguous
   let inputTableBase := stepBase + plan.maxSteps * signalBytes
   let inputTableBytes := if needsInputTable then numInputs * bytesPerI32 else 0
-  let memNeeded := inputTableBase + inputTableBytes
+  let wireTableBase := inputTableBase + inputTableBytes
+  let wireTableBytes := match wireTable with
+    | some tbl => tbl.size * bytesPerI32
+    | none => 0
+  let memNeeded := wireTableBase + wireTableBytes
   if memNeeded + signalBytes ≥ wasmMaxMemBytes then
     throw "compileModule: required linear memory exceeds 32-bit WASM address space"
   let memPages := max 1 ((memNeeded + wasmPageMask) / wasmPageSize)
@@ -1602,6 +1622,12 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     body := setSig0Mont ++ convertInputsLoop ++ runCalls ++ convertOutputsLoop
       ++ [ i32.const computedFlagAddr, i32.const computedFlagSet, i32.store 0 ]
   }
+  -- Optional compacted wire→origSignal indirection before reading the signal slot.
+  let gwRemap : List Instr := match wireTable with
+    | some _ =>
+      [ local.get 0, i32.const bytesPerI32, .binop .i32 .mul,
+        .memLoad .i32 wireTableBase alignmentI32, local.set 0 ]
+    | none => []
   -- Tail of getWitness: copy the low `abiN32` 32-bit words of signal $i to SRWM
   -- (normal-form values fit in `abiNw` 64-bit limbs, so upper internal limbs are 0).
   let gwTail : List Instr := (List.range abiN32) >>= fun w =>
@@ -1665,7 +1691,7 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     { name := "$getWitnessSize"
       exportName := some "getWitnessSize"
       results := [.i32]
-      body := [i32.const totalSignals] },
+      body := [i32.const witnessSize] },
     { name := "$setInputSignal"
       exportName := some "setInputSignal"
       params := [("$hMSB", .i32), ("$hLSB", .i32), ("$idx", .i32)]
@@ -1719,9 +1745,9 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
       exportName := some "getWitness"
       params := [("$i", .i32)]
       body :=
-        [ local.get 0, i32.const totalSignals, i32.ge_u,
+        [ local.get 0, i32.const witnessSize, i32.ge_u,
           if_ none [.unreachable] [] ]
-        ++ ensureComputed ++ gwTail },
+        ++ ensureComputed ++ gwRemap ++ gwTail },
     { name := "$getMessageChar"
       exportName := some "getMessageChar"
       results := [.i32]
@@ -1765,9 +1791,18 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
         pure ((u32BytesLE addr).reverse ++ acc)) []
       pure [(inputTableBase, bytesRev.reverse)]
     else pure []
+  let wireTableSegment : List (ℕ × List ℕ) :=
+    match wireTable with
+    | some tbl =>
+      if tbl.isEmpty then []
+      else
+        let bytesRev := tbl.foldl (fun (acc : List ℕ) origSig =>
+          (u32BytesLE origSig).reverse ++ acc) []
+        [(wireTableBase, bytesRev.reverse)]
+    | none => []
   let module : Ast.Module := {
     memoryPages := memPages
-    dataSegments := (signalBase, signalInit) :: inputTableSegment
+    dataSegments := (signalBase, signalInit) :: inputTableSegment ++ wireTableSegment
     funcs := arithFuncs ++ computeFuncs ++ intFuncs ++ [runWitnessFunc, witnessFunc] ++ abiFuncs
   }
   Binary.Module.toBinary module
@@ -1794,9 +1829,10 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     Returns an error for inputs the compiler does not support. -/
 def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
+    (wireToOrigSig : Option (Array ℕ) := none) :
     Except String ByteArray := do
   let plan ← prepareCircuitPlan "compileModule" fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
-  compileModuleFromPlan inputNames plan
+  compileModuleFromPlan inputNames plan wireToOrigSig
 
 end Backends.Circom

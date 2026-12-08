@@ -152,21 +152,31 @@ variable {p : ℕ} [Fact p.Prime]
     numPrvInputs
 
 /-- Compile a `TopLevelCircuit` to WASM, binary `.r1cs`, and `CompiledConstraints`
-    in a single shared flattening pass (with lazy `toR1CSJson` on demand). -/
+    in a single shared flattening pass (with lazy `toR1CSJson` on demand).
+    At `--O1`/`--O2`, the compacted wire table produced alongside the R1CS is
+    embedded in the WASM so `$getWitnessSize` and `$getWitness` match the
+    compacted `.r1cs` wire numbering exactly. -/
 def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledCircuit (F p)) := do
   let plan ← top.preparePlan "TopLevelCircuit.compile" opts
-  let wasm ← compileModuleFromPlan opts.inputNames plan
   let constraints ← compileConstraintsFromPlan plan opts.optLevel
+  let wasm ← compileModuleFromPlan opts.inputNames plan constraints.wireToLabel
   let r1csBin := constraints.toBin
   let r1csJsonThunk := Thunk.mk fun _ => constraints.toJson
   pure { wasm, r1csBin, constraints, r1csJsonThunk }
 
-/-- Compile a `TopLevelCircuit` to a Circom 2 binary `.wasm` witness generator. -/
+/-- Compile a `TopLevelCircuit` to a Circom 2 binary `.wasm` witness generator.
+    When `opts.optLevel` is `.O1` or `.O2`, computes the compacted `wireToLabel`
+    table so the standalone WASM witness layout matches the compacted `.r1cs`. -/
 def toWasm (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String ByteArray := do
   let plan ← top.preparePlan "TopLevelCircuit.toWasm" opts
-  compileModuleFromPlan opts.inputNames plan
+  let wireTable ← match opts.optLevel with
+    | .O0 => pure none
+    | .O1 | .O2 =>
+      let cc ← compileConstraintsFromPlan plan opts.optLevel
+      pure cc.wireToLabel
+  compileModuleFromPlan opts.inputNames plan wireTable
 
 /-- Extract R1CS constraints and metadata from a `TopLevelCircuit`. -/
 @[expose] def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)

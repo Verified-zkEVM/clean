@@ -2136,9 +2136,10 @@ theorem TopLevelCircuit.soundness_r1cs_renumberEquisat
   rw [hpubEq, houtEq] at hspec
   exact ⟨readSignals PrvInput w (1 + size Output + size PubInput), hspec⟩
 
-/-- **Optimization equisatisfiability for `compileConstraintsFromPlan`**: compiling a plan
-with any `optLevel : OptLevel` produces constraints that are `Equisat` (on public signals
-`0 .. nOutputs + nPubInputs`) to the unoptimized `.O0` constraints, with identical header metadata. -/
+/-- **Optimization + wire-compaction equisatisfiability for `compileConstraintsFromPlan`**:
+compiling a plan with any `optLevel : OptLevel` produces constraints that are
+`RenumberEquisat` (on public signals `0 .. nOutputs + nPubInputs`) to the unoptimized `.O0`
+constraints, with identical header metadata (`fieldPrime`, `nOutputs`, `nPubInputs`, `nPrvInputs`). -/
 theorem compileConstraintsFromPlan_opt_equisat
     {plan : CircuitPlan (F p)} {optLevel : OptLevel} {cc : CompiledConstraints (F p)}
     (h : compileConstraintsFromPlan plan optLevel = .ok cc) :
@@ -2148,18 +2149,93 @@ theorem compileConstraintsFromPlan_opt_equisat
       cc.nOutputs = cc0.nOutputs ∧
       cc.nPubInputs = cc0.nPubInputs ∧
       cc.nPrvInputs = cc0.nPrvInputs ∧
-      Equisat (fun s => s ≤ cc0.nOutputs + cc0.nPubInputs) cc0.constraints cc.constraints := by
+      RenumberEquisat (fun s => s ≤ cc0.nOutputs + cc0.nPubInputs) cc0.constraints cc.constraints := by
   unfold compileConstraintsFromPlan at h ⊢
   simp only [bind, Except.bind, pure, Except.pure] at h ⊢
   cases hp : processOps plan.vm plan.flatOps
       { nextSignal := 1 + plan.vm.numInputs + plan.witnessCount } with
   | error e => simp [hp] at h
   | ok r =>
-    simp only [hp, Except.ok.injEq] at h
-    subst h
-    refine ⟨_, rfl, rfl, rfl, rfl, rfl, ?_⟩
-    exact optimizeConstraints_equisat optLevel (plan.vm.numOutputs + plan.numPubInputs)
-      (dedupConstraints r.1.reverse)
+    simp only [hp] at h ⊢
+    cases optLevel with
+    | O0 =>
+      simp only [Except.ok.injEq] at h
+      subst h
+      exact ⟨_, rfl, rfl, rfl, rfl, rfl, (Equisat.refl _ _).toRenumberEquisat⟩
+    | O1 =>
+      simp only [Except.ok.injEq] at h
+      subst h
+      refine ⟨_, rfl, rfl, rfl, rfl, rfl, ?_⟩
+      exact (optimizeConstraints_equisat .O1 (plan.vm.numOutputs + plan.numPubInputs)
+        (dedupConstraints r.1.reverse)
+        (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs)).toRenumberEquisat.trans
+        (compactWires_equisat (plan.vm.numOutputs + plan.numPubInputs)
+          (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs) (by omega) _)
+    | O2 =>
+      simp only [Except.ok.injEq] at h
+      subst h
+      refine ⟨_, rfl, rfl, rfl, rfl, rfl, ?_⟩
+      exact (optimizeConstraints_equisat .O2 (plan.vm.numOutputs + plan.numPubInputs)
+        (dedupConstraints r.1.reverse)
+        (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs)).toRenumberEquisat.trans
+        (compactWires_equisat (plan.vm.numOutputs + plan.numPubInputs)
+          (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs) (by omega) _)
+
+/-- **WASM compacted witness-pullback theorem**: for any witness `w` satisfying the
+unoptimized `.O0` constraints `cc0.constraints`, pulling back `w` through the exported
+`wireToLabel` table (which is exactly what WASM `$getWitness(i)` reads: `signal[wireToLabel[i]]`)
+satisfies the compacted optimized constraints `cc.constraints` and preserves the full
+public + private prefix `0 .. nOutputs + nPubInputs + nPrvInputs`. -/
+theorem compileConstraintsFromPlan_opt_forward_witness
+    {plan : CircuitPlan (F p)} {optLevel : OptLevel} {cc cc0 : CompiledConstraints (F p)}
+    (h : compileConstraintsFromPlan plan optLevel = .ok cc)
+    (h0 : compileConstraintsFromPlan plan .O0 = .ok cc0)
+    {w : ℕ → F p} (hw : Sat w cc0.constraints) :
+    let pull : ℕ → F p := match cc.wireToLabel with
+      | some tbl => fun i => w (tbl.getD i i)
+      | none => w
+    (∀ i ≤ cc.nOutputs + cc.nPubInputs + cc.nPrvInputs, pull i = w i) ∧
+    Sat pull cc.constraints := by
+  unfold compileConstraintsFromPlan at h h0
+  simp only [bind, Except.bind, pure, Except.pure] at h h0
+  cases hp : processOps plan.vm plan.flatOps
+      { nextSignal := 1 + plan.vm.numInputs + plan.witnessCount } with
+  | error e => simp [hp] at h
+  | ok r =>
+    simp only [hp, Except.ok.injEq] at h0
+    subst h0
+    simp only [hp] at h
+    cases optLevel with
+    | O0 =>
+      simp only [Except.ok.injEq] at h
+      subst h
+      exact ⟨fun _ _ => rfl, hw⟩
+    | O1 =>
+      simp only [Except.ok.injEq] at h
+      subst h
+      have hopt := (optimizeConstraints_equisat .O1 (plan.vm.numOutputs + plan.numPubInputs)
+        (dedupConstraints r.1.reverse)
+        (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs)).forward w hw
+      refine ⟨fun i hi => ?_, compactWires_forward_witness _ _ hopt⟩
+      have hpref := compactWires_prefix_id (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs)
+        (optimizeConstraints .O1 (plan.vm.numOutputs + plan.numPubInputs) (dedupConstraints r.1.reverse)
+          (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs))
+        hi
+      dsimp only
+      rw [hpref]
+    | O2 =>
+      simp only [Except.ok.injEq] at h
+      subst h
+      have hopt := (optimizeConstraints_equisat .O2 (plan.vm.numOutputs + plan.numPubInputs)
+        (dedupConstraints r.1.reverse)
+        (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs)).forward w hw
+      refine ⟨fun i hi => ?_, compactWires_forward_witness _ _ hopt⟩
+      have hpref := compactWires_prefix_id (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs)
+        (optimizeConstraints .O2 (plan.vm.numOutputs + plan.numPubInputs) (dedupConstraints r.1.reverse)
+          (plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs))
+        hi
+      dsimp only
+      rw [hpref]
 
 /-- **End-to-end soundness of `TopLevelCircuit.toR1CS` at any `OptLevel` (`O0`/`O1`/`O2`).**
 
@@ -2199,7 +2275,7 @@ theorem TopLevelCircuit.soundness_r1cs_opt
       have hplanEq : top.preparePlan "TopLevelCircuit.toR1CS" { opts with optLevel := .O0 } = .ok plan := hplan
       rw [hplanEq]
       exact h0
-    have hspec := TopLevelCircuit.soundness_r1cs_renumberEquisat top hcc0 heq.toRenumberEquisat hw hA rfl
+    have hspec := TopLevelCircuit.soundness_r1cs_renumberEquisat top hcc0 heq hw hA rfl
     obtain ⟨w0, hagree, hw0⟩ := heq.backward w hw
     have hA0 : top.PublicAssumptions (readSignals PubInput w0 (1 + size Output)) := by
       have hpubEq : readSignals PubInput w0 (1 + size Output) = readSignals PubInput w (1 + size Output) := by
