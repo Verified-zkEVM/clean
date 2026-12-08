@@ -10,12 +10,14 @@ public import Clean.Circomlib.Comparators
 public import Clean.Circomlib.Bitify2
 public import Clean.Circomlib.Poseidon
 public import Clean.Circomlib.MiMC
+public import Clean.Specs.SMT
 import Mathlib.Tactic.LinearCombination
 
 @[expose] public section
 
 open Clean
 open Utils.Bits
+open Specs.SMT
 
 /-
 Original source code (LGPL-3.0):
@@ -33,134 +35,6 @@ https://github.com/iden3/circomlib/blob/35e54ea21da3e8762557234298dbb553c175ea8d
 namespace Circomlib
 
 variable {p : ℕ} [Fact p.Prime]
-
-/-! ## Pure Sparse Merkle Tree Specification -/
-
-/-- Oriented branch hash: puts `child` on the left when `lrbit = 0` and on the right otherwise. -/
-def smtHashLR (H2 : F p → F p → F p) (lrbit child sibling : F p) : F p :=
-  if lrbit = 0 then H2 child sibling else H2 sibling child
-
-/-- Helper computing the insertion depth among the first `m` sibling positions:
-returns `0` if `siblings[j] = 0` for all `j < m`, else `max { j < m | siblings[j] ≠ 0 } + 1`. -/
-def smtInsLevelFrom {nLevels : ℕ} (siblings : Vector (F p) nLevels) : ℕ → ℕ
-  | 0 => 0
-  | k + 1 =>
-    if h : k < nLevels then
-      if siblings[k]'h ≠ 0 then k + 1 else smtInsLevelFrom siblings k
-    else smtInsLevelFrom siblings k
-
-/-- Unique insertion depth `d < nLevels` determined by the sibling array (matching `SMTLevIns`):
-`0` if `siblings[0..nLevels-2]` are all `0`, else `max { j < nLevels - 1 | siblings[j] ≠ 0 } + 1`. -/
-def smtInsLevel {nLevels : ℕ} (siblings : Vector (F p) nLevels) : ℕ :=
-  smtInsLevelFrom siblings (nLevels - 1)
-
-lemma smtInsLevelFrom_le {nLevels : ℕ} (siblings : Vector (F p) nLevels) (m : ℕ) :
-    smtInsLevelFrom siblings m ≤ m := by
-  induction m with
-  | zero => exact Nat.le_refl 0
-  | succ k ih =>
-    unfold smtInsLevelFrom
-    split_ifs <;> omega
-
-lemma smtInsLevel_lt {nLevels : ℕ} (hn : 1 ≤ nLevels) (siblings : Vector (F p) nLevels) :
-    smtInsLevel siblings < nLevels := by
-  unfold smtInsLevel
-  have h := smtInsLevelFrom_le siblings (nLevels - 1)
-  omega
-
-lemma smtInsLevelFrom_eq_iff {nLevels : ℕ} (siblings : Vector (F p) nLevels) (m : ℕ)
-    (hm : m ≤ nLevels) (d : ℕ) :
-    smtInsLevelFrom siblings m = d ↔
-      ∃ (hd_le : d ≤ m),
-        (∀ j (hj : j < m), d ≤ j → siblings[j]'(by omega) = 0) ∧
-        (∀ hd : 0 < d, siblings[d - 1]'(by omega) ≠ 0) := by
-  induction m generalizing d with
-  | zero =>
-    constructor
-    · intro h
-      have hd0 : d = 0 := by unfold smtInsLevelFrom at h; exact h.symm
-      subst hd0
-      exact ⟨Nat.le_refl 0, fun _ hj _ => absurd hj (Nat.not_lt_zero _),
-        fun hd => absurd hd (Nat.lt_irrefl _)⟩
-    · rintro ⟨hd_le, _, _⟩
-      unfold smtInsLevelFrom; omega
-  | succ k ih =>
-    have hk : k < nLevels := by omega
-    unfold smtInsLevelFrom
-    simp only [hk, ↓reduceDIte]
-    split_ifs with hne
-    · constructor
-      · intro h; subst h
-        exact ⟨Nat.le_refl _, fun j hj hge => absurd hj (by omega), fun _ => hne⟩
-      · rintro ⟨hd_le, hzero, _⟩
-        by_contra hne_d
-        have hlt : d ≤ k := by omega
-        exact hne (hzero k (Nat.lt_succ_self k) hlt)
-    · push Not at hne
-      rw [ih (by omega) d]
-      constructor
-      · rintro ⟨hd_le, hzero, hprev⟩
-        refine ⟨by omega, fun j hj hge => ?_, hprev⟩
-        by_cases hjk : j = k
-        · subst hjk; exact hne
-        · exact hzero j (by omega) hge
-      · rintro ⟨hd_le, hzero, hprev⟩
-        have hd_le_k : d ≤ k := by
-          by_contra hgt
-          have hdk : d = k + 1 := by omega
-          subst hdk
-          exact hprev (Nat.succ_pos k) hne
-        exact ⟨hd_le_k, fun j hj hge => hzero j (by omega) hge, hprev⟩
-
-/-- Compute the Merkle root obtained by starting with `leaf` at depth `d` and hashing upward
-with `siblings[d - 1], ..., siblings[0]` using path bits `keyBits[d - 1], ..., keyBits[0]`. -/
-def smtRootFrom (H2 : F p → F p → F p) {nLevels : ℕ}
-    (keyBits siblings : Vector (F p) nLevels) : ℕ → F p → F p
-  | 0, acc => acc
-  | i + 1, acc =>
-    let parent := if h : i < nLevels then smtHashLR H2 (keyBits[i]'h) acc (siblings[i]'h) else acc
-    smtRootFrom H2 keyBits siblings i parent
-
-/-- First divergence index `k` with `start ≤ k < nLevels` where `oldBits[k] ≠ newBits[k]`. -/
-def smtFirstDiffFrom {nLevels : ℕ} (oldBits newBits : Vector (F p) nLevels) (k : ℕ) : Option ℕ :=
-  if h : k < nLevels then
-    if oldBits[k]'h ≠ newBits[k]'h then some k
-    else smtFirstDiffFrom oldBits newBits (k + 1)
-  else none
-termination_by nLevels - k
-
-/-- Fold upward with sibling `0` from `k` back up to depth `d` (used in `smtPushDown`). -/
-def smtPushDownUp (H2 : F p → F p → F p) {nLevels : ℕ}
-    (newKeyBits : Vector (F p) nLevels) (d : ℕ) : ℕ → F p → F p
-  | 0, acc => acc
-  | i + 1, acc =>
-    if i < d then acc
-    else
-      let parent := if h : i < nLevels then smtHashLR H2 (newKeyBits[i]'h) acc 0 else acc
-      smtPushDownUp H2 newKeyBits d i parent
-
-/-- Hash of the pushed-down two-leaf subtree rooted at depth `d` when `oldLeaf` and `newLeaf`
-first diverge at bit position `k ≥ d`. -/
-def smtPushDown (H2 : F p → F p → F p) {nLevels : ℕ}
-    (newKeyBits : Vector (F p) nLevels) (d k : ℕ) (oldLeaf newLeaf : F p) : F p :=
-  let base := if h : k < nLevels then smtHashLR H2 (newKeyBits[k]'h) newLeaf oldLeaf else 0
-  smtPushDownUp H2 newKeyBits d k base
-
-/-- First `nLevels` bits of the canonical `nBits`-bit representation of a field element key. -/
-def smtKeyBits (nLevels nBits : ℕ) (h : nLevels ≤ nBits) (x : F p) : Vector (F p) nLevels :=
-  Vector.ofFn fun (i : Fin nLevels) => (fieldToBits nBits x)[i.val]'(by omega)
-
-private lemma fieldToBits_isBool_smt {n : ℕ} (x : F p) :
-    ∀ i (_ : i < n), IsBool (fieldToBits n x)[i] := by
-  intro i hi
-  rw [getElem_fieldToBits]
-  rcases Nat.mod_two_eq_zero_or_one (x.val >>> i) with h | h <;> simp [IsBool, h]
-
-lemma smtKeyBits_isBool (nLevels nBits : ℕ) (h : nLevels ≤ nBits) (x : F p) :
-    ∀ i (_ : i < nLevels), IsBool (smtKeyBits nLevels nBits h x)[i] := by
-  intro i hi
-  simp only [smtKeyBits, Vector.getElem_ofFn]
-  exact fieldToBits_isBool_smt x i (by omega)
 
 /-! ## SMT Hash Primitives (`SMTHash1`, `SMTHash2` — Poseidon & MiMC7) -/
 
@@ -1995,27 +1869,11 @@ def main (hash : SMTHashPair p) (nLevels nBits : ℕ)
 def Assumptions {nLevels : ℕ} (input : Inputs nLevels (F p)) : Prop :=
   IsBool input.enabled ∧ IsBool input.isOld0 ∧ IsBool input.fnc
 
-/-- High-level semantic Sparse Merkle Tree verification contract:
-when `enabled = 1`, the deepest sibling is `0` and, letting `d = smtInsLevel siblings` and
-`keyBits` be the first `nLevels` bits of `key`:
-- if `fnc = 0` (inclusion): `isOld0 = 0` and `root = smtRootFrom H2 keyBits siblings d (H1 key value)`;
-- if `fnc = 1` and `isOld0 = 1` (empty-leaf non-inclusion):
-  `root = smtRootFrom H2 keyBits siblings d 0`;
-- if `fnc = 1` and `isOld0 = 0` (occupied-leaf non-inclusion):
-  `key ≠ oldKey` and `root = smtRootFrom H2 keyBits siblings d (H1 oldKey oldValue)`. -/
+/-- High-level semantic Sparse Merkle Tree verification contract (`Specs.SMT.verifySpec`). -/
 def Spec (H1 H2 : F p → F p → F p) {nLevels nBits : ℕ} (hn2 : 2 ≤ nLevels) (hlev : nLevels ≤ nBits)
     (input : Inputs nLevels (F p)) : Prop :=
-  input.enabled = 1 →
-    let d := smtInsLevel input.siblings
-    let keyBits := smtKeyBits nLevels nBits hlev input.key
-    input.siblings[nLevels - 1]'(by omega) = 0 ∧
-    (input.fnc = 0 → input.isOld0 = 0 ∧
-      input.root = smtRootFrom H2 keyBits input.siblings d (H1 input.key input.value)) ∧
-    (input.fnc = 1 → input.isOld0 = 1 →
-      input.root = smtRootFrom H2 keyBits input.siblings d 0) ∧
-    (input.fnc = 1 → input.isOld0 = 0 →
-      input.key ≠ input.oldKey ∧
-      input.root = smtRootFrom H2 keyBits input.siblings d (H1 input.oldKey input.oldValue))
+  Specs.SMT.verifySpec H1 H2 hn2 hlev input.enabled input.root input.siblings
+    input.oldKey input.oldValue input.isOld0 input.key input.value input.fnc
 
 instance elaborated (hash : SMTHashPair p) (nLevels nBits : ℕ)
     (hn2 : 2 ≤ nLevels) (hlev : nLevels ≤ nBits) (hp_lt : p < 2 ^ nBits)
@@ -2180,7 +2038,7 @@ theorem soundness (hash : SMTHashPair p) (nLevels nBits : ℕ)
     FormalAssertion.Soundness (F p)
       (main hash nLevels nBits hn2 hlev hp_lt hp_sum)
       Assumptions (Spec hash.h1 hash.h2 hn2 hlev) := by
-  circuit_proof_start [SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
+  circuit_proof_start [Specs.SMT.verifySpec, SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
     SMTLevIns.circuit, SMTLevIns.Assumptions, SMTLevIns.Spec,
     SMTVerifierSMChain.circuit, SMTVerifierSMChain.Spec, SMTVerifierSMChain.outFn,
     SMTVerifierLevelLoop.circuit, SMTVerifierLevelLoop.Assumptions,
@@ -2249,7 +2107,7 @@ theorem completeness (hash : SMTHashPair p) (nLevels nBits : ℕ)
     FormalAssertion.Completeness (F p)
       (main hash nLevels nBits hn2 hlev hp_lt hp_sum)
       Assumptions (Spec hash.h1 hash.h2 hn2 hlev) := by
-  circuit_proof_start [SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
+  circuit_proof_start [Specs.SMT.verifySpec, SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
     SMTLevIns.circuit, SMTLevIns.Assumptions, SMTLevIns.ProverAssumptions, SMTLevIns.Spec,
     SMTVerifierSMChain.circuit, SMTVerifierSMChain.Spec, SMTVerifierSMChain.outFn,
     SMTVerifierLevelLoop.circuit, SMTVerifierLevelLoop.Assumptions,

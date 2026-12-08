@@ -19,6 +19,7 @@ prime field `F p`) and tree depth `2 ≤ nLevels ≤ nBits`.
 
 open Clean
 open IsBool
+open Specs.SMT
 
 namespace Circomlib
 
@@ -809,49 +810,12 @@ def main (hash : SMTHashPair p) (nLevels nBits : ℕ)
 def Assumptions {nLevels : ℕ} (input : Inputs nLevels (F p)) : Prop :=
   IsBool input.isOld0 ∧ IsBool input.fnc[0] ∧ IsBool input.fnc[1]
 
-/-- High-level semantic Sparse Merkle Tree state-transition contract for `SMTProcessor`:
-- `NOP` `(0, 0)`: `newRoot = oldRoot`.
-- `UPDATE` `(0, 1)`: deepest sibling is `0`, `oldKey = newKey`, `oldRoot` commits to
-  `(oldKey, oldValue)` at `d = smtInsLevel siblings`, and `newRoot` commits to `(newKey, newValue)`.
-- `INSERT` `(1, 0)`: deepest sibling is `0`; if `isOld0 = 1`, replaces empty leaf `0` at `d` with
-  `H1(newKey, newValue)`; if `isOld0 = 0`, pushes `(oldKey, oldValue)` and `(newKey, newValue)`
-  down to their first differing bit `k ≥ d` (`smtFirstDiffFrom oldBits newBits d = some k`) and
-  replaces `H1(oldKey, oldValue)` at `d` with `smtPushDown H2 newBits d k old1leaf new1leaf`.
-- `DELETE` `(1, 1)`: exact inverse of `INSERT` (swaps `oldRoot` and `newRoot`). -/
+/-- High-level semantic Sparse Merkle Tree state-transition contract (`Specs.SMT.processSpec`). -/
 def Spec (H1 H2 : F p → F p → F p) {nLevels nBits : ℕ}
     (hn2 : 2 ≤ nLevels) (hlev : nLevels ≤ nBits)
     (input : Inputs nLevels (F p)) (newRoot : F p) : Prop :=
-  let d := smtInsLevel input.siblings
-  let oldBits := smtKeyBits nLevels nBits hlev input.oldKey
-  let newBits := smtKeyBits nLevels nBits hlev input.newKey
-  let old1leaf := H1 input.oldKey input.oldValue
-  let new1leaf := H1 input.newKey input.newValue
-  (input.fnc[0] = 0 ∧ input.fnc[1] = 0 → newRoot = input.oldRoot) ∧
-  (input.fnc[0] = 0 ∧ input.fnc[1] = 1 →
-    input.siblings[nLevels - 1]'(by omega) = 0 ∧
-    input.oldKey = input.newKey ∧
-    input.oldRoot = smtRootFrom H2 newBits input.siblings d old1leaf ∧
-    newRoot = smtRootFrom H2 newBits input.siblings d new1leaf) ∧
-  (input.fnc[0] = 1 ∧ input.fnc[1] = 0 →
-    input.siblings[nLevels - 1]'(by omega) = 0 ∧
-    (input.isOld0 = 1 →
-      input.oldRoot = smtRootFrom H2 newBits input.siblings d 0 ∧
-      newRoot = smtRootFrom H2 newBits input.siblings d new1leaf) ∧
-    (input.isOld0 = 0 →
-      ∃ k, smtFirstDiffFrom oldBits newBits d = some k ∧
-        input.oldRoot = smtRootFrom H2 newBits input.siblings d old1leaf ∧
-        newRoot = smtRootFrom H2 newBits input.siblings d
-          (smtPushDown H2 newBits d k old1leaf new1leaf))) ∧
-  (input.fnc[0] = 1 ∧ input.fnc[1] = 1 →
-    input.siblings[nLevels - 1]'(by omega) = 0 ∧
-    (input.isOld0 = 1 →
-      input.oldRoot = smtRootFrom H2 newBits input.siblings d new1leaf ∧
-      newRoot = smtRootFrom H2 newBits input.siblings d 0) ∧
-    (input.isOld0 = 0 →
-      ∃ k, smtFirstDiffFrom oldBits newBits d = some k ∧
-        input.oldRoot = smtRootFrom H2 newBits input.siblings d
-          (smtPushDown H2 newBits d k old1leaf new1leaf) ∧
-        newRoot = smtRootFrom H2 newBits input.siblings d old1leaf))
+  Specs.SMT.processSpec H1 H2 hn2 hlev input.oldRoot input.siblings
+    input.oldKey input.oldValue input.isOld0 input.newKey input.newValue input.fnc newRoot
 
 def ProverAssumptions (H1 H2 : F p → F p → F p) {nLevels nBits : ℕ}
     (hn2 : 2 ≤ nLevels) (hlev : nLevels ≤ nBits)
@@ -864,52 +828,6 @@ instance elaborated (hash : SMTHashPair p) (nLevels nBits : ℕ)
     ElaboratedCircuit (F p) (Inputs nLevels) field
       (main hash nLevels nBits hn2 hlev hp_lt hp_sum) := by
   elaborate_circuit
-
-/- Characterization of `smtFirstDiffFrom`: `some k` means `d ≤ k < nLevels`, equal on `[d, k)`,
-and different at `k`; `none` means equal on `[d, nLevels)`. -/
-omit [Fact (Nat.Prime p)] [Fact (p > 2)] in
-private lemma smtFirstDiffFrom_spec {nLevels : ℕ}
-    (oldBits newBits : Vector (F p) nLevels) :
-    ∀ s,
-      (∀ k, smtFirstDiffFrom oldBits newBits s = some k →
-        ∃ (hk : k < nLevels), s ≤ k ∧
-          (∀ j (hj : j < nLevels), s ≤ j → j < k → oldBits[j]'hj = newBits[j]'hj) ∧
-          oldBits[k]'hk ≠ newBits[k]'hk) ∧
-      (smtFirstDiffFrom oldBits newBits s = none →
-        ∀ j (hj : j < nLevels), s ≤ j → oldBits[j]'hj = newBits[j]'hj) := by
-  intro s
-  induction hrem : nLevels - s generalizing s with
-  | zero =>
-    have hge : nLevels ≤ s := by omega
-    have hnone : smtFirstDiffFrom oldBits newBits s = none := by
-      rw [smtFirstDiffFrom]; simp [show ¬ s < nLevels by omega]
-    exact ⟨fun _ h => (by rw [hnone] at h; exact nomatch h),
-      fun _ j hj hle => absurd hj (by omega)⟩
-  | succ r ih =>
-    have hs : s < nLevels := by omega
-    by_cases hne : oldBits[s]'hs ≠ newBits[s]'hs
-    · have hsome : smtFirstDiffFrom oldBits newBits s = some s := by
-        rw [smtFirstDiffFrom]; simp [hs, hne]
-      refine ⟨fun k hk => ?_, fun h => (by rw [hsome] at h; exact nomatch h)⟩
-      rw [hsome] at hk
-      injection hk with hk; subst hk
-      exact ⟨hs, Nat.le_refl _, fun _ _ hle hlt => absurd hlt (by omega), hne⟩
-    · push Not at hne
-      have hstep : smtFirstDiffFrom oldBits newBits s = smtFirstDiffFrom oldBits newBits (s + 1) := by
-        rw [smtFirstDiffFrom]; simp [hs, hne]
-      obtain ⟨ihSome, ihNone⟩ := ih (s + 1) (by omega)
-      refine ⟨fun k hk => ?_, fun h => ?_⟩
-      · rw [hstep] at hk
-        obtain ⟨hk_lt, hle, heq, hdiff⟩ := ihSome k hk
-        refine ⟨hk_lt, by omega, fun j hj hle' hlt' => ?_, hdiff⟩
-        by_cases hjs : j = s
-        · subst hjs; exact hne
-        · exact heq j hj (by omega) hlt'
-      · rw [hstep] at h
-        intro j hj hle
-        by_cases hjs : j = s
-        · subst hjs; exact hne
-        · exact ihNone h j hj (by omega)
 
 /- Pure algebraic characterization of `SMTProcessorSMChain` given `enabled = 0`. -/
 omit [Fact (p > 2)] in
@@ -1576,6 +1494,7 @@ private lemma proc_complete_core (H1 H2 : F p → F p → F p) {nLevels nBits : 
     ((if inp.fnc[0] = 0 ∧ inp.fnc[1] = 1 ∧ inp.oldKey ≠ inp.newKey then (1 : F p) else 0) = 0) := by
   subst hLast hRoots
   obtain ⟨⟨hi0_b, hf0_b, hf1_b⟩, ⟨_nr, hSpec⟩⟩ := hPA
+  unfold Spec Specs.SMT.processSpec at hSpec
   set d := smtInsLevel inp.siblings
   have hd_lt : d < nLevels := smtInsLevel_lt (by omega : 1 ≤ nLevels) inp.siblings
   have hpref_eq (v : Vector (F p) nLevels) :
@@ -1732,7 +1651,7 @@ theorem soundness (hash : SMTHashPair p) (nLevels nBits : ℕ)
       (main hash nLevels nBits hn2 hlev hp_lt hp_sum)
       (fun inp _ => Assumptions inp)
       (fun inp out _ => Spec hash.h1 hash.h2 hn2 hlev inp out) := by
-  circuit_proof_start [SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
+  circuit_proof_start [Specs.SMT.processSpec, SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
     SMTLevIns.circuit, SMTLevIns.Assumptions, SMTLevIns.Spec,
     XorVec.circuit, XorVec.Assumptions, XorVec.Spec, XorVec.outFn,
     SMTProcessorSMChain.circuit, SMTProcessorSMChain.Spec, SMTProcessorSMChain.outFn,
@@ -1795,7 +1714,7 @@ theorem completeness (hash : SMTHashPair p) (nLevels nBits : ℕ)
       (main hash nLevels nBits hn2 hlev hp_lt hp_sum)
       (fun inp _ _ => ProverAssumptions hash.h1 hash.h2 hn2 hlev inp)
       (fun _ _ _ => True) := by
-  circuit_proof_start [SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
+  circuit_proof_start [Specs.SMT.processSpec, SMTLeafAndKeys.circuit, SMTLeafAndKeys.Spec, SMTLeafAndKeys.outFn,
     SMTLevIns.circuit, SMTLevIns.Assumptions, SMTLevIns.ProverAssumptions, SMTLevIns.Spec,
     XorVec.circuit, XorVec.Assumptions, XorVec.Spec, XorVec.outFn,
     SMTProcessorSMChain.circuit, SMTProcessorSMChain.Spec, SMTProcessorSMChain.outFn,
