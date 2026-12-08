@@ -36,6 +36,8 @@ public import Clean.Circomlib.Pedersen
 public import Clean.Circomlib.PointBits
 public import Clean.Circomlib.Rotate
 public import Clean.Circomlib.Sign
+public import Clean.Circomlib.SMT
+public import Clean.Circomlib.SMTProcessor
 public import Clean.Circomlib.Switcher
 public import Clean.Circomlib.Sha256.Primitives
 public import Clean.Circomlib.Sha256.Compression
