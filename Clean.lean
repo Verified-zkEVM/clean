@@ -9,6 +9,7 @@ public import Clean.Utils.BinaryField
 public import Clean.Utils.PairingPrimes
 public import Clean.Utils.SourceSinkPath
 public import Clean.Utils.OfflineMemory
+public import Clean.Specs.MiMC
 public import Clean.Specs.TwistedEdwards
 public import Clean.Specs.TwistedEdwardsOrder
 public import Clean.Circomlib.AliasCheck

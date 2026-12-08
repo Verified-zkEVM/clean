@@ -1075,14 +1075,14 @@ theorem soundness (hp : 2 ^ 35 < p) :
     intro j
     rw [Fin.getElem_fin, ← eval_stateWords_getElem]
     fin_cases j
-    · simpa [finalWordsExpr, circuit_norm] using hf0'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf1'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf2'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf3'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf4'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf5'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf6'.1
-    · simpa [finalWordsExpr, circuit_norm] using hf7'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf0'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf1'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf2'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf3'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf4'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf5'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf6'.1
+    · simp [finalWordsExpr, circuit_norm]; exact hf7'.1
   rw [eval_packWordsBE]
   refine ⟨allBool_packWordsBE hf_all, ?_⟩
   rw [unpackWordsBE_packWordsBE]
@@ -1094,14 +1094,14 @@ theorem soundness (hp : 2 ^ 35 < p) :
   rw [← eval_stateWords_getElem]
   rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7) with
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · simpa [finalWordsExpr, circuit_norm] using hf0'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf1'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf2'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf3'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf4'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf5'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf6'.2
-  · simpa [finalWordsExpr, circuit_norm] using hf7'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf0'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf1'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf2'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf3'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf4'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf5'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf6'.2
+  · simp [finalWordsExpr, circuit_norm]; exact hf7'.2
 
 omit [Fact (p > 2)] in
 theorem completeness (hp : 2 ^ 35 < p) :
@@ -1158,14 +1158,14 @@ lemma eval_packWordsBE_8_congr {env env' : ProverEnvironment (F p)}
     h | h | h | h | h | h | h | h <;>
     simp only [h, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
       List.getElem_cons_succ]
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h0
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h1
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h2
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h3
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h4
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h5
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h6
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[31 - i % 32]'(by omega)) h7
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h0; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h1; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h2; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h3; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h4; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h5; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h6; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[31 - i % 32]'(by omega)) h7; simp only [eval_fields, Vector.getElem_map] at this; exact this
 
 omit [Fact (p > 2)] in
 @[computable_witnesses_law]

@@ -106,7 +106,8 @@ lemma CurveParams.edId_onCurve (c : CurveParams F) : c.onCurve edId := by
 
 lemma CurveParams.edNeg_onCurve (c : CurveParams F) {P : F × F} (hP : c.onCurve P) :
     c.onCurve (edNeg P) := by
-  simpa [onCurve, edNeg] using hP
+  simp [onCurve, edNeg] at hP ⊢
+  exact hP
 
 lemma CurveParams.edAdd_comm (c : CurveParams F) (P Q : F × F) :
     c.edAdd P Q = c.edAdd Q P := by
@@ -813,7 +814,8 @@ private lemma CompleteCurveParams.toWeierstrass_edAdd [DecidableEq F] (c : Compl
             simp only [edNeg, CurveParams.edAdd]
             have hQn : c.onCurve (x, -y) := by
               have := c.edAdd_onCurve h0 (c.edNeg_onCurve hP)
-              simpa [c.edAdd_zero_neg_one, edNeg] using this
+              simp only [c.edAdd_zero_neg_one, edNeg, neg_neg] at this
+              exact this
             let ⟨_, hm⟩ := c.edAdd_denoms_ne_zero hP hQn
             have hcurve : c.a * x ^ 2 + y ^ 2 = 1 + c.d * x ^ 2 * y ^ 2 := hP
             apply Prod.ext
@@ -1020,12 +1022,14 @@ lemma not_isSquare_of_euler {p : ℕ} [Fact p.Prime] (d : F p) (hd : d ≠ 0)
     rw [← sq, ← pow_mul, hmul]
   have hfermat : r ^ (p - 1) = 1 := by
     have hcard : Fintype.card (F p) = p := ZMod.card p
-    simpa [hcard] using FiniteField.pow_card_sub_one_eq_one r hr
+    have hpow := FiniteField.pow_card_sub_one_eq_one r hr
+    rw [hcard] at hpow
+    exact hpow
   rw [hfermat, ← hr_eq, heuler] at h1
   have h2zero : (2 : F p) = 0 := by linear_combination -h1
   have h2ne : (2 : F p) ≠ 0 := by
     intro h
-    have hdvd : p ∣ 2 := (ZMod.natCast_eq_zero_iff 2 p).mp (by simpa using h)
+    have hdvd : p ∣ 2 := (ZMod.natCast_eq_zero_iff 2 p).mp (by norm_cast)
     have := Nat.le_of_dvd (by decide) hdvd
     omega
   exact h2ne h2zero

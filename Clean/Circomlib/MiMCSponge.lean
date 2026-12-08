@@ -141,17 +141,20 @@ theorem soundness {nRounds : ℕ} [NeZero nRounds] (c : Vector (F p) nRounds) :
         cases m with
         | zero =>
           simp only [envState, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, zero_mul, Nat.add_zero]
-          simpa [circuit_norm] using h0
+          simp [circuit_norm] at h0 ⊢
+          exact h0
         | succ m' =>
           have hs := hSucc m' hm_lt
           simp only [envState, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel] at hs ⊢
-          simpa [circuit_norm] using hs
+          simp [circuit_norm] at hs ⊢
+          exact hs
       rw [hstep, ih', Fin.foldl_succ_last]
       simp only [Fin.val_castSucc, Fin.val_last, Bool.or_eq_true, beq_iff_eq]
       split_ifs <;> first | omega | rfl
   have hfinal := h_inv nRounds (le_refl _)
   simp only [envState, NeZero.ne nRounds, ↓reduceIte] at hfinal
-  simpa [Specs.MiMC.mimcFeistel, circuit_norm] using hfinal
+  simp [Specs.MiMC.mimcFeistel, circuit_norm] at hfinal ⊢
+  exact hfinal
 
 theorem completeness {nRounds : ℕ} [NeZero nRounds] (c : Vector (F p) nRounds) :
     Completeness (F p) (main c) (fun _ => True) := by
@@ -281,12 +284,6 @@ theorem soundness {nInputs nRounds : ℕ} [NeZero nInputs] [NeZero nRounds]
     if m = 0 then (0, 0)
     else (env.get (i₀ + (m - 1) * (nRounds * 4) + (nRounds - 1) * 4 + 2),
           env.get (i₀ + (m - 1) * (nRounds * 4) + (nRounds - 1) * 4 + 3))
-  have h_in_eval : ∀ (m : ℕ) (hm : m < nInputs),
-      input_var_ins[m].eval env = input_ins[m] := by
-    intro m hm
-    have h := congrArg (fun v => v[m]'hm) h_input.1
-    simp only [eval_fields, Vector.getElem_map] at h
-    exact h
   have h_inv : ∀ (m : ℕ) (_hm : m ≤ nInputs),
       envState m =
         Fin.foldl m (fun (l, r) (i : Fin m) =>
@@ -305,16 +302,19 @@ theorem soundness {nInputs nRounds : ℕ} [NeZero nInputs] [NeZero nRounds]
         cases m with
         | zero =>
           simp only [envState, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, zero_mul, Nat.add_zero]
-          simpa [h_in_eval 0 hm_lt, circuit_norm] using h0
+          simp [circuit_norm] at h0 ⊢
+          exact h0
         | succ m' =>
           have hs := hSucc m' hm_lt
           simp only [envState, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel] at hs ⊢
-          simpa [h_in_eval (m' + 1) hm_lt, circuit_norm] using hs
+          simp [circuit_norm] at hs ⊢
+          exact hs
       rw [hstep, ih', Fin.foldl_succ_last]
       simp only [Fin.val_castSucc, Fin.val_last]
   have hfinal := h_inv nInputs (le_refl _)
   simp only [envState, NeZero.ne nInputs, ↓reduceIte] at hfinal
-  simpa [Specs.MiMC.mimcSpongeAbsorb, circuit_norm] using hfinal
+  simp [Specs.MiMC.mimcSpongeAbsorb, circuit_norm] at hfinal ⊢
+  exact hfinal
 
 theorem completeness {nInputs nRounds : ℕ} [NeZero nInputs] [NeZero nRounds]
     (c : Vector (F p) nRounds) :
@@ -567,7 +567,8 @@ def circuitWithLayout {nRounds : ℕ} [NeZero nRounds] (c : Vector (F p) nRounds
           · intro h_in
             apply FormalCircuit.toSubcircuit_computableWitnesses (MiMCFeistel.circuit c) rfl
             intro _
-            simpa [circuit_norm] using h_in
+            simp [circuit_norm] at h_in ⊢
+            exact h_in
           · intro h_in
             apply FormalCircuit.toSubcircuit_computableWitnesses restCircuit rfl
             intro h_agrees
@@ -577,7 +578,8 @@ def circuitWithLayout {nRounds : ℕ} [NeZero nRounds] (c : Vector (F p) nRounds
             have hR : env.get (n + (nRounds - 1) * 4 + 3) =
                 env'.get (n + (nRounds - 1) * 4 + 3) :=
               h_agrees.1 _ (by have := Nat.sub_one_mul nRounds 4; omega)
-            simpa [circuit_norm, h_in.2.2] using ⟨hL, hR⟩
+            simp [circuit_norm, h_in.2.2]
+            exact ⟨hL, hR⟩
         · intro h_in h_agrees
           dsimp only
           rw [elabInst.output_eq]
@@ -701,7 +703,8 @@ def circuit {nInputs nRounds nOutputs : ℕ} [NeZero nInputs] [NeZero nRounds]
       · intro h_in
         apply FormalCircuit.toSubcircuit_computableWitnesses (Absorb.circuit c) rfl
         intro _
-        simpa [circuit_norm] using h_in
+        simp [circuit_norm] at h_in ⊢
+        exact h_in
       · intro h_in
         apply FormalCircuit.toSubcircuit_computableWitnesses (Squeeze.circuit c nOutputs) rfl
         intro h_agrees
@@ -711,7 +714,8 @@ def circuit {nInputs nRounds nOutputs : ℕ} [NeZero nInputs] [NeZero nRounds]
         have hR : env.get (n + (nInputs - 1) * (nRounds * 4) + (nRounds - 1) * 4 + 3) =
             env'.get (n + (nInputs - 1) * (nRounds * 4) + (nRounds - 1) * 4 + 3) :=
           h_agrees.1 _ (by omega)
-        simpa [circuit_norm, h_in.2] using ⟨hL, hR⟩
+        simp [circuit_norm, h_in.2]
+        exact ⟨hL, hR⟩
     · intro _ h_agrees
       simp only [main, circuit_norm, Absorb.circuit, Squeeze.circuit_localLength,
         Squeeze.circuit_output, Squeeze.squeezeOut] at h_agrees ⊢

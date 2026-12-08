@@ -1745,8 +1745,8 @@ def circuitRaw (c : CompleteCurveParams (F p)) (n : ℕ)
         rw [hsub]⟩
 
 /-- General Twisted Edwards Pedersen hash circuit (`Pedersen(n)` in `pedersen.circom`),
-parameterized over the curve `c`, message bit-length `n`, and segment generator table `bases`. -/
-def circuit (c : CompleteCurveParams (F p)) (n : ℕ)
+parameterized over the curve `c`, non-zero message bit-length `n ≥ 1`, and segment generator table `bases`. -/
+def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (_hn : 1 ≤ n)
     (bases : Vector (F p × F p) (pedersenNSegments n)) :
     FormalCircuit (F p) (fields n) fieldPair :=
   let b := circuitRaw c n bases
@@ -1815,16 +1815,16 @@ lemma basesBN254_onCurve (i : ℕ) (hi : i < 10) : babyJubjub.onCurve basesBN254
     fin_cases j <;> (simp only [CurveParams.onCurve, babyJubjub, basesBN254Fn]; decide)
   exact h ⟨i, hi⟩
 
-/-- BN254 BabyJubjub Pedersen hash circuit (`Pedersen(n)` for `n ≤ 2000`, using circomlib's `BASE`). -/
-def circuitBN254 (n : ℕ) (hn : n ≤ 2000) : FormalCircuit (F pBN254) (fields n) fieldPair :=
+/-- BN254 BabyJubjub Pedersen hash circuit (`Pedersen(n)` for `1 ≤ n ≤ 2000`, using circomlib's `BASE`). -/
+def circuitBN254 (n : ℕ) (hn1 : 1 ≤ n) (hn : n ≤ 2000) : FormalCircuit (F pBN254) (fields n) fieldPair :=
   have hseg : pedersenNSegments n ≤ 10 := by unfold pedersenNSegments; omega
-  circuit babyJubjub n (Vector.ofFn fun (i : Fin (pedersenNSegments n)) => basesBN254[i.val]'(by omega))
+  circuit babyJubjub n hn1 (Vector.ofFn fun (i : Fin (pedersenNSegments n)) => basesBN254[i.val]'(by omega))
 
-/-- BLS12-381 Jubjub Pedersen hash circuit (`Pedersen(n)` for any Jubjub generator table `bases`). -/
-def circuitBLS12_381 (n : ℕ)
+/-- BLS12-381 Jubjub Pedersen hash circuit (`Pedersen(n)` for `1 ≤ n` and any Jubjub generator table `bases`). -/
+def circuitBLS12_381 (n : ℕ) (hn1 : 1 ≤ n)
     (bases : Vector (F pBLS12_381 × F pBLS12_381) (pedersenNSegments n)) :
     FormalCircuit (F pBLS12_381) (fields n) fieldPair :=
-  circuit jubjub n bases
+  circuit jubjub n hn1 bases
 
 end Pedersen
 

@@ -161,7 +161,8 @@ def circuit (n r : ℕ) : FormalCircuit (F p) (fields n) (fields n) where
       rw [hi_eq]
       split_ifs with h
       · have h_in := congrArg (fun v => v[i + r]'h) h_input
-        simpa [circuit_norm] using h_in
+        simp [circuit_norm] at h_in ⊢
+        exact h_in
       · rfl
     have hall : AllBool (Vector.mapRange n fun i => env.get (i₀ + i)) := by
       intro i hi

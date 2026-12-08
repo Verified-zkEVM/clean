@@ -351,7 +351,8 @@ theorem completeness (c : CurveParams (F p)) (nBits : ℕ) (hn : 0 < nBits) (hn2
       intro i hi
       have hbi := congrArg (fun v => v[i]'(by omega)) hEnc
       simp only [Vector.getElem_ofFn, hi, ↓reduceDIte] at hbi
-      simpa [Vector.getElem_ofFn] using hbi
+      simp only [Vector.getElem_ofFn] at hbi ⊢
+      exact hbi
     rw [hy_bits, fromBits_fieldToBits_val hp_lt]
     exact ZMod.val_lt _
   have hY_spec := hY hYBool

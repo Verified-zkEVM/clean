@@ -134,17 +134,20 @@ theorem soundness {nRounds : ℕ} [NeZero nRounds] (c : Vector (F p) nRounds) :
         cases m with
         | zero =>
           simp only [envState, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, zero_mul, Nat.add_zero]
-          simpa [circuit_norm] using h0
+          simp [circuit_norm] at h0 ⊢
+          exact h0
         | succ m' =>
           have hs := hSucc m' hm_lt
           simp only [envState, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel] at hs ⊢
-          simpa [circuit_norm] using hs
+          simp [circuit_norm] at hs ⊢
+          exact hs
       rw [hstep, ih', Fin.foldl_succ_last]
       simp only [Fin.val_castSucc, Fin.val_last, beq_iff_eq]
       split_ifs <;> first | omega | rfl
   have hfinal := h_inv nRounds (le_refl _)
   simp only [lt_self_iff_false, ↓reduceIte, envState, NeZero.ne nRounds] at hfinal
-  simpa [Specs.MiMC.mimc7, circuit_norm] using hfinal
+  simp [Specs.MiMC.mimc7, circuit_norm] at hfinal ⊢
+  exact hfinal
 
 theorem completeness {nRounds : ℕ} [NeZero nRounds] (c : Vector (F p) nRounds) :
     Completeness (F p) (main c) (fun _ => True) := by
@@ -260,12 +263,6 @@ theorem soundness {nInputs nRounds : ℕ} [NeZero nInputs] [NeZero nRounds]
   let envR : ℕ → F p := fun m =>
     if m = 0 then input_k
     else env.get (i₀ + (m - 1) * (nRounds * 4 + 1) + nRounds * 4)
-  have h_in_eval : ∀ (m : ℕ) (hm : m < nInputs),
-      input_var_ins[m].eval env = input_ins[m] := by
-    intro m hm
-    have h := congrArg (fun v => v[m]'hm) h_input.1
-    simp only [eval_fields, Vector.getElem_map] at h
-    exact h
   have h_inv : ∀ (m : ℕ) (_hm : m ≤ nInputs),
       envR m =
         Fin.foldl m (fun r (i : Fin m) =>
@@ -282,16 +279,18 @@ theorem soundness {nInputs nRounds : ℕ} [NeZero nInputs] [NeZero nRounds]
         cases m with
         | zero =>
           simp only [envR, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, zero_mul, Nat.add_zero]
-          simpa [h_in_eval 0 hm_lt, circuit_norm] using h0
+          simp [circuit_norm] at h0 ⊢
+          exact h0
         | succ m' =>
           have hs := hSucc m' hm_lt
           simp only [envR, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel] at hs ⊢
-          simpa [h_in_eval (m' + 1) hm_lt, circuit_norm] using hs
+          exact hs
       rw [hstep, ih', Fin.foldl_succ_last]
       simp only [Fin.val_castSucc, Fin.val_last]
   have hfinal := h_inv nInputs (le_refl _)
   simp only [envR, NeZero.ne nInputs, ↓reduceIte] at hfinal
-  simpa [Specs.MiMC.multiMiMC7, circuit_norm] using hfinal
+  simp [Specs.MiMC.multiMiMC7, circuit_norm] at hfinal ⊢
+  exact hfinal
 
 theorem completeness {nInputs nRounds : ℕ} [NeZero nInputs] [NeZero nRounds]
     (c : Vector (F p) nRounds) :

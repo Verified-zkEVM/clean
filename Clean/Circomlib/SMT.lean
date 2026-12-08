@@ -168,11 +168,11 @@ lemma smtKeyBits_isBool (nLevels nBits : ℕ) (h : nLevels ≤ nBits) (x : F p) 
 so wrapper circuits never unfold `Poseidon`'s internal phase structure. -/
 def poseidonNorm {t : ℕ} (params : Specs.PoseidonOptimized.Params p t)
     (len outIdx : ℕ)
-    (hlen : ∀ inp, (Circomlib.Poseidon.circuit params).elaborated.localLength inp = len)
-    (hout : ∀ inp i₀, (Circomlib.Poseidon.circuit params).elaborated.output inp i₀ =
+    (hlen : ∀ inp, (Poseidon.circuit params).elaborated.localLength inp = len)
+    (hout : ∀ inp i₀, (Poseidon.circuit params).elaborated.output inp i₀ =
       var { index := i₀ + outIdx }) :
     FormalCircuit (F p) (fields (t - 1)) field :=
-  let fc := Circomlib.Poseidon.circuit params
+  let fc := Poseidon.circuit params
   let elab' : ElaboratedCircuit (F p) (fields (t - 1)) field fc.main :=
     fc.elaborated.withData {
       localLength := fun _ => len
@@ -689,7 +689,7 @@ def bundle : NormCircuit p (fields 0) (fields 0) (fun _ => True) (Spec 0) 0 (out
     elaborated := elaborated
     Spec := Spec 0
     soundness := by
-      circuit_proof_start [Spec]
+      circuit_proof_start
       intro i hi; exact absurd hi (Nat.not_lt_zero _)
     completeness := by circuit_proof_start
     computableWitnesses := by computable_witnesses [outFn]
@@ -884,7 +884,7 @@ def bundle : NormCircuit p (Inputs 0) (Outputs 0) (fun _ => True) (Spec 0) 0 (ou
     elaborated := elaborated
     Spec := Spec 0
     soundness := by
-      circuit_proof_start [Spec, outFn, outDoneExpr, scanLevIns, scanDone]
+      circuit_proof_start [outFn, outDoneExpr, scanLevIns, scanDone]
       rfl
     completeness := by circuit_proof_start
     computableWitnesses := by computable_witnesses [outFn, outDoneExpr]
@@ -1414,7 +1414,7 @@ def bundle : NormCircuit p (Inputs 0) (Outputs 0) (fun _ => True) (Spec 0) 0 (ou
     elaborated := elaborated
     Spec := Spec 0
     soundness := by
-      circuit_proof_start [Spec, outFn, lastStateExpr, runStates, runLast]
+      circuit_proof_start [outFn, lastStateExpr, runStates, runLast]
       rfl
     completeness := by circuit_proof_start
     computableWitnesses := by computable_witnesses [outFn, lastStateExpr]

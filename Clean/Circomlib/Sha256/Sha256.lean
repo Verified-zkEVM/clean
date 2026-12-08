@@ -426,7 +426,8 @@ private lemma eval_paddedExpr (nBits : ℕ) (env env' : ProverEnvironment (F p))
   simp only [paddedExpr, eval_fields, Vector.getElem_map, Vector.getElem_mapFinRange]
   split_ifs with h1 _ _
   · have := congrArg (fun v => v[k]'h1) h
-    simpa only [eval_fields, Vector.getElem_map] using this
+    simp only [eval_fields, Vector.getElem_map] at this
+    exact this
   · rfl
   · rfl
   · rfl
@@ -686,14 +687,14 @@ private lemma eval_packWordsLE_8_eq {env env' : ProverEnvironment (F p)}
     h | h | h | h | h | h | h | h <;>
     simp only [h, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
       List.getElem_cons_succ]
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h0
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h1
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h2
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h3
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h4
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h5
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h6
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun w => w[i % 32]'(by omega)) h7
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h0; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h1; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h2; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h3; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h4; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h5; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h6; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun w => w[i % 32]'(by omega)) h7; simp only [eval_fields, Vector.getElem_map] at this; exact this
 
 omit [Fact (p > 2)] in
 @[local computable_witnesses_law]
@@ -706,8 +707,8 @@ private lemma eval_paddedBlock_eq {env env' : ProverEnvironment (F p)}
   apply Vector.ext; intro k hk
   simp only [paddedBlock, eval_fields, Vector.getElem_map, Vector.getElem_mapFinRange]
   split_ifs with h1 h2 _ _
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun v => v[215 - k]'(by omega)) ha
-  · simpa only [eval_fields, Vector.getElem_map] using congrArg (fun v => v[431 - k]'(by omega)) hb
+  · have := congrArg (fun v => v[215 - k]'(by omega)) ha; simp only [eval_fields, Vector.getElem_map] at this; exact this
+  · have := congrArg (fun v => v[431 - k]'(by omega)) hb; simp only [eval_fields, Vector.getElem_map] at this; exact this
   · rfl
   · rfl
   · rfl
@@ -721,7 +722,9 @@ private lemma eval_lowBits216_eq {env env' : ProverEnvironment (F p)}
     eval env'.toEnvironment (lowBits216 dig) := by
   apply Vector.ext; intro k hk
   simp only [lowBits216, eval_fields, Vector.getElem_map, Vector.getElem_mapFinRange]
-  simpa only [eval_fields, Vector.getElem_map] using congrArg (fun v => v[255 - k]'(by omega)) hd
+  have := congrArg (fun v => v[255 - k]'(by omega)) hd
+  simp only [eval_fields, Vector.getElem_map] at this
+  exact this
 
 def ProverAssumptions (input : Inputs (F p)) (_ : ProverData (F p)) (_ : ProverHint (F p)) : Prop :=
   input.a.val < 2 ^ 216 ∧ input.b.val < 2 ^ 216
@@ -1044,7 +1047,8 @@ theorem completeness (hp : 2 ^ 216 < p) :
   intro i hi
   simp only [lowBits216, eval_fields, Vector.getElem_map, Vector.getElem_mapFinRange]
   have := hdig_bool (255 - i) (by omega)
-  simpa only [IsBool, eval_fields, Vector.getElem_map] using this
+  simp only [IsBool, eval_fields, Vector.getElem_map] at this ⊢
+  exact this
 
 def circuit (hp : 2 ^ 216 < p) : GeneralFormalCircuit (F p) Inputs field where
   main := main hp

@@ -138,7 +138,9 @@ def circuit (w : ℕ) (hw : w ≤ p) : GeneralFormalCircuit (F p) field (Outputs
     obtain ⟨h_zero, h_succ, h_bool⟩ := h_holds
     have h_zero' : ∀ i : Fin w, env.get (i₀ + i.val) * (input - (i.val : F p)) = 0 := by
       intro i
-      simpa [circuit_norm, h_input] using h_zero i
+      have hi := h_zero i
+      simp [circuit_norm] at hi ⊢
+      exact hi
     have h_off : ∀ i : Fin w, input ≠ (i.val : F p) → env.get (i₀ + i.val) = 0 := by
       intro i hne
       have hmul := h_zero' i
@@ -190,7 +192,7 @@ def circuit (w : ℕ) (hw : w ≤ p) : GeneralFormalCircuit (F p) field (Outputs
     obtain ⟨h_out, h_succ⟩ := h_env
     have h_out' : ∀ i : Fin w, env.get (i₀ + i.val) = if input = (i.val : F p) then 1 else 0 := by
       intro i
-      simpa [circuit_norm, h_input] using h_out i
+      exact h_out i
     have h_sum_val : (∑ i : Fin w, env.get (i₀ + i.val)) = if input.val < w then 1 else 0 := by
       split_ifs with hlt
       · rw [Finset.sum_eq_single ⟨input.val, hlt⟩]
@@ -291,19 +293,23 @@ def circuit (wIn nIn : ℕ) (hn : nIn ≤ p) :
       · intro h_in
         apply GeneralFormalCircuit.toSubcircuit_computableWitnesses _ rfl
         intro _
-        simpa [circuit_norm] using h_in.2
+        have h2 := h_in.2
+        simp [circuit_norm] at h2 ⊢
+        exact h2
       · intro i h_in
         apply FormalCircuit.toSubcircuit_computableWitnesses _ (by simp [EscalarProduct.circuit, circuit_norm])
         intro h_agrees
         have h_dec_out : ProvableStruct.Clean.eval env.toEnvironment ((Decoder.circuit nIn hn).output input_sel n) =
             ProvableStruct.Clean.eval env'.toEnvironment ((Decoder.circuit nIn hn).output input_sel n) :=
           FormalCircuitBase.eval_output_congr_struct (Decoder.circuit nIn hn).base
-            ⟨fun j hj => h_agrees.1 j (by omega), h_agrees.2⟩ (by simpa [circuit_norm] using h_in.2)
+            ⟨fun j hj => h_agrees.1 j (by omega), h_agrees.2⟩
+            (by have h2 := h_in.2; simp [circuit_norm] at h2 ⊢; exact h2)
         simp only [circuit_norm]
         constructor
         · ext k hk
           have hk_eq := congrArg (fun v => (v[k]'hk)[i.val]'i.isLt) h_in.1
-          simpa [circuit_norm] using hk_eq
+          simp [circuit_norm] at hk_eq ⊢
+          exact hk_eq
         · exact congrArg Decoder.Outputs.out h_dec_out
     · intro _ h_agrees
       simp only [main, Decoder.circuit, EscalarProduct.circuit, circuit_norm] at h_agrees ⊢

@@ -166,7 +166,7 @@ def bundle : NormCircuit p (Inputs 0) (Outputs 0) (fun _ => True) (Spec 0) 0 (ou
     elaborated := elaborated
     Spec := Spec 0
     soundness := by
-      circuit_proof_start [Spec, outFn, lastStateExpr, runStates, runLast]
+      circuit_proof_start [outFn, lastStateExpr, runStates, runLast]
       rfl
     completeness := by circuit_proof_start
     computableWitnesses := by computable_witnesses [outFn, lastStateExpr]
@@ -589,7 +589,7 @@ def bundle : NormCircuit p (Inputs 0) (fields 0) Assumptions (Spec 0) 0 (outFn 0
     Assumptions := Assumptions
     Spec := Spec 0
     soundness := by
-      circuit_proof_start [Spec]
+      circuit_proof_start
       intro i hi; exact absurd hi (Nat.not_lt_zero _)
     completeness := by circuit_proof_start
     computableWitnesses := by computable_witnesses [outFn]

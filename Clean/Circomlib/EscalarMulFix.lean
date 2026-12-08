@@ -1983,12 +1983,16 @@ def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
   EscalarMulFix.circuit c base8 n hn1 hn492 bits
 
 def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+    (_input : F p) : Prop :=
+  EscalarMulFix.ValidBase c n base8
+
+def ProverAssumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (input : F p) : Prop :=
   input.val < 2 ^ n ∧ EscalarMulFix.ValidBase c n base8
 
-def Spec (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+def Spec (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (input : F p) (output : F p × F p) : Prop :=
-  output = c.edSMul base8 input.val
+  input.val < 2 ^ n ∧ output = c.edSMul base8 input.val
 
 instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
@@ -2017,11 +2021,14 @@ private lemma fieldToBits_isBool {n : ℕ} (x : F p) :
 
 theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    Soundness (F p) (main c base8 n hn hn1 hn492) (Assumptions c base8 n) (Spec c base8) := by
+    GeneralFormalCircuit.Soundness (F p) (main c base8 n hn hn1 hn492)
+      (fun input _ => Assumptions c base8 n input)
+      (fun input output _ => Spec c base8 n input output) := by
   circuit_proof_start [Num2Bits.circuit, EscalarMulFix.circuit,
     EscalarMulFix.Assumptions, EscalarMulFix.Spec]
-  obtain ⟨hval, hbase⟩ := h_assumptions
+  have hbase : EscalarMulFix.ValidBase c n base8 := h_assumptions
   obtain ⟨hbits, hmul⟩ := h_holds
+  have hval : input.val < 2 ^ n := hbits.1
   have hbits_eq : (Vector.mapRange n fun i => env.get (i₀ + i)) = fieldToBits n input := hbits.2
   have hbits_bool : ∀ i < n, IsBool (env.get (i₀ + i)) := by
     intro i hi
@@ -2031,12 +2038,13 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     exact fieldToBits_isBool input i hi
   have hmul' := hmul ⟨hbits_bool, hbase⟩
   rw [hbits_eq, fromBits_fieldToBits_val hval] at hmul'
-  exact hmul'
+  exact ⟨hval, hmul'⟩
 
 omit [Fact (p > 2)] in
 theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    Completeness (F p) (main c base8 n hn hn1 hn492) (Assumptions c base8 n) := by
+    GeneralFormalCircuit.Completeness (F p) (main c base8 n hn hn1 hn492)
+      (fun input _ _ => ProverAssumptions c base8 n input) (fun _ _ _ => True) := by
   circuit_proof_start [Num2Bits.circuit, EscalarMulFix.circuit,
     EscalarMulFix.Assumptions, EscalarMulFix.Spec]
   obtain ⟨hval, hbase⟩ := h_assumptions
@@ -2053,11 +2061,12 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : �
 
 def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    FormalCircuit (F p) field fieldPair where
+    GeneralFormalCircuit (F p) field fieldPair where
   main := main c base8 n hn hn1 hn492
   elaborated := elaborated c base8 n hn hn1 hn492
-  Assumptions := Assumptions c base8 n
-  Spec := Spec c base8
+  Assumptions input _ := Assumptions c base8 n input
+  ProverAssumptions input _ _ := ProverAssumptions c base8 n input
+  Spec input output _ := Spec c base8 n input output
   soundness := soundness c base8 n hn hn1 hn492
   completeness := completeness c base8 n hn hn1 hn492
   computableWitnesses := by
@@ -2067,12 +2076,12 @@ def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     computable_witnesses [Num2Bits.circuit, EscalarMulFix.circuit]
 
 /-- BN254 BabyJubjub public-key derivation (`BabyPbk()`, 253-bit scalar × `BASE8`). -/
-def circuitBN254 : FormalCircuit (F pBN254) field fieldPair :=
+def circuitBN254 : GeneralFormalCircuit (F pBN254) field fieldPair :=
   circuit babyJubjub babyJubjubBase8 253
     (inferInstance : Fact (pBN254 > 2 ^ 253)).elim (by decide) (by decide)
 
 /-- BLS12-381 Jubjub public-key derivation (`BabyPbk()`, 254-bit scalar × `jubjubBase8`). -/
-def circuitBLS12_381 : FormalCircuit (F pBLS12_381) field fieldPair :=
+def circuitBLS12_381 : GeneralFormalCircuit (F pBLS12_381) field fieldPair :=
   circuit jubjub jubjubBase8 254
     (inferInstance : Fact (pBLS12_381 > 2 ^ 254)).elim (by decide) (by decide)
 
