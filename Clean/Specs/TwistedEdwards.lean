@@ -2,6 +2,10 @@ module
 
 public import Clean.Utils.Field
 public import Clean.Utils.PairingPrimes
+public import CompElliptic.CoordinateSystem
+public import CompElliptic.ScalarMul
+public import CompElliptic.Fields.Residue
+public import CompElliptic.Fields.Jubjub
 import Mathlib.Tactic.LinearCombination
 import Mathlib.Tactic.FieldSimp
 import Mathlib.FieldTheory.Finite.Basic
@@ -12,12 +16,22 @@ import Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Point
 /-!
 # Twisted Edwards & Montgomery Elliptic Curve Specifications
 
-Pure mathematical specifications for Twisted Edwards curves
-`a * x² + y² = 1 + d * x² * y²` and their birationally equivalent Montgomery curves
-`B * v² = u³ + A * u² + u` (where `A = 2(a + d)/(a - d)` and `B = 4/(a - d)`),
-over arbitrary fields `F`, together with concrete complete-curve instances for:
-- **BN254 BabyJubjub** (`a = 168700`, `d = 168696`, matching `iden3/circomlib`)
-- **BLS12-381 Jubjub** (`a = -1`, `d = -10240/10241`, Zcash Sapling / ZIP 216)
+Computable Twisted Edwards curve specifications built on `CompElliptic` in the same layered
+style as `CompElliptic.CurveForms.ShortWeierstrass`:
+
+1. **Raw computable kernel** on `F × F`: `CurveParams`, `CompleteCurveParams`, `onCurve`, `edId`,
+   `edNeg`, `edAdd`, `edDbl`, `edSMul`, and the birational equivalence with Montgomery curves
+   `B * v² = u³ + A * u² + u` (`A = 2(a + d)/(a - d)`, `B = 4/(a - d)`).
+2. **Transport foundation**: injective group-law embedding `CompleteCurveParams.toWeierstrass`
+   into Mathlib's `WeierstrassCurve.Affine.Point`.
+3. **Rich bundled group & coordinate system**: `TEPoint c` (the Twisted Edwards counterpart to
+   `CompElliptic.CurveForms.ShortWeierstrass.SWPoint`) with computable `AddCommGroup` powered by
+   `CompElliptic.binNsmul` (`O(log n)` scalar multiplication), `DecidableEq`, `Fintype`, and
+   `affineCoordinateSystem c : CompElliptic.CoordinateSystem (F × F)`.
+4. **Concrete complete curves**:
+   - **BN254 BabyJubjub** (`a = 168700`, `d = 168696`, matching `iden3/circomlib`)
+   - **BLS12-381 Jubjub** (`a = -1`, `d = -10240/10241`, Zcash Sapling / ZIP 216, reusing
+     `CompElliptic.Fields.Jubjub.JUBJUB_SCALAR_CARD` and `JUBJUB_SCALAR_is_prime`)
 -/
 
 namespace Specs.TwistedEdwards
@@ -458,7 +472,7 @@ private def CompleteCurveParams.weierstrassCurve (c : CompleteCurveParams F) :
   a₄ := 1 / c.montB ^ 2
   a₆ := 0
 
-private lemma CompleteCurveParams.montB_ne_zero (c : CompleteCurveParams F) :
+lemma CompleteCurveParams.montB_ne_zero (c : CompleteCurveParams F) :
     c.montB ≠ 0 := by
   have h4 : (4 : F) ≠ 0 := by
     rw [show (4 : F) = 2 * 2 by norm_num]
@@ -495,7 +509,7 @@ private lemma CompleteCurveParams.weierstrass_nonsingular_of_onMontgomery
   intro heq
   exact mul_ne_zero c.h2 (div_ne_zero hv hB) (by linear_combination heq)
 
-private lemma CompleteCurveParams.mont_u_add_one_ne_zero (c : CompleteCurveParams F)
+lemma CompleteCurveParams.mont_u_add_one_ne_zero (c : CompleteCurveParams F)
     {u v : F} (h : c.onMontgomery (u, v)) : u + 1 ≠ 0 := by
   intro hu
   have hu' : u = -1 := eq_neg_of_add_eq_zero_left hu
@@ -512,7 +526,7 @@ private lemma CompleteCurveParams.mont_u_add_one_ne_zero (c : CompleteCurveParam
   have hv2' : v ^ 2 = c.d := mul_left_cancel₀ hB hv2
   exact c.d_nonsquare ⟨v, by rw [← sq, hv2']⟩
 
-private lemma CompleteCurveParams.mont_v_eq_zero_iff (c : CompleteCurveParams F)
+lemma CompleteCurveParams.mont_v_eq_zero_iff (c : CompleteCurveParams F)
     {u v : F} (h : c.onMontgomery (u, v)) : v = 0 ↔ u = 0 := by
   constructor
   · intro hv
@@ -546,7 +560,7 @@ private lemma CompleteCurveParams.mont_v_eq_zero_iff (c : CompleteCurveParams F)
     have hv2 : v ^ 2 = 0 := mul_left_cancel₀ hB (by linear_combination h)
     exact sq_eq_zero_iff.mp hv2
 
-private lemma CompleteCurveParams.x_eq_zero_iff (c : CompleteCurveParams F)
+lemma CompleteCurveParams.x_eq_zero_iff (c : CompleteCurveParams F)
     {P : F × F} (hP : c.onCurve P) : P.1 = 0 ↔ P.2 = 1 ∨ P.2 = -1 := by
   rcases P with ⟨x, y⟩
   simp only [CurveParams.onCurve] at hP ⊢
@@ -933,12 +947,150 @@ theorem CompleteCurveParams.edAdd_assoc (c : CompleteCurveParams F)
   rw [c.toWeierstrass_edAdd (c.edAdd_onCurve hP hQ) hR, c.toWeierstrass_edAdd hP hQ,
     c.toWeierstrass_edAdd hP (c.edAdd_onCurve hQ hR), c.toWeierstrass_edAdd hQ hR, add_assoc]
 
+lemma CompleteCurveParams.edAdd_neg_right' (c : CompleteCurveParams F)
+    {P : F × F} (hP : c.onCurve P) :
+    c.edAdd P (edNeg P) = edId := by
+  let ⟨_, hm⟩ := c.edAdd_denoms_ne_zero hP (c.edNeg_onCurve hP)
+  exact c.edAdd_neg_right hP (by convert hm using 1; simp [edNeg]; ring)
+
+lemma CompleteCurveParams.edAdd_neg_left' (c : CompleteCurveParams F)
+    {P : F × F} (hP : c.onCurve P) :
+    c.edAdd (edNeg P) P = edId := by
+  rw [c.edAdd_comm]
+  exact c.edAdd_neg_right' hP
+
 lemma CompleteCurveParams.edAdd_edNeg_cancel_right (c : CompleteCurveParams F)
     {P Q : F × F} (hP : c.onCurve P) (hQ : c.onCurve Q) :
     c.edAdd (c.edAdd P Q) (edNeg Q) = P := by
-  rw [c.edAdd_assoc hP hQ (c.edNeg_onCurve hQ)]
-  let ⟨_, hm⟩ := c.edAdd_denoms_ne_zero hQ (c.edNeg_onCurve hQ)
-  rw [c.edAdd_neg_right hQ (by convert hm using 1; simp [edNeg]; ring), c.edAdd_id_right]
+  rw [c.edAdd_assoc hP hQ (c.edNeg_onCurve hQ), c.edAdd_neg_right' hQ, c.edAdd_id_right]
+
+end GroupLaw
+
+/-! ### `CompElliptic`-Style Coordinate System and `TEPoint` Group
+
+Mirrors `CompElliptic.CurveForms.ShortWeierstrass`: packages complete Twisted Edwards points
+as a subtype `TEPoint c` with a computable `AddCommGroup` instance powered by
+`CompElliptic.binNsmul`, together with the `CompElliptic.CoordinateSystem` instance on `F × F`. -/
+
+/-- The affine Twisted Edwards coordinate system on `F × F` for a complete curve `c`,
+implementing `CompElliptic.CoordinateSystem`. -/
+def affineCoordinateSystem (c : CompleteCurveParams F) :
+    CompElliptic.CoordinateSystem (F × F) where
+  Valid P := c.onCurve P
+  Rel := Eq
+  zero := edId
+  add := c.edAdd
+  neg := edNeg
+  valid_zero := c.edId_onCurve
+  valid_add hP hQ := c.edAdd_onCurve hP hQ
+  valid_neg hP := c.edNeg_onCurve hP
+  rel_refl _ := rfl
+  rel_symm h := h.symm
+  rel_trans h1 h2 := h1.trans h2
+  add_congr h1 h2 := by subst h1; subst h2; rfl
+  neg_congr h := by subst h; rfl
+  zero_add _ := c.edAdd_id_left _
+  add_zero _ := c.edAdd_id_right _
+  add_assoc hP hQ hR := c.edAdd_assoc hP hQ hR
+  add_comm _ _ := c.edAdd_comm _ _
+  neg_add hP := c.edAdd_neg_left' hP
+
+/-- A rational point on a complete Twisted Edwards curve `c` over `F`
+(Twisted Edwards analogue of `CompElliptic.CurveForms.ShortWeierstrass.SWPoint`). -/
+structure TEPoint (c : CompleteCurveParams F) where
+  x : F
+  y : F
+  onCurve : c.onCurve (x, y)
+
+namespace TEPoint
+
+variable {c : CompleteCurveParams F}
+
+/-- Forget the curve membership proof to recover the affine coordinate pair `(x, y)`. -/
+def toPair (P : TEPoint c) : F × F := (P.x, P.y)
+
+@[ext]
+theorem ext {P Q : TEPoint c} (hx : P.x = Q.x) (hy : P.y = Q.y) : P = Q := by
+  cases P; cases Q; simp_all
+
+theorem ext_pair {P Q : TEPoint c} (h : P.toPair = Q.toPair) : P = Q :=
+  ext (congrArg Prod.fst h) (congrArg Prod.snd h)
+
+/-- Equivalence between `TEPoint c` and `{ P : F × F // c.onCurve P }`, used to transport
+`DecidableEq` and `Fintype`. -/
+def equivSubtype (c : CompleteCurveParams F) :
+    TEPoint c ≃ { P : F × F // c.onCurve P } where
+  toFun P := ⟨(P.x, P.y), P.onCurve⟩
+  invFun P := ⟨P.1.1, P.1.2, P.2⟩
+  left_inv _ := rfl
+  right_inv _ := rfl
+
+instance [DecidableEq F] : DecidableEq (TEPoint c) := fun P Q =>
+  if h : P.x = Q.x ∧ P.y = Q.y then
+    isTrue (ext h.1 h.2)
+  else
+    isFalse fun heq => h ⟨congrArg TEPoint.x heq, congrArg TEPoint.y heq⟩
+
+instance [DecidableEq F] (c : CurveParams F) : DecidablePred c.onCurve :=
+  fun P => inferInstanceAs (Decidable (c.a * P.1 ^ 2 + P.2 ^ 2 = 1 + c.d * P.1 ^ 2 * P.2 ^ 2))
+
+instance [Fintype F] [DecidableEq F] : Fintype (TEPoint c) :=
+  Fintype.ofEquiv _ (equivSubtype c).symm
+
+instance : Zero (TEPoint c) := ⟨⟨0, 1, c.edId_onCurve⟩⟩
+
+instance : Neg (TEPoint c) := ⟨fun P => ⟨-P.x, P.y, c.edNeg_onCurve P.onCurve⟩⟩
+
+instance : Add (TEPoint c) := ⟨fun P Q =>
+  ⟨(c.edAdd P.toPair Q.toPair).1, (c.edAdd P.toPair Q.toPair).2,
+    c.edAdd_onCurve P.onCurve Q.onCurve⟩⟩
+
+instance : Sub (TEPoint c) := ⟨fun P Q => P + -Q⟩
+
+@[simp] lemma toPair_zero : (0 : TEPoint c).toPair = edId := rfl
+@[simp] lemma toPair_neg (P : TEPoint c) : (-P).toPair = edNeg P.toPair := rfl
+@[simp] lemma toPair_add (P Q : TEPoint c) : (P + Q).toPair = c.edAdd P.toPair Q.toPair := rfl
+@[simp] lemma toPair_sub (P Q : TEPoint c) : (P - Q).toPair = c.edAdd P.toPair (edNeg Q.toPair) := rfl
+
+lemma add_assoc_raw (P Q R : TEPoint c) : (P + Q) + R = P + (Q + R) :=
+  ext_pair (c.edAdd_assoc P.onCurve Q.onCurve R.onCurve)
+
+lemma add_zero_raw (P : TEPoint c) : P + 0 = P :=
+  ext_pair (c.edAdd_id_right P.toPair)
+
+/-- Computable `AddCommGroup` structure on `TEPoint c`, with `O(log n)` binary scalar
+multiplication via `CompElliptic.binNsmul`. -/
+instance : AddCommGroup (TEPoint c) where
+  add_assoc := add_assoc_raw
+  zero_add P := ext_pair (c.edAdd_id_left P.toPair)
+  add_zero := add_zero_raw
+  add_comm P Q := ext_pair (c.edAdd_comm P.toPair Q.toPair)
+  neg_add_cancel P := ext_pair (c.edAdd_neg_left' P.onCurve)
+  sub_eq_add_neg _ _ := rfl
+  nsmul := CompElliptic.binNsmul (· + ·) 0
+  nsmul_zero := CompElliptic.binNsmul_zero _ _
+  nsmul_succ := CompElliptic.binNsmul_succ add_assoc_raw add_zero_raw
+  zsmul := zsmulRec
+
+/-- `TEPoint` scalar multiplication agrees with the raw linear `edSMul` recursion. -/
+lemma toPair_nsmul (n : ℕ) (P : TEPoint c) :
+    (n • P).toPair = c.edSMul P.toPair n := by
+  induction n with
+  | zero => simp [CurveParams.edSMul]
+  | succ n ih =>
+    rw [succ_nsmul, toPair_add, ih]
+    rfl
+
+lemma toPair_two_nsmul (P : TEPoint c) :
+    (2 • P).toPair = c.edDbl P.toPair := by
+  rw [two_nsmul, toPair_add, CurveParams.edDbl]
+
+end TEPoint
+
+lemma CompleteCurveParams.edSMul_eq_toPair_nsmul (c : CompleteCurveParams F)
+    {P : F × F} (hP : c.onCurve P) (n : ℕ) :
+    c.edSMul P n = (n • (⟨P.1, P.2, hP⟩ : TEPoint c)).toPair :=
+  (TEPoint.toPair_nsmul n ⟨P.1, P.2, hP⟩).symm
 
 lemma CompleteCurveParams.edSMul_zero (c : CompleteCurveParams F) (P : F × F) :
     c.edSMul P 0 = edId := rfl
@@ -957,19 +1109,19 @@ lemma CompleteCurveParams.edSMul_two (c : CompleteCurveParams F) (P : F × F) :
 lemma CompleteCurveParams.edSMul_add (c : CompleteCurveParams F)
     {P : F × F} (hP : c.onCurve P) (m n : ℕ) :
     c.edSMul P (m + n) = c.edAdd (c.edSMul P m) (c.edSMul P n) := by
-  induction n with
-  | zero => simp [c.edSMul_zero, c.edAdd_id_right]
-  | succ n ih =>
-    rw [← Nat.add_assoc, c.edSMul_succ, ih, c.edSMul_succ,
-      c.edAdd_assoc (c.edSMul_onCurve hP m) (c.edSMul_onCurve hP n) hP]
+  let pt : TEPoint c := ⟨P.1, P.2, hP⟩
+  have h := congrArg TEPoint.toPair (add_nsmul pt m n)
+  rw [TEPoint.toPair_nsmul, TEPoint.toPair_add, TEPoint.toPair_nsmul, TEPoint.toPair_nsmul] at h
+  exact h
 
 lemma CompleteCurveParams.edSMul_mul (c : CompleteCurveParams F)
     {P : F × F} (hP : c.onCurve P) (m n : ℕ) :
     c.edSMul P (m * n) = c.edSMul (c.edSMul P m) n := by
-  induction n with
-  | zero => simp [c.edSMul_zero]
-  | succ n ih =>
-    rw [Nat.mul_succ, c.edSMul_add hP, ih, c.edSMul_succ]
+  let pt : TEPoint c := ⟨P.1, P.2, hP⟩
+  have h := congrArg TEPoint.toPair (mul_nsmul' pt n m)
+  rw [Nat.mul_comm] at h
+  rw [TEPoint.toPair_nsmul, TEPoint.toPair_nsmul, TEPoint.toPair_nsmul] at h
+  exact h
 
 lemma CompleteCurveParams.edSMul_two_mul (c : CompleteCurveParams F)
     {P : F × F} (hP : c.onCurve P) (n : ℕ) :
@@ -978,61 +1130,32 @@ lemma CompleteCurveParams.edSMul_two_mul (c : CompleteCurveParams F)
 
 lemma CompleteCurveParams.edSMul_edId (c : CompleteCurveParams F) (n : ℕ) :
     c.edSMul edId n = edId := by
-  induction n with
-  | zero => rfl
-  | succ n ih => rw [c.edSMul_succ, ih, c.edAdd_id_right]
+  have h := congrArg TEPoint.toPair (nsmul_zero (M := TEPoint c) n)
+  rw [TEPoint.toPair_nsmul, TEPoint.toPair_zero] at h
+  exact h
 
 lemma CompleteCurveParams.edSMul_edNeg (c : CompleteCurveParams F)
     {P : F × F} (hP : c.onCurve P) (n : ℕ) :
     c.edSMul (edNeg P) n = edNeg (c.edSMul P n) := by
-  classical
-  apply c.toWeierstrass_injective (c.edSMul_onCurve (c.edNeg_onCurve hP) n)
-    (c.edNeg_onCurve (c.edSMul_onCurve hP n))
-  induction n with
-  | zero => simp [CurveParams.edSMul, edId, edNeg]
-  | succ n ih =>
-    change c.toWeierstrass (c.edAdd (c.edSMul (edNeg P) n) (edNeg P)) _ =
-      c.toWeierstrass (edNeg (c.edAdd (c.edSMul P n) P)) _
-    rw [c.toWeierstrass_edAdd (c.edSMul_onCurve (c.edNeg_onCurve hP) n) (c.edNeg_onCurve hP),
-      ih, c.toWeierstrass_neg hP,
-      c.toWeierstrass_neg (c.edAdd_onCurve (c.edSMul_onCurve hP n) hP),
-      c.toWeierstrass_edAdd (c.edSMul_onCurve hP n) hP,
-      c.toWeierstrass_neg (c.edSMul_onCurve hP n), neg_add]
-
-end GroupLaw
+  let pt : TEPoint c := ⟨P.1, P.2, hP⟩
+  have h := congrArg TEPoint.toPair (smul_neg n pt)
+  rw [TEPoint.toPair_nsmul, TEPoint.toPair_neg, TEPoint.toPair_neg, TEPoint.toPair_nsmul] at h
+  exact h
 
 end CurveAlgebra
 
 /-! ### Concrete Complete Curves: BN254 BabyJubjub and BLS12-381 Jubjub -/
 
-lemma not_isSquare_of_euler {p : ℕ} [Fact p.Prime] (d : F p) (hd : d ≠ 0)
-    (hp2 : 2 < p) (heuler : d ^ ((p - 1) / 2) = -1) : ¬ IsSquare d := by
-  rintro ⟨r, hr_eq⟩
-  have hr : r ≠ 0 := by
-    rintro rfl
-    simp at hr_eq
-    exact hd hr_eq
-  have hodd : 2 ∣ p - 1 := by
-    have hprime : p.Prime := Fact.out
-    have hne2 : p ≠ 2 := by omega
-    obtain ⟨k, hk⟩ := hprime.odd_of_ne_two hne2
+/-- Certify that `d : F p` is a non-square via `CompElliptic.Fields.not_exists_pow_eq_of_pow_ne_one`. -/
+lemma not_isSquare_of_pow_ne_one {p : ℕ} [Fact p.Prime] (d : F p) (hd : d ≠ 0)
+    (hp2 : 2 < p) (hpow : d ^ ((p - 1) / 2) ≠ 1) : ¬ IsSquare d := by
+  have hodd : 2 ∣ Fintype.card (F p) - 1 := by
+    rw [ZMod.card]
+    obtain ⟨k, hk⟩ := (Fact.out : p.Prime).odd_of_ne_two (by omega)
     exact ⟨k, by omega⟩
-  have hmul : 2 * ((p - 1) / 2) = p - 1 := Nat.mul_div_cancel' hodd
-  have h1 : (r * r) ^ ((p - 1) / 2) = r ^ (p - 1) := by
-    rw [← sq, ← pow_mul, hmul]
-  have hfermat : r ^ (p - 1) = 1 := by
-    have hcard : Fintype.card (F p) = p := ZMod.card p
-    have hpow := FiniteField.pow_card_sub_one_eq_one r hr
-    rw [hcard] at hpow
-    exact hpow
-  rw [hfermat, ← hr_eq, heuler] at h1
-  have h2zero : (2 : F p) = 0 := by linear_combination -h1
-  have h2ne : (2 : F p) ≠ 0 := by
-    intro h
-    have hdvd : p ∣ 2 := (ZMod.natCast_eq_zero_iff 2 p).mp (by norm_cast)
-    have := Nat.le_of_dvd (by decide) hdvd
-    omega
-  exact h2ne h2zero
+  have hne := CompElliptic.Fields.not_exists_pow_eq_of_pow_ne_one hodd hd (by rw [ZMod.card]; exact hpow)
+  rintro ⟨r, hr⟩
+  exact hne ⟨r, by rw [sq, ← hr]⟩
 
 /-- BN254 BabyJubjub curve parameters (`a = 168700`, `d = 168696`) matching `iden3/circomlib`. -/
 def babyJubjub : CompleteCurveParams (F pBN254) where
@@ -1044,10 +1167,10 @@ def babyJubjub : CompleteCurveParams (F pBN254) where
   h2 := by decide
   a_square := ⟨(7214280148105020021932206872019688659210616427216992810330019057549499971851 : F pBN254),
     by decide⟩
-  d_nonsquare := not_isSquare_of_euler (168696 : F pBN254) (by decide)
+  d_nonsquare := not_isSquare_of_pow_ne_one (168696 : F pBN254) (by decide)
     (Fact.out : pBN254 > 2) (by
-      show (168696 : ZMod pBN254) ^ ((pBN254 - 1) / 2) = -1
-      reduce_mod_char)
+      have h : (168696 : ZMod pBN254) ^ ((pBN254 - 1) / 2) = -1 := by reduce_mod_char
+      rw [h]; decide)
 
 /-- Standard BabyJubjub prime-order subgroup generator `BASE8` (`babyjub.circom`). -/
 def babyJubjubBase8 : F pBN254 × F pBN254 :=
@@ -1062,6 +1185,10 @@ lemma babyJubjubBase8_onCurve : babyJubjub.onCurve babyJubjubBase8 := by
   simp only [CurveParams.onCurve, babyJubjub, babyJubjubBase8]
   decide
 
+/-- `BASE8` packaged as a `TEPoint babyJubjub`. -/
+def babyJubjubBase8Pt : TEPoint babyJubjub :=
+  ⟨babyJubjubBase8.1, babyJubjubBase8.2, babyJubjubBase8_onCurve⟩
+
 /-- BLS12-381 Jubjub curve parameters (`a = -1`, `d = -10240/10241`), Zcash Sapling / ZIP 216. -/
 def jubjub : CompleteCurveParams (F pBLS12_381) where
   a := (-1 : F pBLS12_381)
@@ -1072,12 +1199,12 @@ def jubjub : CompleteCurveParams (F pBLS12_381) where
   h2 := by decide
   a_square := ⟨(3465144826073652318776269530687742778270252468765361963008 : F pBLS12_381),
     by decide⟩
-  d_nonsquare := not_isSquare_of_euler
+  d_nonsquare := not_isSquare_of_pow_ne_one
     (19257038036680949359750312669786877991949435402254120286184196891950884077233 : F pBLS12_381)
     (by decide) (Fact.out : pBLS12_381 > 2) (by
-      show (19257038036680949359750312669786877991949435402254120286184196891950884077233 : ZMod pBLS12_381) ^
-        ((pBLS12_381 - 1) / 2) = -1
-      reduce_mod_char)
+      have h : (19257038036680949359750312669786877991949435402254120286184196891950884077233 : ZMod pBLS12_381) ^
+        ((pBLS12_381 - 1) / 2) = -1 := by reduce_mod_char
+      rw [h]; decide)
 
 lemma jubjub_d_eq : jubjub.d = -(10240 : F pBLS12_381) / (10241 : F pBLS12_381) := by
   rw [eq_div_iff (by decide)]
@@ -1089,12 +1216,20 @@ def jubjubBase8 : F pBLS12_381 × F pBLS12_381 :=
   ((8076246640662884909881801758704306714034609987455869804520522091855516602923 : F pBLS12_381),
    (13262374693698910701929044844600465831413122818447359594527400194675274060458 : F pBLS12_381))
 
-/-- Prime order `l` of the BLS12-381 Jubjub subgroup (`#E = 8 * l`). -/
-def jubjubSubgroupOrder : ℕ :=
-  6554484396890773809930967563523245729705921265872317281365359162392183254199
+/-- Prime order `l` of the BLS12-381 Jubjub subgroup (`#E = 8 * l`),
+from `CompElliptic.Fields.Jubjub.JUBJUB_SCALAR_CARD`. -/
+abbrev jubjubSubgroupOrder : ℕ := CompElliptic.Fields.Jubjub.JUBJUB_SCALAR_CARD
+
+/-- Primality of `jubjubSubgroupOrder`, from `CompElliptic.Fields.Jubjub.JUBJUB_SCALAR_is_prime`. -/
+theorem jubjubSubgroupOrder_prime : jubjubSubgroupOrder.Prime :=
+  CompElliptic.Fields.Jubjub.JUBJUB_SCALAR_is_prime
 
 lemma jubjubBase8_onCurve : jubjub.onCurve jubjubBase8 := by
   simp only [CurveParams.onCurve, jubjub, jubjubBase8]
   decide
+
+/-- `BASE8` packaged as a `TEPoint jubjub`. -/
+def jubjubBase8Pt : TEPoint jubjub :=
+  ⟨jubjubBase8.1, jubjubBase8.2, jubjubBase8_onCurve⟩
 
 end Specs.TwistedEdwards
