@@ -10,6 +10,7 @@ public import Clean.Utils.PairingPrimes
 public import Clean.Utils.SourceSinkPath
 public import Clean.Utils.OfflineMemory
 public import Clean.Specs.TwistedEdwards
+public import Clean.Specs.TwistedEdwardsOrder
 public import Clean.Circomlib.AliasCheck
 public import Clean.Circomlib.BabyJub
 public import Clean.Circomlib.BinSum
@@ -19,6 +20,7 @@ public import Clean.Circomlib.Bitify2
 public import Clean.Circomlib.Gates
 public import Clean.Circomlib.Comparators
 public import Clean.Circomlib.CompConstant
+public import Clean.Circomlib.EscalarMulAny
 public import Clean.Circomlib.MiMC
 public import Clean.Circomlib.MiMCSponge
 public import Clean.Circomlib.Montgomery
