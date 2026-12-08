@@ -1311,7 +1311,7 @@ def main (c : CompleteCurveParams (F p)) (k : ℕ) (input : Var (Inputs k) (F p)
   let acc ← AddChain.circuit c k ⟨dblLast.1, dblLast.2, chain.winOuts⟩
   let m2e ← Montgomery2Edwards.circuit acc
   let cm2e ← Montgomery2Edwards.circuit caddLast
-  let out ← BabyAdd.circuitComplete c ⟨m2e.1, m2e.2, -cm2e.1, cm2e.2⟩
+  let out ← BabyAdd.circuit c ⟨m2e, (-cm2e.1, cm2e.2)⟩
   return ⟨out.1, out.2, chain.lastOut8X, chain.lastOut8Y⟩
 
 def Assumptions (c : CompleteCurveParams (F p)) (k : ℕ) (input : Inputs k (F p)) : Prop :=
@@ -1396,7 +1396,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (k : ℕ) :
     MontgomeryDouble.Spec, MontgomeryAdd.circuit, MontgomeryAdd.Assumptions,
     MontgomeryAdd.Spec, AddChain.circuit, AddChain.Assumptions, AddChain.Spec,
     Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions, Montgomery2Edwards.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec,
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec,
     WinChain.circuit, WinChain.Assumptions, WinChain.Spec]
   obtain ⟨hbool, hP, hord⟩ := h_assumptions
   obtain ⟨he2m, hchain, hdbl, hcadd, hacc, hm2e, hcm2e, hout⟩ := h_holds
@@ -1453,7 +1453,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (k : ℕ) :
     MontgomeryDouble.Spec, MontgomeryAdd.circuit, MontgomeryAdd.Assumptions,
     MontgomeryAdd.Spec, AddChain.circuit, AddChain.Assumptions, AddChain.Spec,
     Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions, Montgomery2Edwards.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec,
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec,
     WinChain.circuit, WinChain.Assumptions, WinChain.Spec]
   obtain ⟨hbool, hP, hord⟩ := h_assumptions
   obtain ⟨he2m, hchain, hdbl, hcadd, hacc, hm2e, hcm2e, _⟩ := h_env
@@ -1511,7 +1511,7 @@ def circuit (c : CompleteCurveParams (F p)) (k : ℕ) :
     have hmul : ∀ a b : ℕ, Nat.mul a b = a * b := fun _ _ => rfl
     computable_witnesses [Edwards2Montgomery.circuit,
       MontgomeryDouble.circuit, MontgomeryAdd.circuit, AddChain.circuit,
-      Montgomery2Edwards.circuit, BabyAdd.circuitComplete,
+      Montgomery2Edwards.circuit, BabyAdd.circuit,
       Nat.add_zero, Nat.mul_succ, Nat.succ_eq_add_one, hmul]
 
 end SegmentMulFix
@@ -1744,7 +1744,7 @@ def main (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ)
   let base1 ← Montgomery2Edwards.circuit (seg0.dblX, seg0.dblY)
   let seg1 ← SegmentMulFix.circuit c (lastSegK n)
     ⟨sliceBits n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) e, base1.1, base1.2⟩
-  BabyAdd.circuitComplete c ⟨seg0.outX, seg0.outY, seg1.outX, seg1.outY⟩
+  BabyAdd.circuit c ⟨(seg0.outX, seg0.outY), (seg1.outX, seg1.outY)⟩
 
 instance elaborated (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ) :
     ElaboratedCircuit (F p) (fields n) fieldPair (main c base n k0) := by
@@ -1775,7 +1775,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : �
     Soundness (F p) (main c base n k0) (Assumptions c base n) (Spec c base n) := by
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec,
     Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions, Montgomery2Edwards.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hbase, hord⟩ := h_assumptions
   simp only [h246, ↓reduceIte] at hord
   obtain ⟨hord0, hord1⟩ := hord
@@ -1837,7 +1837,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 :
     Completeness (F p) (main c base n k0) (Assumptions c base n) := by
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec,
     Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions, Montgomery2Edwards.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hbase, hord⟩ := h_assumptions
   simp only [h246, ↓reduceIte] at hord
   obtain ⟨hord0, hord1⟩ := hord
@@ -1894,7 +1894,7 @@ def circuit (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ)
   completeness := completeness c base n k0 hk0 h246
   computableWitnesses := by
     computable_witnesses [SegmentMulFix.circuit, Montgomery2Edwards.circuit,
-      BabyAdd.circuitComplete]
+      BabyAdd.circuit]
 
 end TwoSeg
 

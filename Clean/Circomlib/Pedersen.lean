@@ -1091,7 +1091,7 @@ def main (c : CompleteCurveParams (F p)) (n idx : ℕ) (base : F p × F p)
   let seg ← PedersenSegment.circuit c 50 (by decide)
     ⟨sliceBits n (200 * idx) 200 input.e,
       Expression.const base.1, Expression.const base.2⟩
-  BabyAdd.circuitComplete c ⟨input.accX, input.accY, seg.1, seg.2⟩
+  BabyAdd.circuit c ⟨(input.accX, input.accY), seg⟩
 
 def Assumptions (c : CompleteCurveParams (F p)) (n : ℕ) (base : F p × F p)
     (input : Inputs n (F p)) : Prop :=
@@ -1115,7 +1115,7 @@ instance elaborated (c : CompleteCurveParams (F p)) (n idx : ℕ) (base : F p ×
 theorem soundness (c : CompleteCurveParams (F p)) (n idx : ℕ) (base : F p × F p) :
     Soundness (F p) (main c n idx base) (Assumptions c n base) (Spec c n idx base) := by
   circuit_proof_start [PedersenSegment.circuit, PedersenSegment.Assumptions, PedersenSegment.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hacc, hbase, hord⟩ := h_assumptions
   obtain ⟨hseg, hadd⟩ := h_holds
   have hs_eval : eval env (sliceBits n (200 * idx) 200 input_var_e) =
@@ -1140,7 +1140,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (n idx : ℕ) (base : F p × F
 theorem completeness (c : CompleteCurveParams (F p)) (n idx : ℕ) (base : F p × F p) :
     Completeness (F p) (main c n idx base) (Assumptions c n base) := by
   circuit_proof_start [PedersenSegment.circuit, PedersenSegment.Assumptions, PedersenSegment.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hacc, hbase, hord⟩ := h_assumptions
   obtain ⟨hseg, _⟩ := h_env
   have hs_eval : eval env.toEnvironment (sliceBits n (200 * idx) 200 input_var_e) =
@@ -1164,7 +1164,7 @@ def circuit (c : CompleteCurveParams (F p)) (n idx : ℕ) (base : F p × F p) :
   soundness := soundness c n idx base
   completeness := completeness c n idx base
   computableWitnesses := by
-    computable_witnesses [PedersenSegment.circuit, BabyAdd.circuitComplete,
+    computable_witnesses [PedersenSegment.circuit, BabyAdd.circuit,
       segLocalLength_50, segOutBase_50]
 
 end FullSegStep
@@ -1422,7 +1422,7 @@ def main (c : CompleteCurveParams (F p)) (n : ℕ)
     ⟨sliceBits n 200 (4 * pedersenLastWindows n) e,
       Expression.const (bases[1]'(by omega)).1,
       Expression.const (bases[1]'(by omega)).2⟩
-  BabyAdd.circuitComplete c ⟨seg0.1, seg0.2, seg1.1, seg1.2⟩
+  BabyAdd.circuit c ⟨seg0, seg1⟩
 
 instance elaborated (c : CompleteCurveParams (F p)) (n : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments n)) (h2 : pedersenNSegments n = 2) :
@@ -1439,7 +1439,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments n)) (h2 : pedersenNSegments n = 2) :
     Soundness (F p) (main c n bases h2) (Assumptions c n bases) (Spec c n bases) := by
   circuit_proof_start [PedersenSegment.circuit, PedersenSegment.Assumptions, PedersenSegment.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hbases⟩ := h_assumptions
   obtain ⟨hseg0, hseg1, hadd⟩ := h_holds
   have hs0_eval : eval env (sliceBits n 0 200 input_var) =
@@ -1493,7 +1493,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments n)) (h2 : pedersenNSegments n = 2) :
     Completeness (F p) (main c n bases h2) (Assumptions c n bases) := by
   circuit_proof_start [PedersenSegment.circuit, PedersenSegment.Assumptions, PedersenSegment.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hbases⟩ := h_assumptions
   obtain ⟨hseg0, hseg1, _⟩ := h_env
   have hs0_eval : eval env.toEnvironment (sliceBits n 0 200 input_var) =
@@ -1532,7 +1532,7 @@ def circuit (c : CompleteCurveParams (F p)) (n : ℕ)
   soundness := soundness c n bases h2
   completeness := completeness c n bases h2
   computableWitnesses := by
-    computable_witnesses [PedersenSegment.circuit, BabyAdd.circuitComplete,
+    computable_witnesses [PedersenSegment.circuit, BabyAdd.circuit,
       PedersenSegment.segLocalLength, PedersenSegment.segOutBase, Nat.add_zero]
 
 end TwoSeg
@@ -1551,7 +1551,7 @@ def main (c : CompleteCurveParams (F p)) (n m : ℕ)
     ⟨sliceBits n (200 * (m + 2)) (4 * pedersenLastWindows n) e,
       Expression.const (bases[m + 2]'(by omega)).1,
       Expression.const (bases[m + 2]'(by omega)).2⟩
-  BabyAdd.circuitComplete c ⟨acc.1, acc.2, segLast.1, segLast.2⟩
+  BabyAdd.circuit c ⟨acc, segLast⟩
 
 instance elaborated (c : CompleteCurveParams (F p)) (n m : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments n)) (hm : pedersenNSegments n = m + 3) :
@@ -1572,7 +1572,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (n m : ℕ)
     Soundness (F p) (main c n m bases hm) (Assumptions c n bases) (Spec c n bases) := by
   circuit_proof_start [PedersenSegment.circuit, PedersenSegment.Assumptions, PedersenSegment.Spec,
     FullSegLoop.circuit, FullSegLoop.Assumptions, FullSegLoop.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hbases⟩ := h_assumptions
   obtain ⟨hseg0, hloop, hsegLast, hadd⟩ := h_holds
   have hs0_eval : eval env (sliceBits n 0 200 input_var) =
@@ -1636,7 +1636,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (n m : ℕ)
     Completeness (F p) (main c n m bases hm) (Assumptions c n bases) := by
   circuit_proof_start [PedersenSegment.circuit, PedersenSegment.Assumptions, PedersenSegment.Spec,
     FullSegLoop.circuit, FullSegLoop.Assumptions, FullSegLoop.Spec,
-    BabyAdd.circuitComplete, BabyAdd.Spec]
+    BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hbases⟩ := h_assumptions
   obtain ⟨hseg0, hloop, hsegLast, _⟩ := h_env
   have hs0_eval : eval env.toEnvironment (sliceBits n 0 200 input_var) =
@@ -1690,7 +1690,7 @@ def circuit (c : CompleteCurveParams (F p)) (n m : ℕ)
     have hmul1849 : (m + 1).mul 1848 + m + 1 = (m + 1) * 1849 := by
       change (m + 1) * 1848 + m + 1 = (m + 1) * 1849; omega
     have h50 : 30 + (50 - 1) * 37 = 1843 := by decide
-    computable_witnesses [PedersenSegment.circuit, FullSegLoop.circuit, BabyAdd.circuitComplete,
+    computable_witnesses [PedersenSegment.circuit, FullSegLoop.circuit, BabyAdd.circuit,
       PedersenSegment.segLocalLength, PedersenSegment.segOutBase, hmul1849, h50, Nat.add_zero]
 
 end MultiSeg

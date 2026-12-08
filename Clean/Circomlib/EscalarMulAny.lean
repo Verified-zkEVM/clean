@@ -473,7 +473,7 @@ def main (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1
   let e2m ← Edwards2Montgomery.circuit (input.pX, input.pY)
   let state ← BitElementLoop.circuit c n hn ⟨input.e, e2m.1, e2m.2⟩
   let m2e ← Montgomery2Edwards.circuit (state.addOutX, state.addOutY)
-  let eadder ← BabyAdd.circuitComplete c ⟨m2e.1, m2e.2, -input.pX, input.pY⟩
+  let eadder ← BabyAdd.circuit c ⟨m2e, (-input.pX, input.pY)⟩
   let lastSel ← Multiplexor2.circuit ⟨input.e[0]'(by omega), eadder.1, eadder.2, m2e.1, m2e.2⟩
   return ⟨lastSel.1, lastSel.2, state.dblOutX, state.dblOutY⟩
 
@@ -504,7 +504,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZe
   circuit_proof_start [Edwards2Montgomery.circuit, Edwards2Montgomery.Assumptions,
     Edwards2Montgomery.Spec, BitElementLoop.circuit, BitElementLoop.Assumptions,
     BitElementLoop.Spec, Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions,
-    Montgomery2Edwards.Spec, BabyAdd.circuitComplete, BabyAdd.Spec,
+    Montgomery2Edwards.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec,
     Multiplexor2.circuit, Multiplexor2.Assumptions, Multiplexor2.Spec]
   obtain ⟨hbool, hcurve, hord⟩ := h_assumptions
   obtain ⟨he2m, hloop, hm2e, hadd, hmux⟩ := h_holds
@@ -566,7 +566,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [N
   circuit_proof_start [Edwards2Montgomery.circuit, Edwards2Montgomery.Assumptions,
     Edwards2Montgomery.Spec, BitElementLoop.circuit, BitElementLoop.Assumptions,
     BitElementLoop.Spec, Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions,
-    Montgomery2Edwards.Spec, BabyAdd.circuitComplete, BabyAdd.Spec,
+    Montgomery2Edwards.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec,
     Multiplexor2.circuit, Multiplexor2.Assumptions, Multiplexor2.Spec]
   obtain ⟨hbool, hcurve, hord⟩ := h_assumptions
   obtain ⟨he2m, hloop, hm2e, _, _⟩ := h_env
@@ -616,7 +616,7 @@ def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n 
     have hmul : Nat.mul 9 (n - 1) + 0 = 9 * (n - 1) := by
       change 9 * (n - 1) + 0 = 9 * (n - 1); omega
     computable_witnesses [Edwards2Montgomery.circuit, BitElementLoop.circuit,
-      Montgomery2Edwards.circuit, BabyAdd.circuitComplete, Multiplexor2.circuit, hmul]
+      Montgomery2Edwards.circuit, BabyAdd.circuit, Multiplexor2.circuit, hmul]
 
 end SegmentMulAny
 
@@ -648,7 +648,7 @@ def main (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen) [N
   let dbl ← MontgomeryDouble.circuit c.toCurveParams (input.prevDblX, input.prevDblY)
   let pEd ← Montgomery2Edwards.circuit dbl
   let seg ← SegmentMulAny.circuit c segLen hseg ⟨input.e, pEd.1, pEd.2⟩
-  let acc' ← BabyAdd.circuitComplete c ⟨input.accX, input.accY, seg.outX, seg.outY⟩
+  let acc' ← BabyAdd.circuit c ⟨(input.accX, input.accY), (seg.outX, seg.outY)⟩
   return ⟨acc'.1, acc'.2, seg.dblX, seg.dblY⟩
 
 def Assumptions (c : CompleteCurveParams (F p)) (segLen : ℕ) (input : Inputs segLen (F p)) : Prop :=
@@ -686,7 +686,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ s
   circuit_proof_start [MontgomeryDouble.circuit, MontgomeryDouble.Assumptions,
     MontgomeryDouble.Spec, Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions,
     Montgomery2Edwards.Spec, SegmentMulAny.circuit, SegmentMulAny.Assumptions,
-    SegmentMulAny.Spec, BabyAdd.circuitComplete, BabyAdd.Spec]
+    SegmentMulAny.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hacc, hdbl_nz, hd_v, hd_u, hp_curve, hp_ord⟩ := h_assumptions
   obtain ⟨hDbl, hM2e, hSeg, hAdd⟩ := h_holds
   have hDbl' := hDbl hdbl_nz
@@ -719,7 +719,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 �
   circuit_proof_start [MontgomeryDouble.circuit, MontgomeryDouble.Assumptions,
     MontgomeryDouble.Spec, Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions,
     Montgomery2Edwards.Spec, SegmentMulAny.circuit, SegmentMulAny.Assumptions,
-    SegmentMulAny.Spec, BabyAdd.circuitComplete, BabyAdd.Spec]
+    SegmentMulAny.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hbool, hacc, hdbl_nz, hd_v, hd_u, hp_curve, hp_ord⟩ := h_assumptions
   obtain ⟨hDbl, hM2e, hSeg, _⟩ := h_env
   have hDbl' := hDbl hdbl_nz
@@ -748,7 +748,7 @@ def circuit (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen)
   completeness := completeness c segLen hseg
   computableWitnesses := by
     computable_witnesses [MontgomeryDouble.circuit, Montgomery2Edwards.circuit,
-      SegmentMulAny.circuit, BabyAdd.circuitComplete]
+      SegmentMulAny.circuit, BabyAdd.circuit]
 
 end SegStep
 

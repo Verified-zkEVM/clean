@@ -421,9 +421,9 @@ deriving ProvableStruct
 
 def main (c : CompleteCurveParams (F p))
     (input : Var fieldPair (F p)) : Circuit (F p) (Var Outputs (F p)) := do
-  let dbl1 ← BabyDbl.circuitComplete c input
-  let dbl2 ← BabyDbl.circuitComplete c dbl1
-  let dbl3 ← BabyDbl.circuitComplete c dbl2
+  let dbl1 ← BabyDbl.circuit c input
+  let dbl2 ← BabyDbl.circuit c dbl1
+  let dbl3 ← BabyDbl.circuit c dbl2
   let isZ ← IsZero.circuit dbl2.1
   return ⟨dbl3.1, dbl3.2, isZ⟩
 
@@ -445,7 +445,7 @@ instance elaborated (c : CompleteCurveParams (F p)) :
 
 theorem soundness (c : CompleteCurveParams (F p)) :
     Soundness (F p) (main c) (Assumptions c) (Spec c) := by
-  circuit_proof_start [BabyDbl.circuitComplete, IsZero.circuit]
+  circuit_proof_start [BabyDbl.circuit, BabyDbl.Assumptions, BabyDbl.Spec, IsZero.circuit]
   obtain ⟨hd1, hd2, hd3, hIsZ⟩ := h_holds
   obtain ⟨h1, h1c⟩ := hd1 h_assumptions
   obtain ⟨h2, h2c⟩ := hd2 h1c
@@ -472,7 +472,7 @@ theorem soundness (c : CompleteCurveParams (F p)) :
 
 theorem completeness (c : CompleteCurveParams (F p)) :
     Completeness (F p) (main c) (Assumptions c) := by
-  circuit_proof_start [BabyDbl.circuitComplete, IsZero.circuit]
+  circuit_proof_start [BabyDbl.circuit, BabyDbl.Assumptions, BabyDbl.Spec, IsZero.circuit]
   obtain ⟨hd1, hd2, _, _⟩ := h_env
   obtain ⟨h1, h1c⟩ := hd1 h_assumptions
   obtain ⟨h2, h2c⟩ := hd2 h1c
@@ -486,7 +486,7 @@ def circuit (c : CompleteCurveParams (F p)) : FormalCircuit (F p) fieldPair Outp
   soundness := soundness c
   completeness := completeness c
   computableWitnesses := by
-    computable_witnesses [BabyDbl.circuitComplete, IsZero.circuit]
+    computable_witnesses [BabyDbl.circuit, IsZero.circuit]
 
 end EdDSAMul8
 
@@ -506,7 +506,7 @@ def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
     (input : Var (Inputs nBits) (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
   let mulAny ← EscalarMulAny.TwoSeg.circuit c base8 nBits 148 (by decide) rfl h148 hn296
     ⟨input.hBits, input.A8x, input.A8y⟩
-  BabyAdd.circuitComplete c ⟨input.R8x, input.R8y, mulAny.1, mulAny.2⟩
+  BabyAdd.circuit c ⟨(input.R8x, input.R8y), mulAny⟩
 
 def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
     (input : Inputs nBits (F p)) : Prop :=
@@ -539,7 +539,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : 
     Soundness (F p) (main c base8 nBits h148 hn296)
       (Assumptions c base8 nBits) (Spec c nBits) := by
   circuit_proof_start [EscalarMulAny.TwoSeg.circuit, EscalarMulAny.Assumptions,
-    EscalarMulAny.Spec, BabyAdd.circuitComplete]
+    EscalarMulAny.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hb, hA8c, hA8z, hA8v, hbv, hR8c⟩ := h_assumptions
   obtain ⟨hmul, hadd⟩ := h_holds
   have hm := hmul ⟨hb, hA8c, hA8z, hA8v, hbv⟩
@@ -559,7 +559,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits
     (h148 : ¬ nBits ≤ 148) (hn296 : nBits ≤ 296) :
     Completeness (F p) (main c base8 nBits h148 hn296) (Assumptions c base8 nBits) := by
   circuit_proof_start [EscalarMulAny.TwoSeg.circuit, EscalarMulAny.Assumptions,
-    EscalarMulAny.Spec, BabyAdd.circuitComplete]
+    EscalarMulAny.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hb, hA8c, hA8z, hA8v, hbv, hR8c⟩ := h_assumptions
   obtain ⟨hmul, _⟩ := h_env
   have hm := hmul ⟨hb, hA8c, hA8z, hA8v, hbv⟩
@@ -575,7 +575,7 @@ def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
   soundness := soundness c base8 nBits h148 hn296
   completeness := completeness c base8 nBits h148 hn296
   computableWitnesses := by
-    computable_witnesses [EscalarMulAny.TwoSeg.circuit, BabyAdd.circuitComplete]
+    computable_witnesses [EscalarMulAny.TwoSeg.circuit, BabyAdd.circuit]
 
 end EdDSAVerifyRight
 

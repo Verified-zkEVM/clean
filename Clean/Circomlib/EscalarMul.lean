@@ -120,7 +120,7 @@ private lemma idx4_eq_fromBits (s : Vector (F p) 4)
 def main (c : CompleteCurveParams (F p)) (base : F p × F p) (_hbase : c.onCurve base) (k : ℕ)
     (input : Var Inputs (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
   let selected ← MultiMux4.circuit 2 ⟨tableMatrixOf (escalarMulW4Table c.toCurveParams base k), input.sel⟩
-  BabyAdd.circuitComplete c ⟨input.inpX, input.inpY, selected[0], selected[1]⟩
+  BabyAdd.circuit c ⟨(input.inpX, input.inpY), (selected[0], selected[1])⟩
 
 def Assumptions (c : CompleteCurveParams (F p)) (input : Inputs (F p)) : Prop :=
   c.onCurve (input.inpX, input.inpY) ∧
@@ -153,7 +153,7 @@ private lemma mux4_pair_eq (env : Environment (F p)) (tbl : Vector (F p × F p) 
 
 theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (hbase : c.onCurve base)
     (k : ℕ) : Soundness (F p) (main c base hbase k) (Assumptions c) (Spec c base k) := by
-  circuit_proof_start [MultiMux4.circuit, BabyAdd.circuitComplete, BabyAdd.Spec]
+  circuit_proof_start [MultiMux4.circuit, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hcurve, hbool⟩ := h_assumptions
   obtain ⟨hmux, hadd⟩ := h_holds
   have hmux_assump : IsBool input_sel[0] ∧ IsBool input_sel[1] ∧
@@ -183,7 +183,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (hbase : c
 
 theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (hbase : c.onCurve base)
     (k : ℕ) : Completeness (F p) (main c base hbase k) (Assumptions c) := by
-  circuit_proof_start [MultiMux4.circuit, BabyAdd.circuitComplete, BabyAdd.Spec]
+  circuit_proof_start [MultiMux4.circuit, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   obtain ⟨hcurve, hbool⟩ := h_assumptions
   obtain ⟨hmux, _⟩ := h_env
   have hmux_assump : IsBool input_sel[0] ∧ IsBool input_sel[1] ∧
@@ -212,7 +212,7 @@ def circuit (c : CompleteCurveParams (F p)) (base : F p × F p) (hbase : c.onCur
   soundness := soundness c base hbase k
   completeness := completeness c base hbase k
   computableWitnesses := by
-    computable_witnesses [MultiMux4.circuit, BabyAdd.circuitComplete]
+    computable_witnesses [MultiMux4.circuit, BabyAdd.circuit]
 
 end EscalarMulWindow
 

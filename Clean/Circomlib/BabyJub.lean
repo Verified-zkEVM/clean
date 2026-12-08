@@ -19,20 +19,23 @@ namespace Circomlib
 
 variable {p : ℕ} [Fact p.Prime]
 
+/-- Affine Twisted Edwards point `(x, y)` in a circuit. -/
+abbrev Point := fieldPair
+
 /-! ## BabyCheck (`babyjub.circom`) -/
 
 namespace BabyCheck
 
-def main (c : CurveParams (F p)) (input : Var fieldPair (F p)) : Circuit (F p) Unit := do
+def main (c : CurveParams (F p)) (input : Var Point (F p)) : Circuit (F p) Unit := do
   let x2 <== input.1 * input.1
   let y2 <== input.2 * input.2
   Expression.const c.a * x2 + y2 === 1 + Expression.const c.d * x2 * y2
 
-def Spec (c : CurveParams (F p)) (P : F p × F p) : Prop :=
+def Spec (c : CurveParams (F p)) (P : Point (F p)) : Prop :=
   c.onCurve P
 
 instance elaborated (c : CurveParams (F p)) :
-    ElaboratedCircuit (F p) fieldPair unit (main c) := by
+    ElaboratedCircuit (F p) Point unit (main c) := by
   elaborate_circuit
 
 theorem soundness (c : CurveParams (F p)) :
@@ -56,7 +59,7 @@ theorem completeness (c : CurveParams (F p)) :
   rw [hx2, hy2, hx_in, hy_in]
   linear_combination h_spec
 
-def circuit (c : CurveParams (F p)) : FormalAssertion (F p) fieldPair where
+def circuit (c : CurveParams (F p)) : FormalAssertion (F p) Point where
   main := main c
   elaborated := elaborated c
   Spec := Spec c
@@ -64,11 +67,11 @@ def circuit (c : CurveParams (F p)) : FormalAssertion (F p) fieldPair where
   completeness := completeness c
 
 /-- BN254 BabyJubjub curve membership assertion (`a = 168700`, `d = 168696`). -/
-def circuitBN254 : FormalAssertion (F pBN254) fieldPair :=
+def circuitBN254 : FormalAssertion (F pBN254) Point :=
   circuit babyJubjub.toCurveParams
 
 /-- BLS12-381 Jubjub curve membership assertion (`a = -1`, `d = -10240/10241`). -/
-def circuitBLS12_381 : FormalAssertion (F pBLS12_381) fieldPair :=
+def circuitBLS12_381 : FormalAssertion (F pBLS12_381) Point :=
   circuit jubjub.toCurveParams
 
 end BabyCheck
@@ -78,17 +81,17 @@ end BabyCheck
 namespace BabyAdd
 
 structure Inputs (F : Type) where
-  x1 : F
-  y1 : F
-  x2 : F
-  y2 : F
+  p1 : Point F
+  p2 : Point F
 deriving ProvableStruct
 
-def main (c : CurveParams (F p)) (input : Var Inputs (F p)) :
-    Circuit (F p) (Var fieldPair (F p)) := do
-  let beta <== input.x1 * input.y2
-  let gamma <== input.y1 * input.x2
-  let delta <== (-(Expression.const c.a * input.x1) + input.y1) * (input.x2 + input.y2)
+def main (c : CompleteCurveParams (F p)) (input : Var Inputs (F p)) :
+    Circuit (F p) (Var Point (F p)) := do
+  let (x1, y1) := input.p1
+  let (x2, y2) := input.p2
+  let beta <== x1 * y2
+  let gamma <== y1 * x2
+  let delta <== (-(Expression.const c.a * x1) + y1) * (x2 + y2)
   let tau <== beta * gamma
   let xout ← witness ((.expr beta + .expr gamma) * (1 + .const c.d * .expr tau)⁻¹)
   (1 + Expression.const c.d * tau) * xout === beta + gamma
@@ -97,48 +100,78 @@ def main (c : CurveParams (F p)) (input : Var Inputs (F p)) :
   (1 - Expression.const c.d * tau) * yout === delta + Expression.const c.a * beta - gamma
   return (xout, yout)
 
-def Assumptions (c : CurveParams (F p)) (input : Inputs (F p)) : Prop :=
-  1 + c.d * input.x1 * input.x2 * input.y1 * input.y2 ≠ 0 ∧
-  1 - c.d * input.x1 * input.x2 * input.y1 * input.y2 ≠ 0
+def Assumptions (c : CompleteCurveParams (F p)) (input : Inputs (F p)) : Prop :=
+  c.onCurve input.p1 ∧ c.onCurve input.p2
 
-def Spec (c : CurveParams (F p)) (input : Inputs (F p)) (output : F p × F p) : Prop :=
-  output = c.edAdd (input.x1, input.y1) (input.x2, input.y2)
+def Spec (c : CompleteCurveParams (F p)) (input : Inputs (F p)) (output : Point (F p)) : Prop :=
+  output = c.edAdd input.p1 input.p2 ∧ c.onCurve output
 
-instance elaborated (c : CurveParams (F p)) :
-    ElaboratedCircuit (F p) Inputs fieldPair (main c) := by
+/-- Equivalence between `BabyAdd.Spec` and group addition on `TEPoint c`. -/
+lemma Spec_iff_tePoint {c : CompleteCurveParams (F p)} {input : Inputs (F p)}
+    (h1 : c.onCurve input.p1) (h2 : c.onCurve input.p2) {output : Point (F p)} :
+    Spec c input output ↔
+      ∃ hOut : c.onCurve output,
+        (⟨output.1, output.2, hOut⟩ : TEPoint c) =
+          ⟨input.p1.1, input.p1.2, h1⟩ + ⟨input.p2.1, input.p2.2, h2⟩ := by
+  constructor
+  · rintro ⟨heq, hOut⟩
+    exact ⟨hOut, TEPoint.ext_pair heq⟩
+  · rintro ⟨hOut, hte⟩
+    exact ⟨congrArg TEPoint.toPair hte, hOut⟩
+
+instance elaborated (c : CompleteCurveParams (F p)) :
+    ElaboratedCircuit (F p) Inputs Point (main c) := by
   elaborate_circuit
 
-theorem soundness (c : CurveParams (F p)) :
+theorem soundness (c : CompleteCurveParams (F p)) :
     Soundness (F p) (main c) (Assumptions c) (Spec c) := by
   circuit_proof_start [CurveParams.edAdd]
-  obtain ⟨hden_p, hden_m⟩ := h_assumptions
+  rcases input_p1 with ⟨x1, y1⟩
+  rcases input_p2 with ⟨x2, y2⟩
+  obtain ⟨hp1, hp2⟩ := h_input
+  obtain ⟨hx1, hy1⟩ := Prod.mk.inj hp1
+  obtain ⟨hx2, hy2⟩ := Prod.mk.inj hp2
+  obtain ⟨h1, h2⟩ := h_assumptions
+  obtain ⟨hden_p, hden_m⟩ := c.edAdd_denoms_ne_zero h1 h2
   obtain ⟨hbeta, hgamma, hdelta, htau, hxout, hyout⟩ := h_holds
-  have htau_eq : env.get (i₀ + 3) = input_x1 * input_x2 * input_y1 * input_y2 := by
+  simp only [hx1, hy1, hx2, hy2] at hbeta hgamma hdelta ⊢
+  have htau_eq : env.get (i₀ + 3) = x1 * x2 * y1 * y2 := by
     rw [htau, hbeta, hgamma]; ring
-  have h1p : 1 + c.d * env.get (i₀ + 3) = 1 + c.d * input_x1 * input_x2 * input_y1 * input_y2 := by
+  have h1p : 1 + c.d * env.get (i₀ + 3) = 1 + c.d * x1 * x2 * y1 * y2 := by
     rw [htau_eq]; ring
-  have h1m : 1 - c.d * env.get (i₀ + 3) = 1 - c.d * input_x1 * input_x2 * input_y1 * input_y2 := by
+  have h1m : 1 - c.d * env.get (i₀ + 3) = 1 - c.d * x1 * x2 * y1 * y2 := by
     rw [htau_eq]; ring
-  have hxnum : env.get i₀ + env.get (i₀ + 1) = input_x1 * input_y2 + input_y1 * input_x2 := by
+  have hxnum : env.get i₀ + env.get (i₀ + 1) = x1 * y2 + y1 * x2 := by
     rw [hbeta, hgamma]
   have hynum : env.get (i₀ + 2) + c.a * env.get i₀ - env.get (i₀ + 1) =
-      input_y1 * input_y2 - c.a * input_x1 * input_x2 := by
+      y1 * y2 - c.a * x1 * x2 := by
     rw [hdelta, hbeta, hgamma]; ring
-  simp only [Prod.mk.injEq]
-  constructor
-  · rw [eq_div_iff hden_p]
-    rw [h1p, hxnum] at hxout
-    linear_combination hxout
-  · rw [eq_div_iff hden_m]
-    rw [h1m, hynum] at hyout
-    linear_combination hyout
+  have heq : (env.get (i₀ + 4), env.get (i₀ + 5)) = c.edAdd (x1, y1) (x2, y2) := by
+    simp only [CurveParams.edAdd, Prod.mk.injEq]
+    constructor
+    · rw [eq_div_iff hden_p]
+      rw [h1p, hxnum] at hxout
+      linear_combination hxout
+    · rw [eq_div_iff hden_m]
+      rw [h1m, hynum] at hyout
+      linear_combination hyout
+  refine ⟨heq, ?_⟩
+  rw [heq]
+  exact c.edAdd_onCurve h1 h2
 
-theorem completeness (c : CurveParams (F p)) :
+theorem completeness (c : CompleteCurveParams (F p)) :
     Completeness (F p) (main c) (Assumptions c) := by
   circuit_proof_start
-  obtain ⟨hden_p, hden_m⟩ := h_assumptions
+  rcases input_p1 with ⟨x1, y1⟩
+  rcases input_p2 with ⟨x2, y2⟩
+  obtain ⟨hp1, hp2⟩ := h_input
+  obtain ⟨hx1, hy1⟩ := Prod.mk.inj hp1
+  obtain ⟨hx2, hy2⟩ := Prod.mk.inj hp2
+  obtain ⟨h1, h2⟩ := h_assumptions
+  obtain ⟨hden_p, hden_m⟩ := c.edAdd_denoms_ne_zero h1 h2
   obtain ⟨hbeta, hgamma, hdelta, htau, hxout, hyout⟩ := h_env
-  have htau_eq : env.get (i₀ + 3) = input_x1 * input_x2 * input_y1 * input_y2 := by
+  simp only [hx1, hy1, hx2, hy2] at hbeta hgamma hdelta ⊢
+  have htau_eq : env.get (i₀ + 3) = x1 * x2 * y1 * y2 := by
     rw [htau, hbeta, hgamma]; ring
   have h1p : 1 + c.d * env.get (i₀ + 3) ≠ 0 := by
     rw [htau_eq]; convert hden_p using 1; ring
@@ -150,7 +183,8 @@ theorem completeness (c : CurveParams (F p)) :
   · rw [hyout]
     field_simp [h1m]
 
-def circuit (c : CurveParams (F p)) : FormalCircuit (F p) Inputs fieldPair where
+/-- Complete-curve Twisted Edwards point addition circuit (`babyjub.circom`). -/
+def circuit (c : CompleteCurveParams (F p)) : FormalCircuit (F p) Inputs Point where
   main := main c
   elaborated := elaborated c
   Assumptions := Assumptions c
@@ -158,33 +192,13 @@ def circuit (c : CurveParams (F p)) : FormalCircuit (F p) Inputs fieldPair where
   soundness := soundness c
   completeness := completeness c
 
-/-- Complete-curve version of `BabyAdd`: assumes only curve membership of both inputs
-(non-vanishing denominators follow automatically from completeness). -/
-def circuitComplete (c : CompleteCurveParams (F p)) : FormalCircuit (F p) Inputs fieldPair where
-  main := main c.toCurveParams
-  elaborated := elaborated c.toCurveParams
-  Assumptions input := c.onCurve (input.x1, input.y1) ∧ c.onCurve (input.x2, input.y2)
-  Spec input output :=
-    output = c.edAdd (input.x1, input.y1) (input.x2, input.y2) ∧ c.onCurve output
-  soundness := by
-    intro i₀ env input_var input h_input h_assump h_holds
-    have hden := c.edAdd_denoms_ne_zero h_assump.1 h_assump.2
-    obtain ⟨hspec, hreq⟩ := soundness c.toCurveParams i₀ env input_var input h_input hden h_holds
-    refine ⟨⟨hspec, ?_⟩, hreq⟩
-    rw [hspec]
-    exact c.edAdd_onCurve h_assump.1 h_assump.2
-  completeness := by
-    intro i₀ env input_var h_env input h_input h_assump
-    have hden := c.edAdd_denoms_ne_zero h_assump.1 h_assump.2
-    exact completeness c.toCurveParams i₀ env input_var h_env input h_input hden
-
 /-- BN254 BabyJubjub addition circuit (`a = 168700`, `d = 168696`). -/
-def circuitBN254 : FormalCircuit (F pBN254) Inputs fieldPair :=
-  circuitComplete babyJubjub
+def circuitBN254 : FormalCircuit (F pBN254) Inputs Point :=
+  circuit babyJubjub
 
 /-- BLS12-381 Jubjub addition circuit (`a = -1`, `d = -10240/10241`). -/
-def circuitBLS12_381 : FormalCircuit (F pBLS12_381) Inputs fieldPair :=
-  circuitComplete jubjub
+def circuitBLS12_381 : FormalCircuit (F pBLS12_381) Inputs Point :=
+  circuit jubjub
 
 end BabyAdd
 
@@ -192,37 +206,46 @@ end BabyAdd
 
 namespace BabyDbl
 
-def main (c : CurveParams (F p)) (input : Var fieldPair (F p)) :
-    Circuit (F p) (Var fieldPair (F p)) :=
-  BabyAdd.circuit c { x1 := input.1, y1 := input.2, x2 := input.1, y2 := input.2 }
+def main (c : CompleteCurveParams (F p)) (input : Var Point (F p)) :
+    Circuit (F p) (Var Point (F p)) :=
+  BabyAdd.circuit c { p1 := input, p2 := input }
 
-def Assumptions (c : CurveParams (F p)) (P : F p × F p) : Prop :=
-  1 + c.d * P.1 * P.1 * P.2 * P.2 ≠ 0 ∧ 1 - c.d * P.1 * P.1 * P.2 * P.2 ≠ 0
+def Assumptions (c : CompleteCurveParams (F p)) (P : Point (F p)) : Prop :=
+  c.onCurve P
 
-def Spec (c : CurveParams (F p)) (P output : F p × F p) : Prop :=
-  output = c.edDbl P
+def Spec (c : CompleteCurveParams (F p)) (P output : Point (F p)) : Prop :=
+  output = c.edDbl P ∧ c.onCurve output
 
-instance elaborated (c : CurveParams (F p)) :
-    ElaboratedCircuit (F p) fieldPair fieldPair (main c) := by
+/-- Equivalence between `BabyDbl.Spec` and doubling `2 • P` on `TEPoint c`. -/
+lemma Spec_iff_tePoint {c : CompleteCurveParams (F p)} {P : Point (F p)}
+    (hP : c.onCurve P) {output : Point (F p)} :
+    Spec c P output ↔
+      ∃ hOut : c.onCurve output,
+        (⟨output.1, output.2, hOut⟩ : TEPoint c) = 2 • (⟨P.1, P.2, hP⟩ : TEPoint c) := by
+  constructor
+  · rintro ⟨heq, hOut⟩
+    exact ⟨hOut, TEPoint.ext_pair (by rw [TEPoint.toPair_two_nsmul]; exact heq)⟩
+  · rintro ⟨hOut, hte⟩
+    have h := congrArg TEPoint.toPair hte
+    rw [TEPoint.toPair_two_nsmul] at h
+    exact ⟨h, hOut⟩
+
+instance elaborated (c : CompleteCurveParams (F p)) :
+    ElaboratedCircuit (F p) Point Point (main c) := by
   elaborate_circuit
 
-theorem soundness (c : CurveParams (F p)) :
+theorem soundness (c : CompleteCurveParams (F p)) :
     Soundness (F p) (main c) (Assumptions c) (Spec c) := by
   circuit_proof_start [BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec, CurveParams.edDbl]
-  rcases input with ⟨x, y⟩
-  obtain ⟨hx_in, hy_in⟩ := Prod.mk.inj h_input
-  rw [hx_in, hy_in] at h_holds
   exact h_holds h_assumptions
 
-theorem completeness (c : CurveParams (F p)) :
+theorem completeness (c : CompleteCurveParams (F p)) :
     Completeness (F p) (main c) (Assumptions c) := by
   circuit_proof_start [BabyAdd.circuit, BabyAdd.Assumptions]
-  rcases input with ⟨x, y⟩
-  obtain ⟨hx_in, hy_in⟩ := Prod.mk.inj h_input
-  rw [hx_in, hy_in]
   exact h_assumptions
 
-def circuit (c : CurveParams (F p)) : FormalCircuit (F p) fieldPair fieldPair where
+/-- Complete-curve Twisted Edwards point doubling circuit (`babyjub.circom`). -/
+def circuit (c : CompleteCurveParams (F p)) : FormalCircuit (F p) Point Point where
   main := main c
   elaborated := elaborated c
   Assumptions := Assumptions c
@@ -231,33 +254,13 @@ def circuit (c : CurveParams (F p)) : FormalCircuit (F p) fieldPair fieldPair wh
   completeness := completeness c
   computableWitnesses := by computable_witnesses [BabyAdd.circuit]
 
-/-- Complete-curve version of `BabyDbl`: assumes only curve membership of the input point. -/
-def circuitComplete (c : CompleteCurveParams (F p)) :
-    FormalCircuit (F p) fieldPair fieldPair where
-  main := main c.toCurveParams
-  elaborated := elaborated c.toCurveParams
-  Assumptions P := c.onCurve P
-  Spec P output := output = c.edDbl P ∧ c.onCurve output
-  soundness := by
-    intro i₀ env input_var input h_input h_assump h_holds
-    have hden := c.edAdd_denoms_ne_zero h_assump h_assump
-    obtain ⟨hspec, hreq⟩ := soundness c.toCurveParams i₀ env input_var input h_input hden h_holds
-    refine ⟨⟨hspec, ?_⟩, hreq⟩
-    rw [hspec]
-    exact c.edAdd_onCurve h_assump h_assump
-  completeness := by
-    intro i₀ env input_var h_env input h_input h_assump
-    have hden := c.edAdd_denoms_ne_zero h_assump h_assump
-    exact completeness c.toCurveParams i₀ env input_var h_env input h_input hden
-  computableWitnesses := by computable_witnesses [BabyAdd.circuit]
-
 /-- BN254 BabyJubjub doubling circuit (`a = 168700`, `d = 168696`). -/
-def circuitBN254 : FormalCircuit (F pBN254) fieldPair fieldPair :=
-  circuitComplete babyJubjub
+def circuitBN254 : FormalCircuit (F pBN254) Point Point :=
+  circuit babyJubjub
 
 /-- BLS12-381 Jubjub doubling circuit (`a = -1`, `d = -10240/10241`). -/
-def circuitBLS12_381 : FormalCircuit (F pBLS12_381) fieldPair fieldPair :=
-  circuitComplete jubjub
+def circuitBLS12_381 : FormalCircuit (F pBLS12_381) Point Point :=
+  circuit jubjub
 
 end BabyDbl
 
