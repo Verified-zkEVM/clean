@@ -52,6 +52,7 @@ public import Clean.Examples.FibonacciVm.Ensemble
 public import Clean.Examples.OpcodeVm.Ensemble
 public import Clean.Examples.BinaryFibonacci.Ensemble
 public import Clean.Gadgets.SHA256.SHA256Compress
+public import Clean.Gadgets.Poseidon2.Permutation
 public import Clean.Backends.Circom.Ast
 public import Clean.Backends.Circom.Compile
 public import Clean.Backends.Circom.R1CS
