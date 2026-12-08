@@ -39,6 +39,8 @@ structure TopLevelOptions where
       followed by `PrvInput`). Empty enables lenient mode (single JSON key
       holding all inputs); non-empty enables strict Circom 2 FNV-1a key matching. -/
   inputNames : List String := []
+  /-- Certified R1CS constraint optimization level (`O0` / `O1` / `O2`). Default `O0`. -/
+  optLevel : OptLevel := .O0
 deriving Repr, Inhabited
 
 /-- Bundled snarkjs-ready artifacts produced from a `TopLevelCircuit` via a
@@ -155,7 +157,7 @@ def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledCircuit (F p)) := do
   let plan ← top.preparePlan "TopLevelCircuit.compile" opts
   let wasm ← compileModuleFromPlan opts.inputNames plan
-  let constraints ← compileConstraintsFromPlan plan
+  let constraints ← compileConstraintsFromPlan plan opts.optLevel
   let r1csBin := constraints.toBin
   let r1csJsonThunk := Thunk.mk fun _ => constraints.toJson
   pure { wasm, r1csBin, constraints, r1csJsonThunk }
@@ -170,7 +172,7 @@ def toWasm (top : TopLevelCircuit (F p) PubInput PrvInput Output)
 @[expose] def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledConstraints (F p)) := do
   let plan ← top.preparePlan "TopLevelCircuit.toR1CS" opts
-  compileConstraintsFromPlan plan
+  compileConstraintsFromPlan plan opts.optLevel
 
 /-- Compile a `TopLevelCircuit` to the binary `.r1cs` format consumed by `snarkjs`. -/
 def toR1CSBin (top : TopLevelCircuit (F p) PubInput PrvInput Output)

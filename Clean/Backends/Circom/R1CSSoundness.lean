@@ -1965,7 +1965,8 @@ theorem TopLevelCircuit.soundness_r1cs
     {cc : CompiledConstraints (F p)}
     (h : top.toR1CS opts = .ok cc)
     {w : ℕ → F p} (hw : Sat w cc.constraints)
-    (hA : top.PublicAssumptions (readSignals PubInput w (1 + size Output))) :
+    (hA : top.PublicAssumptions (readSignals PubInput w (1 + size Output)))
+    (hOpt : opts.optLevel = .O0 := by rfl) :
     cc.fieldPrime = p ∧
     cc.nOutputs = size Output ∧
     cc.nPubInputs = size PubInput ∧
@@ -1975,6 +1976,7 @@ theorem TopLevelCircuit.soundness_r1cs
       (readSignals PrvInput w (1 + size Output + size PubInput))
       (readSignals Output w 1) := by
   unfold TopLevelCircuit.toR1CS at h
+  rw [hOpt] at h
   simp only [bind, Except.bind] at h
   cases hplan : top.preparePlan "TopLevelCircuit.toR1CS" opts with
   | error e => simp [hplan] at h
@@ -2071,7 +2073,7 @@ theorem TopLevelCircuit.soundness_r1cs
     exact hspec
 
 /-- **End-to-end soundness through any certified optimization / wire-compaction pass.**
-Given a `TopLevelCircuit` compiled to `cc` and any R1CS `cs'` proved `RenumberEquisat` to
+Given a `TopLevelCircuit` compiled at `.O0` to `cc` and any R1CS `cs'` proved `RenumberEquisat` to
 `cc.constraints` on public signals `· ≤ cc.nOutputs + cc.nPubInputs`, any witness `w'`
 satisfying `cs'` yields a private input `prv` such that `top.Spec pub prv out` holds on
 the public signals read directly from `w'`, assuming only `top.PublicAssumptions pub`. -/
@@ -2085,12 +2087,14 @@ theorem TopLevelCircuit.soundness_r1cs_renumberEquisat
     {cs' : List (Constraint (F p))}
     (heq : RenumberEquisat (fun s => s ≤ cc.nOutputs + cc.nPubInputs) cc.constraints cs')
     {w' : ℕ → F p} (hw' : Sat w' cs')
-    (hA : top.PublicAssumptions (readSignals PubInput w' (1 + size Output))) :
+    (hA : top.PublicAssumptions (readSignals PubInput w' (1 + size Output)))
+    (hOpt : opts.optLevel = .O0 := by rfl) :
     ∃ prv : PrvInput (F p),
       top.Spec (readSignals PubInput w' (1 + size Output)) prv (readSignals Output w' 1) := by
   obtain ⟨w, hagree, hw⟩ := heq.backward w' hw'
   have hmeta : cc.nOutputs = size Output ∧ cc.nPubInputs = size PubInput := by
     unfold TopLevelCircuit.toR1CS at h
+    rw [hOpt] at h
     simp only [bind, Except.bind] at h
     cases hplan : top.preparePlan "TopLevelCircuit.toR1CS" opts with
     | error e => simp [hplan] at h
@@ -2128,9 +2132,105 @@ theorem TopLevelCircuit.soundness_r1cs_renumberEquisat
   have hA' : top.PublicAssumptions (readSignals PubInput w (1 + size Output)) := by
     rw [hpubEq]
     exact hA
-  obtain ⟨_, _, _, _, hspec⟩ := TopLevelCircuit.soundness_r1cs top h hw hA'
+  obtain ⟨_, _, _, _, hspec⟩ := TopLevelCircuit.soundness_r1cs top h hw hA' hOpt
   rw [hpubEq, houtEq] at hspec
   exact ⟨readSignals PrvInput w (1 + size Output + size PubInput), hspec⟩
+
+/-- **Optimization equisatisfiability for `compileConstraintsFromPlan`**: compiling a plan
+with any `optLevel : OptLevel` produces constraints that are `Equisat` (on public signals
+`0 .. nOutputs + nPubInputs`) to the unoptimized `.O0` constraints, with identical header metadata. -/
+theorem compileConstraintsFromPlan_opt_equisat
+    {plan : CircuitPlan (F p)} {optLevel : OptLevel} {cc : CompiledConstraints (F p)}
+    (h : compileConstraintsFromPlan plan optLevel = .ok cc) :
+    ∃ cc0 : CompiledConstraints (F p),
+      compileConstraintsFromPlan plan .O0 = .ok cc0 ∧
+      cc.fieldPrime = cc0.fieldPrime ∧
+      cc.nOutputs = cc0.nOutputs ∧
+      cc.nPubInputs = cc0.nPubInputs ∧
+      cc.nPrvInputs = cc0.nPrvInputs ∧
+      Equisat (fun s => s ≤ cc0.nOutputs + cc0.nPubInputs) cc0.constraints cc.constraints := by
+  unfold compileConstraintsFromPlan at h ⊢
+  simp only [bind, Except.bind, pure, Except.pure] at h ⊢
+  cases hp : processOps plan.vm plan.flatOps
+      { nextSignal := 1 + plan.vm.numInputs + plan.witnessCount } with
+  | error e => simp [hp] at h
+  | ok r =>
+    simp only [hp, Except.ok.injEq] at h
+    subst h
+    refine ⟨_, rfl, rfl, rfl, rfl, rfl, ?_⟩
+    exact optimizeConstraints_equisat optLevel (plan.vm.numOutputs + plan.numPubInputs)
+      (dedupConstraints r.1.reverse)
+
+/-- **End-to-end soundness of `TopLevelCircuit.toR1CS` at any `OptLevel` (`O0`/`O1`/`O2`).**
+
+Any witness `w` satisfying the compiled R1CS constraints yields a private input `prv`
+such that `top.Spec pub prv out` holds on the public signals read directly from `w`,
+assuming **only** `top.PublicAssumptions pub` (no private-input assumption):
+- `out = readSignals Output w 1` (`.r1cs` signals `1 .. nOutputs`),
+- `pub = readSignals PubInput w (1 + size Output)` (`.r1cs` signals
+  `1 + nOutputs .. nOutputs + nPubInputs`),
+- `cc.fieldPrime = p`, `cc.nOutputs = size Output`, `cc.nPubInputs = size PubInput`,
+  and `cc.nPrvInputs = size PrvInput`. -/
+theorem TopLevelCircuit.soundness_r1cs_opt
+    {PubInput PrvInput Output : TypeMap}
+    [ProvableType PubInput] [ProvableType PrvInput] [ProvableType Output]
+    (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+    {opts : TopLevelOptions}
+    {cc : CompiledConstraints (F p)}
+    (h : top.toR1CS opts = .ok cc)
+    {w : ℕ → F p} (hw : Sat w cc.constraints)
+    (hA : top.PublicAssumptions (readSignals PubInput w (1 + size Output))) :
+    cc.fieldPrime = p ∧
+    cc.nOutputs = size Output ∧
+    cc.nPubInputs = size PubInput ∧
+    cc.nPrvInputs = size PrvInput ∧
+    ∃ prv : PrvInput (F p),
+      top.Spec (readSignals PubInput w (1 + size Output)) prv (readSignals Output w 1) := by
+  unfold TopLevelCircuit.toR1CS at h
+  simp only [bind, Except.bind] at h
+  cases hplan : top.preparePlan "TopLevelCircuit.toR1CS" opts with
+  | error e => simp [hplan] at h
+  | ok plan =>
+    simp only [hplan] at h
+    obtain ⟨cc0, h0, hfp, hout, hpub, hprv, heq⟩ := compileConstraintsFromPlan_opt_equisat h
+    have hcc0 : top.toR1CS { opts with optLevel := .O0 } = .ok cc0 := by
+      unfold TopLevelCircuit.toR1CS
+      simp only [bind, Except.bind]
+      have hplanEq : top.preparePlan "TopLevelCircuit.toR1CS" { opts with optLevel := .O0 } = .ok plan := hplan
+      rw [hplanEq]
+      exact h0
+    have hspec := TopLevelCircuit.soundness_r1cs_renumberEquisat top hcc0 heq.toRenumberEquisat hw hA rfl
+    obtain ⟨w0, hagree, hw0⟩ := heq.backward w hw
+    have hA0 : top.PublicAssumptions (readSignals PubInput w0 (1 + size Output)) := by
+      have hpubEq : readSignals PubInput w0 (1 + size Output) = readSignals PubInput w (1 + size Output) := by
+        unfold TopLevelCircuit.preparePlan at hplan; dsimp only at hplan
+        obtain ⟨hvalid, _, _, houtVarsEq, _, htail⟩ := prepareCircuitPlanFromFlat_valid hplan
+        obtain ⟨_, hPubEq, _⟩ := htail rfl
+        have hresLen : (resolveOutputVars
+            (Operations.toFlat ((top.main (varFromOffset (ProvablePair PubInput PrvInput) 0)).operations
+              (size (ProvablePair PubInput PrvInput))))
+            (size (ProvablePair PubInput PrvInput))
+            (toElements (M := Output) (top.output (varFromOffset (ProvablePair PubInput PrvInput) 0)
+              (size (ProvablePair PubInput PrvInput)))).toList).2.length = size Output := by
+          rw [resolveOutputVars_length]; simp
+        have hmeta0 : cc0.nOutputs = size Output ∧ cc0.nPubInputs = size PubInput := by
+          unfold compileConstraintsFromPlan at h0
+          simp only [bind, Except.bind, pure, Except.pure] at h0
+          cases hp : processOps plan.vm plan.flatOps
+              { nextSignal := 1 + plan.vm.numInputs + plan.witnessCount } with
+          | error e => simp [hp] at h0
+          | ok r =>
+            simp only [hp, Except.ok.injEq] at h0; subst h0
+            refine ⟨by rw [hvalid.numOutputs_eq, houtVarsEq, hresLen], ?_⟩
+            change plan.numPubInputs = size PubInput
+            rw [hPubEq]
+            change (size PubInput + size PrvInput) - size PrvInput = size PubInput
+            omega
+        exact readSignals_congr PubInput fun i hi => hagree (1 + size Output + i) (by omega)
+      rw [hpubEq]; exact hA
+    obtain ⟨hp0, hout0, hpub0, hprv0, _⟩ :=
+      TopLevelCircuit.soundness_r1cs top hcc0 hw0 hA0 rfl
+    exact ⟨hfp.trans hp0, hout.trans hout0, hpub.trans hpub0, hprv.trans hprv0, hspec⟩
 
 end TopLevelSoundness
 
