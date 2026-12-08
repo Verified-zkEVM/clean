@@ -116,9 +116,13 @@ structure CompiledConstraints (F : Type) where
       wireToLabel := some compacted.wireToOrig
     }
 
-/-- Serialize extracted constraints to pretty-printed snarkjs-compatible R1CS JSON. -/
+/-- Serialize extracted constraints to pretty-printed snarkjs-compatible R1CS JSON,
+including the `map` (`wire2label`) array matching binary `.r1cs` Section 3. -/
 def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
   let constraintsArr := Json.arr (cc.constraints.map constraintToJson |>.toArray)
+  let mapArr := match cc.wireToLabel with
+    | some tbl => Json.arr (tbl.map fun (n : ℕ) => Json.num n)
+    | none => Json.arr ((Array.range cc.nVars).map fun (n : ℕ) => Json.num n)
   let json := Json.mkObj [
     ("n8", Json.num cc.n8),
     ("prime", Json.str (toString cc.fieldPrime)),
@@ -128,7 +132,8 @@ def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
     ("nPrvInputs", Json.num cc.nPrvInputs),
     ("nLabels", Json.num cc.nLabels),
     ("nConstraints", Json.num cc.constraints.length),
-    ("constraints", constraintsArr)
+    ("constraints", constraintsArr),
+    ("map", mapArr)
   ]
   json.pretty
 

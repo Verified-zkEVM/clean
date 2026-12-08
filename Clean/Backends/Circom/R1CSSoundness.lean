@@ -255,11 +255,11 @@ theorem signalOrder_spec {totalVars numInputs : ℕ} {outputVars prvInputVars : 
     constructor
     · rintro ⟨hv, hnot⟩
       rw [hisPrv v hv] at hnot
-      exact ⟨hv, by simpa using hnot⟩
+      exact ⟨hv, decide_eq_false_iff_not.mp hnot⟩
     · rintro ⟨hv, hnot⟩
       refine ⟨hv, ?_⟩
       rw [hisPrv v hv]
-      simpa using hnot
+      exact decide_eq_false hnot
   have hothMem : ∀ v, v ∈ otherWitnessVars ↔ numInputs ≤ v ∧ v < totalVars ∧ v ∉ outputVars := by
     intro v
     simp only [otherWitnessVars, List.mem_filter, List.mem_map, List.mem_range, Bool.not_eq_true']
@@ -267,11 +267,11 @@ theorem signalOrder_spec {totalVars numInputs : ℕ} {outputVars prvInputVars : 
     · rintro ⟨⟨i, hi, rfl⟩, hnot⟩
       have hlt : numInputs + i < totalVars := by omega
       rw [hisOut _ hlt] at hnot
-      exact ⟨Nat.le_add_right _ _, hlt, by simpa using hnot⟩
+      exact ⟨Nat.le_add_right _ _, hlt, decide_eq_false_iff_not.mp hnot⟩
     · rintro ⟨hge, hlt, hnot⟩
       refine ⟨⟨v - numInputs, by omega, by omega⟩, ?_⟩
       rw [hisOut _ hlt]
-      simpa using hnot
+      exact decide_eq_false hnot
   have hpubNodup : pubInputVars.Nodup := List.nodup_range.filter _
   have hothNodup : otherWitnessVars.Nodup :=
     (List.nodup_range.map (fun _ _ h => by omega)).filter _
@@ -368,7 +368,7 @@ theorem prepareCircuitPlanFromFlat_valid {caller : String} {fieldPrime numInputs
   · simp [hPrime, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   simp only [hPrime, ↓reduceIte] at h
   have hPrimeEq : fieldPrime = FiniteField.size F := by
-    by_contra hne; exact hPrime hne.symm
+    by_contra hne; exact hPrime (Ne.symm hne)
   by_cases h2 : numWords = 1 ∧ fieldPrime > singleWordPrimeMax
   · simp [h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   simp only [h2, ↓reduceIte] at h
@@ -410,7 +410,8 @@ theorem prepareCircuitPlanFromFlat_valid {caller : String} {fieldPrime numInputs
           signalOrder_spec hle houtNodup houtRange hprvNodup hprvRange
         set order := signalOrder totalVars numInputs outputVarIdx prvVars
         have hordBound : ∀ v ∈ order, v < (Array.replicate totalVars 0).size := fun v hv => by
-          simpa using (hordMem v).mp hv
+          rw [Array.size_replicate]
+          exact (hordMem v).mp hv
         have htblSize : (buildVarToSignal totalVars numInputs outputVarIdx prvVars).size = totalVars := by
           simp [buildVarToSignal, fillSignals_size]
         have hgetIdx : ∀ (k : ℕ) (hk : k < order.length),
@@ -1588,7 +1589,8 @@ theorem lowerAssert_complete (vm : VarMap) (env : Environment F) (base : ℕ)
           constraintBelow_prodRow hpB.1 hpB.2 hsb.1
         have hrow : Constraint.Holds w1 (prodRow p.1 p.2.1 p.2.2 s.lin) := by
           rw [holds_prodRow]
-          simpa only [evalSym, hp, evalProds_cons, evalProds_nil, add_zero, he0] using ev1
+          simp only [evalSym, hp, evalProds_cons, evalProds_nil, add_zero, he0] at ev1
+          exact ev1
         refine ⟨by rw [addRow_nextSignal]; exact constraintBelow_addRow h1_st1 hcbRow hcb1,
           w1, hag1, (holds_addRow_iff h0_1 _ st1).mpr ⟨hrow, hh1⟩⟩
       | cons p2 ps' =>
@@ -1872,7 +1874,8 @@ theorem resolveOutputVarsAux_spec (rawFlatOps : List (FlatOperation (F p)))
         have hstep := hrest k' hk'
         simp only [List.getElem_cons_succ]
         have hidxEq : outRev.length + (k' + 1) = (nextVar :: outRev).length + k' := by simp; omega
-        simpa only [hidxEq] using hstep
+        simp only [hidxEq]
+        exact hstep
     dsimp only [resolveOutputVarsAux]
     cases e with
     | var iv =>
@@ -1897,7 +1900,8 @@ theorem resolveOutputVarsAux_spec (rawFlatOps : List (FlatOperation (F p)))
           have hstep := hrest k' hk'
           simp only [List.getElem_cons_succ]
           have hidxEq : outRev.length + (k' + 1) = (v :: outRev).length + k' := by simp; omega
-          simpa only [hidxEq] using hstep
+          simp only [hidxEq]
+          exact hstep
       · exact hMat (.var ⟨v⟩)
     | const c => exact hMat (.const c)
     | add a b => exact hMat (.add a b)
@@ -2038,13 +2042,14 @@ theorem TopLevelCircuit.soundness_r1cs
       congr 1
       ext k hk
       simp only [Vector.getElem_map, Vector.getElem_ofFn]
-      have hkOut : k < outExprs.length := by simp [outExprs, hk]
+      have hkOut : k < outExprs.length := by
+        simp only [outExprs, Vector.length_toList]
+        exact hk
       have hgetOut := (hresSpec.2 hflatHold).2.2 k hkOut
       simp only [List.length_nil, Nat.zero_add] at hgetOut
       have hkVar : k < plan.vm.outputVars.length := by
-        rw [houtVarsEq]
-        change k < res.2.length
-        omega
+        rw [houtVarsEq, hresLen]
+        exact hk
       have hsigOut := hvalid.output_sig k hkVar
       have hvarEq : plan.vm.outputVars[k] = res.2[k]'(by omega) := by
         simp [houtVarsEq]

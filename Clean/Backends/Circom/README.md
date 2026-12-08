@@ -88,7 +88,7 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
     circuit_proof_start [Circomlib.Poseidon.Poseidon2.circuit, Circomlib.Poseidon.circuit,
       Circomlib.Poseidon.Spec]
     subst h_input
-    exact h_holds trivial
+    exact h_holds
   completeness := by
     circuit_proof_start [Circomlib.Poseidon.Poseidon2.circuit, Circomlib.Poseidon.circuit]
 

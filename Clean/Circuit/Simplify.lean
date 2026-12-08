@@ -182,8 +182,8 @@ theorem evalTerms_mergeTerms (env : Environment F) :
 
 theorem mem_keys_mergeTerms :
     ∀ (a b : List (ℕ × F)) {v : ℕ}, v ∈ keys (mergeTerms a b) → v ∈ keys a ∨ v ∈ keys b
-  | [], bs, v, hv => .inr (by simpa [mergeTerms] using hv)
-  | a :: as, [], v, hv => .inl (by simpa [mergeTerms] using hv)
+  | [], bs, v, hv => .inr (by unfold mergeTerms at hv; exact hv)
+  | a :: as, [], v, hv => .inl (by unfold mergeTerms at hv; exact hv)
   | (va, ca) :: as, (vb, cb) :: bs, v, hv => by
     unfold mergeTerms at hv
     split_ifs at hv with h1 h2 h3
@@ -211,8 +211,8 @@ theorem mem_keys_mergeTerms :
 
 theorem sorted_mergeTerms :
     ∀ {a b : List (ℕ × F)}, Sorted a → Sorted b → Sorted (mergeTerms a b)
-  | [], bs, _, hb => by simpa [mergeTerms] using hb
-  | a :: as, [], ha, _ => by simpa [mergeTerms] using ha
+  | [], bs, _, hb => by unfold mergeTerms; exact hb
+  | a :: as, [], ha, _ => by unfold mergeTerms; exact ha
   | (va, ca) :: as, (vb, cb) :: bs, ha, hb => by
     simp only [Sorted, keys, List.map_cons, List.pairwise_cons] at ha hb
     obtain ⟨ha1, ha2⟩ := ha
@@ -246,8 +246,8 @@ theorem sorted_mergeTerms :
 
 theorem nonzero_mergeTerms :
     ∀ {a b : List (ℕ × F)}, Nonzero a → Nonzero b → Nonzero (mergeTerms a b)
-  | [], bs, _, hb => by simpa [mergeTerms] using hb
-  | a :: as, [], ha, _ => by simpa [mergeTerms] using ha
+  | [], bs, _, hb => by unfold mergeTerms; exact hb
+  | a :: as, [], ha, _ => by unfold mergeTerms; exact ha
   | (va, ca) :: as, (vb, cb) :: bs, ha, hb => by
     have ha' : Nonzero as := fun w d h => ha w d (List.mem_cons_of_mem _ h)
     have hb' : Nonzero bs := fun w d h => hb w d (List.mem_cons_of_mem _ h)
@@ -422,104 +422,212 @@ theorem vars_linToExpr (l : Lin F) {u : ℕ} (hu : u ∈ (linToExpr l).vars) : u
 def RespectsMap (env : Environment F) (m : Std.HashMap ℕ (Lin F)) : Prop :=
   ∀ (x : ℕ) (r : Lin F), m[x]? = some r → env.get x = evalLin env r
 
-/-- One-hop linear substitution using a `Std.HashMap`. -/
+/-- Strictly descending variable indices (for O(1) reverse accumulation of untouched terms). -/
+def RevSorted (lc : List (ℕ × F)) : Prop := (keys lc).Pairwise (· > ·)
+
+omit [FiniteField F] in
+theorem sorted_reverse_of_revSorted {lc : List (ℕ × F)} (h : RevSorted lc) :
+    Sorted lc.reverse := by
+  simp only [Sorted, keys, List.map_reverse, List.pairwise_reverse]
+  exact h
+
+theorem nonzero_reverse {lc : List (ℕ × F)} (h : Nonzero lc) : Nonzero lc.reverse := by
+  intro v c hvc
+  exact h v c (List.mem_reverse.mp hvc)
+
+theorem evalTerms_reverse (env : Environment F) (lc : List (ℕ × F)) :
+    evalTerms env lc.reverse = evalTerms env lc :=
+  evalTerms_perm env (List.reverse_perm lc)
+
+/-- Single step of `substLin1`: collects strictly ascending untouched nonzero terms in reverse
+into `keptRev` in O(1) each, and merges substituted RHSs (plus any out-of-order untouched
+terms on non-canonical inputs) into `extra`. -/
+def substLin1Step (m : Std.HashMap ℕ (Lin F))
+    (acc : List (ℕ × F) × Lin F) (term : ℕ × F) : List (ℕ × F) × Lin F :=
+  let (keptRev, extra) := acc
+  let (v, c) := term
+  match m[v]? with
+  | some r => (keptRev, addLin extra (scaleLin c r))
+  | none =>
+    if c = 0 then (keptRev, extra)
+    else match keptRev with
+      | [] => ([(v, c)], extra)
+      | (prev, _) :: _ =>
+        if prev < v then ((v, c) :: keptRev, extra)
+        else (keptRev, addLin extra (0, [(v, c)]))
+
+/-- One-hop linear substitution using a `Std.HashMap`.
+Collects untouched ascending terms in reverse in O(|l.2|) and merges only substituted RHSs
+into `extra`, avoiding quadratic prefix merges when `m` is empty or has few hits. -/
 def substLin1 (m : Std.HashMap ℕ (Lin F)) (l : Lin F) : Lin F :=
-  l.2.foldl (fun acc (v, c) =>
-    match m[v]? with
-    | some r => addLin acc (scaleLin c r)
-    | none => if c = 0 then acc else addLin acc (0, [(v, c)])) (l.1, [])
+  let (keptRev, extra) := l.2.foldl (substLin1Step m) ([], (l.1, []))
+  (extra.1, mergeTerms keptRev.reverse extra.2)
 
 private theorem evalLin_foldl_substLin1 {env : Environment F} {m : Std.HashMap ℕ (Lin F)}
     (hm : RespectsMap env m) :
-    ∀ (lc : List (ℕ × F)) (acc : Lin F),
-      evalLin env (lc.foldl (fun acc (v, c) =>
-        match m[v]? with
-        | some r => addLin acc (scaleLin c r)
-        | none => if c = 0 then acc else addLin acc (0, [(v, c)])) acc) =
-      evalLin env acc + evalTerms env lc
-  | [], acc => by simp
-  | (v, c) :: tl, acc => by
-    simp only [List.foldl_cons, evalLin_foldl_substLin1 hm tl]
+    ∀ (lc keptRev : List (ℕ × F)) (extra : Lin F),
+      let res := lc.foldl (substLin1Step m) (keptRev, extra)
+      evalTerms env res.1 + evalLin env res.2 =
+        evalTerms env keptRev + evalLin env extra + evalTerms env lc
+  | [], _, _ => by simp
+  | (v, c) :: tl, keptRev, extra => by
+    simp only [List.foldl_cons, substLin1Step]
     cases hv : m[v]? with
     | none =>
       dsimp only
       split_ifs with hc
-      · simp [hc]
-      · rw [evalLin_addLin]
-        simp only [evalLin, evalTerms_cons, evalTerms_nil]
+      · rw [evalLin_foldl_substLin1 hm tl keptRev extra, evalTerms_cons, hc]
         ring
+      · cases keptRev with
+        | nil =>
+          rw [evalLin_foldl_substLin1 hm tl [(v, c)] extra, evalTerms_cons, evalTerms_nil,
+            evalTerms_cons]
+          ring
+        | cons hd rest =>
+          rcases hd with ⟨prev, cp⟩
+          dsimp only
+          split_ifs with hlt
+          · rw [evalLin_foldl_substLin1 hm tl ((v, c) :: (prev, cp) :: rest) extra]
+            simp only [evalTerms_cons]
+            ring
+          · rw [evalLin_foldl_substLin1 hm tl ((prev, cp) :: rest) (addLin extra (0, [(v, c)])),
+              evalLin_addLin]
+            simp only [evalLin, evalTerms_cons, evalTerms_nil]
+            ring
     | some r =>
       dsimp only
-      simp only [evalLin_addLin, evalLin_scaleLin, evalTerms_cons]
-      rw [hm v r hv]
+      rw [evalLin_foldl_substLin1 hm tl keptRev (addLin extra (scaleLin c r)),
+        evalLin_addLin, evalLin_scaleLin, evalTerms_cons, hm v r hv]
       ring
 
 theorem evalLin_substLin1 {env : Environment F} {m : Std.HashMap ℕ (Lin F)}
     (hm : RespectsMap env m) (l : Lin F) :
     evalLin env (substLin1 m l) = evalLin env l := by
   unfold substLin1
-  rw [evalLin_foldl_substLin1 hm]
-  simp [evalLin]
+  dsimp only [evalLin]
+  rw [evalTerms_mergeTerms, evalTerms_reverse]
+  have h := evalLin_foldl_substLin1 hm l.2 [] (l.1, [])
+  dsimp only [evalLin] at h
+  rw [evalTerms_nil, zero_add, add_zero] at h
+  linear_combination h
+
+omit [FiniteField F] in
+private theorem revSorted_cons {v prev : ℕ} {c cp : F} {rest : List (ℕ × F)}
+    (hlt : prev < v) (h : RevSorted ((prev, cp) :: rest)) :
+    RevSorted ((v, c) :: (prev, cp) :: rest) := by
+  simp only [RevSorted, keys, List.map_cons, List.pairwise_cons] at h ⊢
+  refine ⟨fun w hw => ?_, h⟩
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact hlt
+  · exact Nat.lt_trans (h.1 w hw) hlt
 
 private theorem linWF_foldl_substLin1 {m : Std.HashMap ℕ (Lin F)}
     (hwf : ∀ (x : ℕ) (r : Lin F), m[x]? = some r → LinWF r) :
-    ∀ (lc : List (ℕ × F)) (acc : Lin F), LinWF acc →
-      LinWF (lc.foldl (fun acc (v, c) =>
-        match m[v]? with
-        | some r => addLin acc (scaleLin c r)
-        | none => if c = 0 then acc else addLin acc (0, [(v, c)])) acc)
-  | [], _, hacc => hacc
-  | (v, c) :: tl, acc, hacc => by
-    simp only [List.foldl_cons]
-    apply linWF_foldl_substLin1 hwf tl
+    ∀ (lc keptRev : List (ℕ × F)) (extra : Lin F),
+      RevSorted keptRev → Nonzero keptRev → LinWF extra →
+      let res := lc.foldl (substLin1Step m) (keptRev, extra)
+      RevSorted res.1 ∧ Nonzero res.1 ∧ LinWF res.2
+  | [], _, _, hs, hnz, hex => ⟨hs, hnz, hex⟩
+  | (v, c) :: tl, keptRev, extra, hs, hnz, hex => by
+    simp only [List.foldl_cons, substLin1Step]
     cases hv : m[v]? with
     | none =>
+      dsimp only
       split_ifs with hc
-      · exact hacc
-      · exact linWF_addLin hacc ⟨sorted_singleton v c, nonzero_singleton hc⟩
-    | some r => exact linWF_addLin hacc (linWF_scaleLin c (hwf v r hv))
+      · exact linWF_foldl_substLin1 hwf tl keptRev extra hs hnz hex
+      · cases keptRev with
+        | nil =>
+          exact linWF_foldl_substLin1 hwf tl [(v, c)] extra
+            (List.pairwise_singleton _ _) (nonzero_singleton hc) hex
+        | cons hd rest =>
+          rcases hd with ⟨prev, cp⟩
+          dsimp only
+          split_ifs with hlt
+          · refine linWF_foldl_substLin1 hwf tl ((v, c) :: (prev, cp) :: rest) extra
+              (revSorted_cons hlt hs) ?_ hex
+            intro w d hwd
+            rcases List.mem_cons.mp hwd with heq | hmem
+            · injection heq with _ hcd; rw [hcd]; exact hc
+            · exact hnz w d hmem
+          · exact linWF_foldl_substLin1 hwf tl ((prev, cp) :: rest) (addLin extra (0, [(v, c)]))
+              hs hnz (linWF_addLin hex ⟨sorted_singleton v c, nonzero_singleton hc⟩)
+    | some r =>
+      dsimp only
+      exact linWF_foldl_substLin1 hwf tl keptRev (addLin extra (scaleLin c r))
+        hs hnz (linWF_addLin hex (linWF_scaleLin c (hwf v r hv)))
 
 theorem linWF_substLin1 {m : Std.HashMap ℕ (Lin F)}
     (hwf : ∀ (x : ℕ) (r : Lin F), m[x]? = some r → LinWF r) (l : Lin F) :
-    LinWF (substLin1 m l) :=
-  linWF_foldl_substLin1 hwf l.2 (l.1, []) ⟨sorted_nil, nonzero_nil⟩
+    LinWF (substLin1 m l) := by
+  unfold substLin1
+  have ⟨hs, hnz, hex⟩ := linWF_foldl_substLin1 hwf l.2 [] (l.1, [])
+    List.Pairwise.nil nonzero_nil ⟨sorted_nil, nonzero_nil⟩
+  exact ⟨sorted_mergeTerms (sorted_reverse_of_revSorted hs) hex.1,
+    nonzero_mergeTerms (nonzero_reverse hnz) hex.2⟩
 
 private theorem mem_keys_foldl_substLin1 {m : Std.HashMap ℕ (Lin F)} {P : ℕ → Prop} :
-    ∀ (lc : List (ℕ × F)) (acc : Lin F),
-      (∀ u ∈ keys acc.2, P u) →
+    ∀ (lc keptRev : List (ℕ × F)) (extra : Lin F),
+      (∀ u ∈ keys keptRev, P u) →
+      (∀ u ∈ keys extra.2, P u) →
       (∀ v ∈ keys lc, m[v]? = none → P v) →
       (∀ (v : ℕ) (r : Lin F), m[v]? = some r → ∀ u ∈ keys r.2, P u) →
-      ∀ u ∈ keys (lc.foldl (fun acc (v, c) =>
-        match m[v]? with
-        | some r => addLin acc (scaleLin c r)
-        | none => if c = 0 then acc else addLin acc (0, [(v, c)])) acc).2, P u
-  | [], acc, hacc, _, _, u, hu => hacc u hu
-  | (v, c) :: tl, acc, hacc, hlc, hm, u, hu => by
-    simp only [List.foldl_cons] at hu
-    apply mem_keys_foldl_substLin1 tl _ _
-      (fun w hw hmn => hlc w (by simp only [keys, List.map_cons, List.mem_cons]; exact .inr hw) hmn) hm u hu
-    intro w hw
+      let res := lc.foldl (substLin1Step m) (keptRev, extra)
+      (∀ u ∈ keys res.1, P u) ∧ (∀ u ∈ keys res.2.2, P u)
+  | [], _, _, hk, he, _, _ => ⟨hk, he⟩
+  | (v, c) :: tl, keptRev, extra, hk, he, hlc, hm => by
+    have htl : ∀ w ∈ keys tl, m[w]? = none → P w :=
+      fun w hw hmn => hlc w (by simp only [keys, List.map_cons, List.mem_cons]; exact .inr hw) hmn
+    simp only [List.foldl_cons, substLin1Step]
     cases hv : m[v]? with
     | none =>
-      simp only [hv] at hw
-      split_ifs at hw with hc
-      · exact hacc w hw
-      · rcases mem_keys_addLin hw with h | h
-        · exact hacc w h
-        · simp only [keys, List.map_cons, List.map_nil, List.mem_singleton] at h
-          subst h
-          exact hlc w (by simp [keys]) hv
+      dsimp only
+      have hPv : P v := hlc v (by simp [keys]) hv
+      split_ifs with hc
+      · exact mem_keys_foldl_substLin1 tl keptRev extra hk he htl hm
+      · cases keptRev with
+        | nil =>
+          refine mem_keys_foldl_substLin1 tl [(v, c)] extra ?_ he htl hm
+          intro u hu
+          simp only [keys, List.map_cons, List.map_nil, List.mem_singleton] at hu
+          subst hu
+          exact hPv
+        | cons hd rest =>
+          rcases hd with ⟨prev, cp⟩
+          dsimp only
+          split_ifs with hlt
+          · refine mem_keys_foldl_substLin1 tl ((v, c) :: (prev, cp) :: rest) extra ?_ he htl hm
+            intro u hu
+            rw [keys, List.map_cons] at hu
+            rcases List.mem_cons.mp hu with rfl | hu
+            · exact hPv
+            · exact hk u hu
+          · refine mem_keys_foldl_substLin1 tl ((prev, cp) :: rest) (addLin extra (0, [(v, c)])) hk ?_ htl hm
+            intro u hu
+            rcases mem_keys_addLin hu with h | h
+            · exact he u h
+            · simp only [keys, List.map_cons, List.map_nil, List.mem_singleton] at h
+              subst h
+              exact hPv
     | some r =>
-      simp only [hv] at hw
-      rcases mem_keys_addLin hw with h | h
-      · exact hacc w h
-      · exact hm v r hv w (mem_keys_scaleLin h)
+      dsimp only
+      refine mem_keys_foldl_substLin1 tl keptRev (addLin extra (scaleLin c r)) hk ?_ htl hm
+      intro u hu
+      rcases mem_keys_addLin hu with h | h
+      · exact he u h
+      · exact hm v r hv u (mem_keys_scaleLin h)
 
 theorem mem_keys_substLin1 {m : Std.HashMap ℕ (Lin F)} {P : ℕ → Prop} {l : Lin F}
     (hl : ∀ v ∈ keys l.2, m[v]? = none → P v)
     (hm : ∀ (v : ℕ) (r : Lin F), m[v]? = some r → ∀ u ∈ keys r.2, P u) :
-    ∀ u ∈ keys (substLin1 m l).2, P u :=
-  mem_keys_foldl_substLin1 l.2 (l.1, []) (fun _ h => by simp [keys] at h) hl hm
+    ∀ u ∈ keys (substLin1 m l).2, P u := by
+  unfold substLin1
+  have ⟨hk, he⟩ := mem_keys_foldl_substLin1 l.2 [] (l.1, [])
+    (fun _ h => by simp [keys] at h) (fun _ h => by simp [keys] at h) hl hm
+  intro u hu
+  rcases mem_keys_mergeTerms _ _ hu with h | h
+  · rw [keys, List.map_reverse, List.mem_reverse] at h
+    exact hk u h
+  · exact he u h
 
 /-- Bounded-depth resolution of a linear form through an acyclic map. -/
 def resolveLin (m : Std.HashMap ℕ (Lin F)) : ℕ → Lin F → Lin F

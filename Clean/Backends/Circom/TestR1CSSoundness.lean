@@ -48,6 +48,16 @@ private def hasCommand (cmd : String) : IO Bool := do
   let r ← IO.Process.output { cmd := "sh", args := #["-c", s!"command -v {cmd}"] }
   pure (r.exitCode = 0)
 
+private def withTempDir {α : Type} (tag : String) (action : String → IO α) : IO α := do
+  let pid ← IO.Process.getPID
+  let ts ← IO.monoNanosNow
+  let dir := s!"/tmp/clean_r1cs_sound_{tag}_{pid}_{ts}"
+  IO.FS.createDirAll (System.FilePath.mk dir)
+  try
+    action dir
+  finally
+    try IO.FS.removeDirAll (System.FilePath.mk dir) catch _ => pure ()
+
 /-! ### `fieldPrime = FiniteField.size F` validation -/
 
 abbrev p1009 : ℕ := 1009
@@ -149,24 +159,25 @@ example {plan : CircuitPlan (F p1009)} {cc : CompiledConstraints (F p1009)}
   if !(← hasCommand "snarkjs") then
     IO.println "SKIP: Poseidon1 snarkjs witness check (snarkjs not installed)"
     return
-  let compiled ← match poseidon1Circuit.compile { inputNames := ["in"] } with
-    | .ok c => pure c
-    | .error e => throw <| IO.userError s!"FAIL: Poseidon1 compile: {e}"
-  let wasmPath := "/tmp/test_r1cs_m1_poseidon1.wasm"
-  let r1csPath := "/tmp/test_r1cs_m1_poseidon1.r1cs"
-  let inPath := "/tmp/test_r1cs_m1_poseidon1_input.json"
-  let wtnsPath := "/tmp/test_r1cs_m1_poseidon1.wtns"
-  IO.FS.writeBinFile wasmPath compiled.wasm
-  IO.FS.writeBinFile r1csPath compiled.r1csBin
-  for input in ["0", "1", "5"] do
-    IO.FS.writeFile inPath ("{\"in\": \"" ++ input ++ "\"}")
-    let calcOut ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wasmPath, inPath, wtnsPath] }
-    unless calcOut.exitCode == 0 do
-      throw <| IO.userError s!"FAIL: Poseidon1({input}) wtns calculate: {calcOut.stderr}"
-    let checkOut ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, wtnsPath] }
-    unless checkOut.exitCode == 0 && hasSubstr checkOut.stdout "WITNESS IS CORRECT" do
-      throw <| IO.userError s!"FAIL: Poseidon1({input}) witness rejected:\n{checkOut.stdout}{checkOut.stderr}"
-  IO.println "OK: Poseidon1 compiled via TopLevelCircuit.compile passes snarkjs wtns check (in = 0, 1, 5)") : IO Unit)
+  withTempDir "poseidon1" fun dir => do
+    let compiled ← match poseidon1Circuit.compile { inputNames := ["in"] } with
+      | .ok c => pure c
+      | .error e => throw <| IO.userError s!"FAIL: Poseidon1 compile: {e}"
+    let wasmPath := s!"{dir}/poseidon1.wasm"
+    let r1csPath := s!"{dir}/poseidon1.r1cs"
+    let inPath := s!"{dir}/poseidon1_input.json"
+    let wtnsPath := s!"{dir}/poseidon1.wtns"
+    IO.FS.writeBinFile wasmPath compiled.wasm
+    IO.FS.writeBinFile r1csPath compiled.r1csBin
+    for input in ["0", "1", "5"] do
+      IO.FS.writeFile inPath ("{\"in\": \"" ++ input ++ "\"}")
+      let calcOut ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wasmPath, inPath, wtnsPath] }
+      unless calcOut.exitCode == 0 do
+        throw <| IO.userError s!"FAIL: Poseidon1({input}) wtns calculate: {calcOut.stderr}"
+      let checkOut ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, wtnsPath] }
+      unless checkOut.exitCode == 0 && hasSubstr checkOut.stdout "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL: Poseidon1({input}) witness rejected:\n{checkOut.stdout}{checkOut.stderr}"
+    IO.println "OK: Poseidon1 compiled via TopLevelCircuit.compile passes snarkjs wtns check (in = 0, 1, 5)") : IO Unit)
 
 /-! ### Milestone 2: Symbolic product absorption, edge cases, and canonical dedup -/
 
@@ -213,32 +224,33 @@ example {plan : CircuitPlan (F p1009)} {cc : CompiledConstraints (F p1009)}
   if !(← hasCommand "wasm-validate") || !(← hasCommand "snarkjs") then
     IO.println "SKIP: M2 absorbing defining row snarkjs check (tools not installed)"
     return
-  -- `(a*b + 5) * (c*d + 7) === z` exercises absorbing defining rows `k = la*lb - restLc`
-  -- where intermediate operands themselves carry constant/linear terms.
-  let bnP := Specs.Poseidon.BN254_PRIME
-  let lhs : Expression Specs.Poseidon.F := .add (.mul (.var ⟨0⟩) (.var ⟨1⟩)) (.const 5)
-  let rhs : Expression Specs.Poseidon.F := .add (.mul (.var ⟨2⟩) (.var ⟨3⟩)) (.const 7)
-  let opsBn : List (Operation Specs.Poseidon.F) :=
-    [.assert (.add (.mul lhs rhs) (.mul (.const (-1)) (.var ⟨4⟩)))]
-  -- Test on BN254 (`numWords = 4`): (3*4 + 5) * (5*6 + 7) = 17 * 37 = 629
-  let wasmBn ← match compileModule bnP 5 ["a", "b", "c", "d", "z"] [] opsBn 4 with
-    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL M2 BN254 wasm: {e}"
-  let r1csBn ← match compileR1CSBin bnP 5 ["a", "b", "c", "d", "z"] [] opsBn 4 with
-    | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL M2 BN254 r1cs: {e}"
-  let wp := "/tmp/test_m2_absorb_bn254.wasm"
-  let rp := "/tmp/test_m2_absorb_bn254.r1cs"
-  let ip := "/tmp/test_m2_absorb_bn254_in.json"
-  let tp := "/tmp/test_m2_absorb_bn254.wtns"
-  IO.FS.writeBinFile wp wasmBn
-  IO.FS.writeBinFile rp r1csBn
-  IO.FS.writeFile ip "{\"a\": \"3\", \"b\": \"4\", \"c\": \"5\", \"d\": \"6\", \"z\": \"629\"}"
-  let v ← IO.Process.output { cmd := "wasm-validate", args := #[wp] }
-  unless v.exitCode == 0 do throw <| IO.userError s!"FAIL M2 BN254 wasm-validate: {v.stderr}"
-  let wtnsCalc ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wp, ip, tp] }
-  unless wtnsCalc.exitCode == 0 do throw <| IO.userError s!"FAIL M2 BN254 wtns calculate: {wtnsCalc.stderr}"
-  let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", rp, tp] }
-  unless chk.exitCode == 0 && hasSubstr chk.stdout "WITNESS IS CORRECT" do
-    throw <| IO.userError s!"FAIL M2 BN254 wtns check: {chk.stdout}{chk.stderr}"
-  IO.println "OK: M2 absorbing defining rows ((a*b+5)*(c*d+7)===z) pass wasm-validate + snarkjs wtns check on BN254") : IO Unit)
+  withTempDir "absorb_bn254" fun dir => do
+    -- `(a*b + 5) * (c*d + 7) === z` exercises absorbing defining rows `k = la*lb - restLc`
+    -- where intermediate operands themselves carry constant/linear terms.
+    let bnP := Specs.Poseidon.BN254_PRIME
+    let lhs : Expression Specs.Poseidon.F := .add (.mul (.var ⟨0⟩) (.var ⟨1⟩)) (.const 5)
+    let rhs : Expression Specs.Poseidon.F := .add (.mul (.var ⟨2⟩) (.var ⟨3⟩)) (.const 7)
+    let opsBn : List (Operation Specs.Poseidon.F) :=
+      [.assert (.add (.mul lhs rhs) (.mul (.const (-1)) (.var ⟨4⟩)))]
+    -- Test on BN254 (`numWords = 4`): (3*4 + 5) * (5*6 + 7) = 17 * 37 = 629
+    let wasmBn ← match compileModule bnP 5 ["a", "b", "c", "d", "z"] [] opsBn 4 with
+      | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL M2 BN254 wasm: {e}"
+    let r1csBn ← match compileR1CSBin bnP 5 ["a", "b", "c", "d", "z"] [] opsBn 4 with
+      | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL M2 BN254 r1cs: {e}"
+    let wp := s!"{dir}/absorb_bn254.wasm"
+    let rp := s!"{dir}/absorb_bn254.r1cs"
+    let ip := s!"{dir}/absorb_bn254_in.json"
+    let tp := s!"{dir}/absorb_bn254.wtns"
+    IO.FS.writeBinFile wp wasmBn
+    IO.FS.writeBinFile rp r1csBn
+    IO.FS.writeFile ip "{\"a\": \"3\", \"b\": \"4\", \"c\": \"5\", \"d\": \"6\", \"z\": \"629\"}"
+    let v ← IO.Process.output { cmd := "wasm-validate", args := #[wp] }
+    unless v.exitCode == 0 do throw <| IO.userError s!"FAIL M2 BN254 wasm-validate: {v.stderr}"
+    let wtnsCalc ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wp, ip, tp] }
+    unless wtnsCalc.exitCode == 0 do throw <| IO.userError s!"FAIL M2 BN254 wtns calculate: {wtnsCalc.stderr}"
+    let chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", rp, tp] }
+    unless chk.exitCode == 0 && hasSubstr chk.stdout "WITNESS IS CORRECT" do
+      throw <| IO.userError s!"FAIL M2 BN254 wtns check: {chk.stdout}{chk.stderr}"
+    IO.println "OK: M2 absorbing defining rows ((a*b+5)*(c*d+7)===z) pass wasm-validate + snarkjs wtns check on BN254") : IO Unit)
 
 end TestR1CSSoundness

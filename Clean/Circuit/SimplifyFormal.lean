@@ -388,12 +388,20 @@ private theorem flatForAll_imp_of_forall {P : Prop}
   | n, .interact _ :: ops, h =>
     ⟨trivial, flatForAll_imp_of_forall n ops (fun hp => (h hp).2)⟩
 
+end
+
+end Circuit.Simplify
+
 /-! ## The simplified formal circuit -/
+
+section
+open Circuit.Simplify
+variable {Input Output : TypeMap} [ProvableType Input] [ProvableType Output]
 
 /-- **Certified simplification of a formal circuit.** Same input and output types, same
 `Assumptions` and `Spec`; the operations are flattened and their asserts simplified via
 multi-round substitution (when in scope). -/
-def _root_.Clean.FormalCircuit.simplify (c : FormalCircuit F Input Output)
+def FormalCircuit.simplify (c : FormalCircuit F Input Output)
     (maxVars : ℕ := 1) (maxRounds : ℕ := 10) : FormalCircuit F Input Output where
   name := c.name ++ " (simplified)"
   main := simplifyMain c maxVars maxRounds
@@ -558,7 +566,5 @@ def _root_.Clean.FormalCircuit.simplify (c : FormalCircuit F Input Output)
     · exact c.completeness offset env input_var henv input hinput hA
 
 end
-
-end Circuit.Simplify
 
 end Clean

@@ -53,6 +53,16 @@ def hasCommand (cmd : String) : IO Bool := do
   let r ← IO.Process.output { cmd := "sh", args := #["-c", s!"command -v {cmd}"] }
   pure (r.exitCode = 0)
 
+private def withTempDir {α : Type} (tag : String) (action : String → IO α) : IO α := do
+  let pid ← IO.Process.getPID
+  let ts ← IO.monoNanosNow
+  let dir := s!"/tmp/clean_simplify_{tag}_{pid}_{ts}"
+  IO.FS.createDirAll (System.FilePath.mk dir)
+  try
+    action dir
+  finally
+    try IO.FS.removeDirAll (System.FilePath.mk dir) catch _ => pure ()
+
 /-- The normalized linear form of an assert, if linear. -/
 def linearOf : FlatOperation Fp → Option (Lin Fp)
   | .assert e => toLinear? e
@@ -164,21 +174,22 @@ def countsOf (c : FormalCircuit Specs.Poseidon.F (fields 1) field) : IO (ℕ × 
     throw <| IO.userError s!"FAIL: Poseidon1 simplify 1 unexpected counts {s1}"
   -- Verify snarkjs witness check on the simplified FormalCircuit
   if ← hasCommand "snarkjs" then
-    let compiled ← match (TopLevelCircuit.ofPublic (c.simplify 64)).compile { inputNames := ["in"] } with
-      | .ok r => pure r | .error e => throw <| IO.userError s!"FAIL: Poseidon1 simplify 64 compile: {e}"
-    let wp := "/tmp/test_m3_poseidon1_s64.wasm"
-    let rp := "/tmp/test_m3_poseidon1_s64.r1cs"
-    let ip := "/tmp/test_m3_poseidon1_s64_in.json"
-    let tp := "/tmp/test_m3_poseidon1_s64.wtns"
-    IO.FS.writeBinFile wp compiled.wasm
-    IO.FS.writeBinFile rp compiled.r1csBin
-    IO.FS.writeFile ip "{\"in\": \"5\"}"
-    let wcalc ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wp, ip, tp] }
-    unless wcalc.exitCode == 0 do
-      throw <| IO.userError s!"FAIL: Poseidon1 simplify 64 wtns calculate: {wcalc.stderr}"
-    let wchk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", rp, tp] }
-    unless wchk.exitCode == 0 && hasSubstr wchk.stdout "WITNESS IS CORRECT" do
-      throw <| IO.userError s!"FAIL: Poseidon1 simplify 64 wtns check: {wchk.stdout}{wchk.stderr}"
+    withTempDir "poseidon1_s64" fun dir => do
+      let compiled ← match (TopLevelCircuit.ofPublic (c.simplify 64)).compile { inputNames := ["in"] } with
+        | .ok r => pure r | .error e => throw <| IO.userError s!"FAIL: Poseidon1 simplify 64 compile: {e}"
+      let wp := s!"{dir}/poseidon1_s64.wasm"
+      let rp := s!"{dir}/poseidon1_s64.r1cs"
+      let ip := s!"{dir}/poseidon1_s64_in.json"
+      let tp := s!"{dir}/poseidon1_s64.wtns"
+      IO.FS.writeBinFile wp compiled.wasm
+      IO.FS.writeBinFile rp compiled.r1csBin
+      IO.FS.writeFile ip "{\"in\": \"5\"}"
+      let wcalc ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", wp, ip, tp] }
+      unless wcalc.exitCode == 0 do
+        throw <| IO.userError s!"FAIL: Poseidon1 simplify 64 wtns calculate: {wcalc.stderr}"
+      let wchk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", rp, tp] }
+      unless wchk.exitCode == 0 && hasSubstr wchk.stdout "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL: Poseidon1 simplify 64 wtns check: {wchk.stdout}{wchk.stderr}"
   IO.println "OK: Poseidon1 simplify 64 reduces 401 → 213 asserts/R1CS and passes snarkjs wtns check" : IO Unit)
 
 /-! ### 6. Scalability on `SHA256.CompressBlock` (40k+ flat ops) -/

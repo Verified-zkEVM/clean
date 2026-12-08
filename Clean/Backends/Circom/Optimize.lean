@@ -5,8 +5,8 @@ Implements Circom `--O2`-level sparse linear elimination over Clean's exported R
 constraints and certifies every pass against `Equisat (fun s => s ≤ nPub)`:
 
 * `.O0`: identity (keeps the symbolically absorbed, deduplicated constraints from lowering).
-* `.O1`: multi-round constant folding and 1- and 2-signal linear substitution (`x = 0`,
-  `x = k`, `cx·x + cy·y = 0`) over non-public signals (`s > nOutputs + nPubInputs`),
+* `.O1`: multi-round constant folding and 1- and 2-variable affine linear substitution (`x = 0`,
+  `x = k`, `cx·x + cy·y + c = 0`) over non-public signals (`s > nOutputs + nPubInputs`),
   tautology dropping, contradiction preservation (`iden3/circom#425`), and O(M) dedup.
 * `.O2`: multi-round Markowitz-guided sparse linear Gaussian elimination over non-public
   signals (`s > nOutputs + nPubInputs`) with O(M) length-bucketed scheduling, fill-in
@@ -101,8 +101,8 @@ theorem evalLC_mergeLC (w : ℕ → F) :
 theorem mem_mergeLC_sig :
     ∀ (a b : LinComb F) {i : ℕ},
       i ∈ (mergeLC a b).map (·.1) → i ∈ a.map (·.1) ∨ i ∈ b.map (·.1)
-  | [], bs, _, hi => .inr (by simpa [mergeLC] using hi)
-  | a :: as, [], _, hi => .inl (by simpa [mergeLC] using hi)
+  | [], bs, _, hi => .inr (by unfold mergeLC at hi; exact hi)
+  | a :: as, [], _, hi => .inl (by unfold mergeLC at hi; exact hi)
   | (ia, ca) :: as, (ib, cb) :: bs, i, hi => by
     unfold mergeLC at hi
     split_ifs at hi with h1 h2 h3
@@ -130,8 +130,8 @@ theorem mem_mergeLC_sig :
 
 theorem sortedLC_mergeLC :
     ∀ {a b : LinComb F}, SortedLC a → SortedLC b → SortedLC (mergeLC a b)
-  | [], bs, _, hb => by simpa [mergeLC] using hb
-  | a :: as, [], ha, _ => by simpa [mergeLC] using ha
+  | [], bs, _, hb => by unfold mergeLC; exact hb
+  | a :: as, [], ha, _ => by unfold mergeLC; exact ha
   | (ia, ca) :: as, (ib, cb) :: bs, ha, hb => by
     simp only [SortedLC, List.map_cons, List.pairwise_cons] at ha hb
     obtain ⟨ha1, ha2⟩ := ha
@@ -165,8 +165,8 @@ theorem sortedLC_mergeLC :
 
 theorem nonzeroLC_mergeLC :
     ∀ {a b : LinComb F}, NonzeroLC a → NonzeroLC b → NonzeroLC (mergeLC a b)
-  | [], bs, _, hb => by simpa [mergeLC] using hb
-  | a :: as, [], ha, _ => by simpa [mergeLC] using ha
+  | [], bs, _, hb => by unfold mergeLC; exact hb
+  | a :: as, [], ha, _ => by unfold mergeLC; exact ha
   | (ia, ca) :: as, (ib, cb) :: bs, ha, hb => by
     have ha' : NonzeroLC as := fun j d h => ha j d (List.mem_cons_of_mem _ h)
     have hb' : NonzeroLC bs := fun j d h => hb j d (List.mem_cons_of_mem _ h)
@@ -233,102 +233,211 @@ theorem lcWF_scaleLC (k : F) {lc : LinComb F} (h : LCWF lc) : LCWF (scaleLC k lc
 def RespectsMap (w : ℕ → F) (m : Std.HashMap ℕ (LinComb F)) : Prop :=
   ∀ (x : ℕ) (r : LinComb F), m[x]? = some r → w x = evalLC w r
 
-/-- One-hop linear substitution producing a well-formed sorted `LinComb F`. -/
+/-- Strictly descending signal indices (used for O(1) reverse accumulation of untouched terms). -/
+def RevSortedLC (lc : LinComb F) : Prop := (lc.map (·.1)).Pairwise (· > ·)
+
+omit [FiniteField F] in
+theorem sortedLC_reverse_of_revSortedLC {lc : LinComb F} (h : RevSortedLC lc) :
+    SortedLC lc.reverse := by
+  simp only [SortedLC, List.map_reverse, List.pairwise_reverse]
+  exact h
+
+theorem nonzeroLC_reverse {lc : LinComb F} (h : NonzeroLC lc) : NonzeroLC lc.reverse := by
+  intro i c hic
+  exact h i c (List.mem_reverse.mp hic)
+
+theorem evalLC_reverse (w : ℕ → F) (lc : LinComb F) : evalLC w lc.reverse = evalLC w lc := by
+  induction lc with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨i, c⟩
+    rw [List.reverse_cons, evalLC_append, ih, evalLC_cons, evalLC_cons, evalLC_nil]
+    ring
+
+/-- Single step of `substLC1`: collects strictly ascending untouched nonzero terms in reverse
+into `keptRev` in O(1) each, and merges substituted RHSs (plus any out-of-order untouched
+terms on non-canonical inputs) into `extra`. -/
+def substLC1Step (m : Std.HashMap ℕ (LinComb F))
+    (acc : LinComb F × LinComb F) (term : ℕ × F) : LinComb F × LinComb F :=
+  let (keptRev, extra) := acc
+  let (i, c) := term
+  match m[i]? with
+  | some r => (keptRev, mergeLC extra (scaleLC c r))
+  | none =>
+    if c = 0 then (keptRev, extra)
+    else match keptRev with
+      | [] => ([(i, c)], extra)
+      | (prev, _) :: _ =>
+        if prev < i then ((i, c) :: keptRev, extra)
+        else (keptRev, mergeLC extra [(i, c)])
+
+/-- One-hop linear substitution producing a well-formed sorted `LinComb F`.
+Collects untouched ascending terms in reverse in O(|lc|) and merges only substituted RHSs
+into `extra`, avoiding quadratic prefix merges when `m` is empty or has few hits. -/
 def substLC1 (m : Std.HashMap ℕ (LinComb F)) (lc : LinComb F) : LinComb F :=
-  lc.foldl (fun acc (i, c) =>
-    match m[i]? with
-    | some r => mergeLC acc (scaleLC c r)
-    | none => if c = 0 then acc else mergeLC acc [(i, c)]) []
+  let (keptRev, extra) := lc.foldl (substLC1Step m) ([], [])
+  mergeLC keptRev.reverse extra
 
 private theorem evalLC_foldl_substLC1 {w : ℕ → F} {m : Std.HashMap ℕ (LinComb F)}
     (hm : RespectsMap w m) :
-    ∀ (lc acc : LinComb F),
-      evalLC w (lc.foldl (fun acc (i, c) =>
-        match m[i]? with
-        | some r => mergeLC acc (scaleLC c r)
-        | none => if c = 0 then acc else mergeLC acc [(i, c)]) acc) =
-      evalLC w acc + evalLC w lc
-  | [], acc => by simp
-  | (i, c) :: tl, acc => by
-    simp only [List.foldl_cons, evalLC_foldl_substLC1 hm tl]
+    ∀ (lc keptRev extra : LinComb F),
+      let res := lc.foldl (substLC1Step m) (keptRev, extra)
+      evalLC w res.1 + evalLC w res.2 = evalLC w keptRev + evalLC w extra + evalLC w lc
+  | [], _, _ => by simp
+  | (i, c) :: tl, keptRev, extra => by
+    simp only [List.foldl_cons, substLC1Step]
     cases hi : m[i]? with
     | none =>
       dsimp only
       split_ifs with hc
-      · simp [hc]
-      · rw [evalLC_mergeLC, evalLC_cons, evalLC_cons, evalLC_nil]
+      · rw [evalLC_foldl_substLC1 hm tl keptRev extra, evalLC_cons, hc]
         ring
+      · cases keptRev with
+        | nil =>
+          rw [evalLC_foldl_substLC1 hm tl [(i, c)] extra, evalLC_cons, evalLC_nil, evalLC_cons]
+          ring
+        | cons hd rest =>
+          rcases hd with ⟨prev, cp⟩
+          dsimp only
+          split_ifs with hlt
+          · rw [evalLC_foldl_substLC1 hm tl ((i, c) :: (prev, cp) :: rest) extra]
+            simp only [evalLC_cons]
+            ring
+          · rw [evalLC_foldl_substLC1 hm tl ((prev, cp) :: rest) (mergeLC extra [(i, c)]),
+              evalLC_mergeLC]
+            simp only [evalLC_cons, evalLC_nil]
+            ring
     | some r =>
       dsimp only
-      rw [evalLC_mergeLC, evalLC_scaleLC, evalLC_cons, hm i r hi]
+      rw [evalLC_foldl_substLC1 hm tl keptRev (mergeLC extra (scaleLC c r)),
+        evalLC_mergeLC, evalLC_scaleLC, evalLC_cons, hm i r hi]
       ring
 
 theorem evalLC_substLC1 {w : ℕ → F} {m : Std.HashMap ℕ (LinComb F)}
     (hm : RespectsMap w m) (lc : LinComb F) :
     evalLC w (substLC1 m lc) = evalLC w lc := by
   unfold substLC1
-  rw [evalLC_foldl_substLC1 hm, evalLC_nil, zero_add]
+  rw [evalLC_mergeLC, evalLC_reverse]
+  have h := evalLC_foldl_substLC1 hm lc [] []
+  dsimp only at h
+  rw [h, evalLC_nil, zero_add, zero_add]
+
+omit [FiniteField F] in
+private theorem revSortedLC_cons {i prev : ℕ} {c cp : F} {rest : LinComb F}
+    (hlt : prev < i) (h : RevSortedLC ((prev, cp) :: rest)) :
+    RevSortedLC ((i, c) :: (prev, cp) :: rest) := by
+  simp only [RevSortedLC, List.map_cons, List.pairwise_cons] at h ⊢
+  refine ⟨fun j hj => ?_, h⟩
+  rcases List.mem_cons.mp hj with rfl | hj
+  · exact hlt
+  · exact Nat.lt_trans (h.1 j hj) hlt
 
 private theorem lcWF_foldl_substLC1 {m : Std.HashMap ℕ (LinComb F)}
     (hwf : ∀ (x : ℕ) (r : LinComb F), m[x]? = some r → LCWF r) :
-    ∀ (lc acc : LinComb F), LCWF acc →
-      LCWF (lc.foldl (fun acc (i, c) =>
-        match m[i]? with
-        | some r => mergeLC acc (scaleLC c r)
-        | none => if c = 0 then acc else mergeLC acc [(i, c)]) acc)
-  | [], _, hacc => hacc
-  | (i, c) :: tl, acc, hacc => by
-    simp only [List.foldl_cons]
-    apply lcWF_foldl_substLC1 hwf tl
+    ∀ (lc keptRev extra : LinComb F),
+      RevSortedLC keptRev → NonzeroLC keptRev → LCWF extra →
+      let res := lc.foldl (substLC1Step m) (keptRev, extra)
+      RevSortedLC res.1 ∧ NonzeroLC res.1 ∧ LCWF res.2
+  | [], _, _, hs, hnz, hex => ⟨hs, hnz, hex⟩
+  | (i, c) :: tl, keptRev, extra, hs, hnz, hex => by
+    simp only [List.foldl_cons, substLC1Step]
     cases hi : m[i]? with
     | none =>
       dsimp only
       split_ifs with hc
-      · exact hacc
-      · exact lcWF_mergeLC hacc ⟨sortedLC_singleton i c, nonzeroLC_singleton hc⟩
-    | some r => exact lcWF_mergeLC hacc (lcWF_scaleLC c (hwf i r hi))
+      · exact lcWF_foldl_substLC1 hwf tl keptRev extra hs hnz hex
+      · cases keptRev with
+        | nil =>
+          exact lcWF_foldl_substLC1 hwf tl [(i, c)] extra
+            (List.pairwise_singleton _ _) (nonzeroLC_singleton hc) hex
+        | cons hd rest =>
+          rcases hd with ⟨prev, cp⟩
+          dsimp only
+          split_ifs with hlt
+          · refine lcWF_foldl_substLC1 hwf tl ((i, c) :: (prev, cp) :: rest) extra
+              (revSortedLC_cons hlt hs) ?_ hex
+            intro j d hjd
+            rcases List.mem_cons.mp hjd with heq | hmem
+            · injection heq with _ hcd; rw [hcd]; exact hc
+            · exact hnz j d hmem
+          · exact lcWF_foldl_substLC1 hwf tl ((prev, cp) :: rest) (mergeLC extra [(i, c)])
+              hs hnz (lcWF_mergeLC hex ⟨sortedLC_singleton i c, nonzeroLC_singleton hc⟩)
+    | some r =>
+      dsimp only
+      exact lcWF_foldl_substLC1 hwf tl keptRev (mergeLC extra (scaleLC c r))
+        hs hnz (lcWF_mergeLC hex (lcWF_scaleLC c (hwf i r hi)))
 
 theorem lcWF_substLC1 {m : Std.HashMap ℕ (LinComb F)}
     (hwf : ∀ (x : ℕ) (r : LinComb F), m[x]? = some r → LCWF r) (lc : LinComb F) :
-    LCWF (substLC1 m lc) :=
-  lcWF_foldl_substLC1 hwf lc [] ⟨sortedLC_nil, nonzeroLC_nil⟩
+    LCWF (substLC1 m lc) := by
+  unfold substLC1
+  have ⟨hs, hnz, hex⟩ := lcWF_foldl_substLC1 hwf lc [] []
+    List.Pairwise.nil nonzeroLC_nil ⟨sortedLC_nil, nonzeroLC_nil⟩
+  exact lcWF_mergeLC ⟨sortedLC_reverse_of_revSortedLC hs, nonzeroLC_reverse hnz⟩ hex
 
 private theorem mem_sig_foldl_substLC1 {m : Std.HashMap ℕ (LinComb F)} {P : ℕ → Prop} :
-    ∀ (lc acc : LinComb F),
-      (∀ u ∈ acc.map (·.1), P u) →
+    ∀ (lc keptRev extra : LinComb F),
+      (∀ u ∈ keptRev.map (·.1), P u) →
+      (∀ u ∈ extra.map (·.1), P u) →
       (∀ i ∈ lc.map (·.1), m[i]? = none → P i) →
       (∀ (i : ℕ) (r : LinComb F), m[i]? = some r → ∀ u ∈ r.map (·.1), P u) →
-      ∀ u ∈ (lc.foldl (fun acc (i, c) =>
-        match m[i]? with
-        | some r => mergeLC acc (scaleLC c r)
-        | none => if c = 0 then acc else mergeLC acc [(i, c)]) acc).map (·.1), P u
-  | [], acc, hacc, _, _, u, hu => hacc u hu
-  | (i, c) :: tl, acc, hacc, hlc, hm, u, hu => by
-    simp only [List.foldl_cons] at hu
-    apply mem_sig_foldl_substLC1 tl _ _
-      (fun j hj hjn => hlc j (by simp [hj]) hjn) hm u hu
-    intro j hj
+      let res := lc.foldl (substLC1Step m) (keptRev, extra)
+      (∀ u ∈ res.1.map (·.1), P u) ∧ (∀ u ∈ res.2.map (·.1), P u)
+  | [], _, _, hk, he, _, _ => ⟨hk, he⟩
+  | (i, c) :: tl, keptRev, extra, hk, he, hlc, hm => by
+    have htl : ∀ j ∈ tl.map (·.1), m[j]? = none → P j :=
+      fun j hj hjn => hlc j (by simp [hj]) hjn
+    simp only [List.foldl_cons, substLC1Step]
     cases hi : m[i]? with
     | none =>
-      simp only [hi] at hj
-      split_ifs at hj with hc
-      · exact hacc j hj
-      · rcases mem_mergeLC_sig acc [(i, c)] hj with h | h
-        · exact hacc j h
-        · simp only [List.map_cons, List.map_nil, List.mem_singleton] at h
-          subst h
-          exact hlc j (by simp) hi
+      dsimp only
+      have hPi : P i := hlc i (by simp) hi
+      split_ifs with hc
+      · exact mem_sig_foldl_substLC1 tl keptRev extra hk he htl hm
+      · cases keptRev with
+        | nil =>
+          refine mem_sig_foldl_substLC1 tl [(i, c)] extra ?_ he htl hm
+          intro u hu
+          simp only [List.map_cons, List.map_nil, List.mem_singleton] at hu
+          subst hu
+          exact hPi
+        | cons hd rest =>
+          rcases hd with ⟨prev, cp⟩
+          dsimp only
+          split_ifs with hlt
+          · refine mem_sig_foldl_substLC1 tl ((i, c) :: (prev, cp) :: rest) extra ?_ he htl hm
+            intro u hu
+            rw [List.map_cons] at hu
+            rcases List.mem_cons.mp hu with rfl | hu
+            · exact hPi
+            · exact hk u hu
+          · refine mem_sig_foldl_substLC1 tl ((prev, cp) :: rest) (mergeLC extra [(i, c)]) hk ?_ htl hm
+            intro u hu
+            rcases mem_mergeLC_sig extra [(i, c)] hu with h | h
+            · exact he u h
+            · simp only [List.map_cons, List.map_nil, List.mem_singleton] at h
+              subst h
+              exact hPi
     | some r =>
-      simp only [hi] at hj
-      rcases mem_mergeLC_sig acc (scaleLC c r) hj with h | h
-      · exact hacc j h
-      · exact hm i r hi j (mem_scaleLC_sig c r h)
+      dsimp only
+      refine mem_sig_foldl_substLC1 tl keptRev (mergeLC extra (scaleLC c r)) hk ?_ htl hm
+      intro u hu
+      rcases mem_mergeLC_sig extra (scaleLC c r) hu with h | h
+      · exact he u h
+      · exact hm i r hi u (mem_scaleLC_sig c r h)
 
 theorem mem_sig_substLC1 {m : Std.HashMap ℕ (LinComb F)} {P : ℕ → Prop} {lc : LinComb F}
     (hlc : ∀ i ∈ lc.map (·.1), m[i]? = none → P i)
     (hm : ∀ (i : ℕ) (r : LinComb F), m[i]? = some r → ∀ u ∈ r.map (·.1), P u) :
-    ∀ u ∈ (substLC1 m lc).map (·.1), P u :=
-  mem_sig_foldl_substLC1 lc [] (fun _ h => by simp at h) hlc hm
+    ∀ u ∈ (substLC1 m lc).map (·.1), P u := by
+  unfold substLC1
+  have ⟨hk, he⟩ := mem_sig_foldl_substLC1 lc [] []
+    (fun _ h => by simp at h) (fun _ h => by simp at h) hlc hm
+  intro u hu
+  rcases mem_mergeLC_sig _ _ hu with h | h
+  · rw [List.map_reverse, List.mem_reverse] at h
+    exact hk u h
+  · exact he u h
 
 /-- Bounded-depth resolution of a linear combination through an acyclic map. -/
 def resolveLC (m : Std.HashMap ℕ (LinComb F)) : ℕ → LinComb F → LinComb F
@@ -443,6 +552,24 @@ theorem occursIn_normRow {a b c : LinComb F} {P : ℕ → Prop}
         · exact hb s (mem_of_occ h)
         · exact hc s (mem_of_occ h)
 
+/-- Pre-normalize all rows into canonical linear/quadratic form (`normRow`), folding linear
+constraints emitted as `(a, [(0, 1)], [])` into `([], [], lc)` before Round-1 bucketing and
+occurrence counting. -/
+def normRows (cs : List (Constraint F)) : List (Constraint F) :=
+  cs.map fun (a, b, c) => normRow a b c
+
+theorem normRows_equisat (P : ℕ → Prop) (cs : List (Constraint F)) :
+    Equisat P cs (normRows cs) where
+  forward w hw := by
+    refine ⟨hw.1, fun c hc => ?_⟩
+    obtain ⟨⟨a, b, d⟩, hmem, rfl⟩ := List.mem_map.mp hc
+    exact (holds_normRow hw.1 a b d).mpr (hw.2 (a, b, d) hmem)
+  backward w' hw' := by
+    refine ⟨w', fun _ _ => rfl, hw'.1, fun c hc => ?_⟩
+    rcases c with ⟨a, b, d⟩
+    exact (holds_normRow hw'.1 a b d).mp
+      (hw'.2 (normRow a b d) (List.mem_map.mpr ⟨(a, b, d), hc, rfl⟩))
+
 /-- Substitute a constraint through `m` (with bounded chase `fuel`) and normalize it. -/
 def substRow (m : Std.HashMap ℕ (LinComb F)) (fuel : ℕ) : Constraint F → Constraint F
   | (a, b, c) =>
@@ -477,7 +604,7 @@ def countOccs (cs : List (Constraint F)) : Std.HashMap ℕ ℕ × Std.HashMap �
     lc.foldl (fun acc (i, _) => acc.insert i (acc.getD i 0 + 1)) m
   cs.foldl (fun (qOcc, tOcc) (a, b, c) =>
     let tOcc := bump (bump (bump tOcc a) b) c
-    if a.isEmpty || b.isEmpty then (qOcc, tOcc)
+    if a.isEmpty || b.isEmpty || (isConstLC a).isSome || (isConstLC b).isSome then (qOcc, tOcc)
     else (bump (bump (bump qOcc a) b) c, tOcc)) (∅, ∅)
 
 /-- Compare two candidate pivot signals by `(quadOcc, totOcc)` (minimized), tie-breaking
@@ -1171,7 +1298,7 @@ private inputs (`nPub < i ≤ nFixed`), which stay fixed in the compacted `.r1cs
 def scoreO1 (nFixed : ℕ) (i : ℕ) : ℕ × ℕ :=
   (if i ≤ nFixed then 1 else 0, 0)
 
-/-- Multi-round `--O1` elimination loop (`len ≤ 2`: `x = 0`, `x = k`, `cx·x + cy·y = 0`). -/
+/-- Multi-round `--O1` elimination loop (`len ≤ 2`: `x = 0`, `x = k`, `cx·x + cy·y + c = 0`). -/
 def optO1Rounds (fb : ℕ → Bool) (nFixed : ℕ) : ℕ → List (Constraint F) → List (Constraint F)
   | 0, cs => cs
   | rounds + 1, cs =>
@@ -1202,9 +1329,9 @@ eliminating internal witnesses (which wire compaction actually removes) while st
 eliminating a private input when it is the only non-public variable in a row (e.g. `#252`). -/
 def prvInputScorePenalty : ℕ := 1000000
 
-/-- Multi-round `--O2` sparse Gaussian elimination loop with length-bucket reordering and
-Markowitz pivot scoring. -/
-def optO2Rounds (fb : ℕ → Bool) (nFixed : ℕ) : ℕ → List (Constraint F) → List (Constraint F)
+/-- Inner `--O2` sparse Gaussian elimination loop over pre-normalized rows with
+length-bucket reordering and Markowitz pivot scoring. -/
+def optO2Loop (fb : ℕ → Bool) (nFixed : ℕ) : ℕ → List (Constraint F) → List (Constraint F)
   | 0, cs => cs
   | rounds + 1, cs =>
     let ordered := reorderForO2 cs
@@ -1212,14 +1339,14 @@ def optO2Rounds (fb : ℕ → Bool) (nFixed : ℕ) : ℕ → List (Constraint F)
     let score (i : ℕ) : ℕ × ℕ :=
       (qOcc.getD i 0 + (if i ≤ nFixed then prvInputScorePenalty else 0), tOcc.getD i 0)
     let (cs', changed) := optRound fb score (allowElimO2 qOcc tOcc) ordered
-    if changed then optO2Rounds fb nFixed rounds cs' else cs'
+    if changed then optO2Loop fb nFixed rounds cs' else cs'
 
-theorem optO2Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) (nFixed : ℕ) :
+theorem optO2Loop_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) (nFixed : ℕ) :
     ∀ (rounds : ℕ) (cs : List (Constraint F)),
-      Equisat (fun p => fb p = true) cs (optO2Rounds fb nFixed rounds cs)
+      Equisat (fun p => fb p = true) cs (optO2Loop fb nFixed rounds cs)
   | 0, cs => Equisat.refl _ cs
   | rounds + 1, cs => by
-    unfold optO2Rounds
+    unfold optO2Loop
     dsimp only
     set ordered := reorderForO2 cs
     set occs := countOccs ordered
@@ -1228,8 +1355,24 @@ theorem optO2Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) (nFixed : ℕ
     have hstep := (reorderForO2_equisat (fun p => fb p = true) cs).trans
       (optRound_equisat fb h0 score (allowElimO2 occs.1 occs.2) ordered)
     split_ifs
-    · exact hstep.trans (optO2Rounds_equisat fb h0 nFixed rounds _)
+    · exact hstep.trans (optO2Loop_equisat fb h0 nFixed rounds _)
     · exact hstep
+
+/-- Multi-round `--O2` sparse Gaussian elimination loop with upfront row normalization,
+length-bucket reordering, and Markowitz pivot scoring. -/
+def optO2Rounds (fb : ℕ → Bool) (nFixed : ℕ) (rounds : ℕ) (cs : List (Constraint F)) :
+    List (Constraint F) :=
+  match rounds with
+  | 0 => cs
+  | _ => optO2Loop fb nFixed rounds (normRows cs)
+
+theorem optO2Rounds_equisat (fb : ℕ → Bool) (h0 : fb 0 = true) (nFixed : ℕ)
+    (rounds : ℕ) (cs : List (Constraint F)) :
+    Equisat (fun p => fb p = true) cs (optO2Rounds fb nFixed rounds cs) := by
+  cases rounds with
+  | zero => exact Equisat.refl _ cs
+  | succ r =>
+    exact (normRows_equisat _ cs).trans (optO2Loop_equisat fb h0 nFixed (r + 1) (normRows cs))
 
 /-- Default maximum fixpoint rounds for R1CS optimization. -/
 def defaultOptRounds : ℕ := 20

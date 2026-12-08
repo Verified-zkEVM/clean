@@ -56,6 +56,16 @@ private def hasCommand (cmd : String) : IO Bool := do
   let r ← IO.Process.output { cmd := "sh", args := #["-c", s!"command -v {cmd}"] }
   pure (r.exitCode = 0)
 
+private def withTempDir {α : Type} (tag : String) (action : String → IO α) : IO α := do
+  let pid ← IO.Process.getPID
+  let ts ← IO.monoNanosNow
+  let dir := s!"/tmp/clean_opt_{tag}_{pid}_{ts}"
+  IO.FS.createDirAll (System.FilePath.mk dir)
+  try
+    action dir
+  finally
+    try IO.FS.removeDirAll (System.FilePath.mk dir) catch _ => pure ()
+
 def lin (lc : List (ℕ × Fp)) : Constraint Fp := ([], [], lc)
 
 def isUnsatConst : Constraint Fp → Bool
@@ -168,7 +178,7 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
     circuit_proof_start [Circomlib.Poseidon.Poseidon2.circuit, Circomlib.Poseidon.circuit,
       Circomlib.Poseidon.Spec]
     subst h_input
-    exact h_holds trivial
+    exact h_holds
   completeness := by
     circuit_proof_start [Circomlib.Poseidon.Poseidon2.circuit, Circomlib.Poseidon.circuit]
 
@@ -196,76 +206,79 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
     throw <| IO.userError s!"FAIL Poseidon2 --O2: expected 240c/243w (nLabels={cc2_o0.nVars}), got {cc2_o2.constraints.length}c/{cc2_o2.nVars}w (nLabels={cc2_o2.nLabels})"
 
   if (← hasCommand "snarkjs") && (← hasCommand "wasm-validate") then
-    -- Poseidon1 --O2 compacted: wasm-validate, r1cs info, wtns calculate, wtns check
-    let p1 ← match c1.compile { inputNames := ["in"], optLevel := .O2 } with
-      | .ok c => pure c | .error e => throw <| IO.userError e
-    let p1WasmStandalone ← match c1.toWasm { inputNames := ["in"], optLevel := .O2 } with
-      | .ok b => pure b | .error e => throw <| IO.userError e
-    if p1.wasm ≠ p1WasmStandalone then
-      throw <| IO.userError "FAIL Poseidon1 --O2: standalone WASM differs from bundled WASM"
-    IO.FS.writeBinFile "/tmp/test_m5_p1.wasm" p1.wasm
-    IO.FS.writeBinFile "/tmp/test_m5_p1.r1cs" p1.r1csBin
-    IO.FS.writeFile "/tmp/test_m5_p1_in.json" "{\"in\": \"5\"}"
-    let v1 ← IO.Process.output { cmd := "wasm-validate", args := #["/tmp/test_m5_p1.wasm"] }
-    unless v1.exitCode == 0 do throw <| IO.userError s!"FAIL Poseidon1 --O2 wasm-validate: {v1.stderr}"
-    let info1 ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", "/tmp/test_m5_p1.r1cs"] }
-    unless info1.exitCode == 0 && hasSubstr info1.stdout "# of Wires: 215" && hasSubstr info1.stdout "# of Constraints: 213" do
-      throw <| IO.userError s!"FAIL Poseidon1 --O2 r1cs info:\n{info1.stdout}{info1.stderr}"
-    let r1 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", "/tmp/test_m5_p1.wasm", "/tmp/test_m5_p1_in.json", "/tmp/test_m5_p1.wtns"] }
-    unless r1.exitCode == 0 do throw <| IO.userError s!"FAIL Poseidon1 --O2 wtns calculate: {r1.stderr}"
-    let c1chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", "/tmp/test_m5_p1.r1cs", "/tmp/test_m5_p1.wtns"] }
-    unless c1chk.exitCode == 0 && hasSubstr c1chk.stdout "WITNESS IS CORRECT" do
-      throw <| IO.userError s!"FAIL Poseidon1 --O2 wtns check: {c1chk.stdout}{c1chk.stderr}"
+    withTempDir "poseidon_o2" fun dir => do
+      -- Poseidon1 --O2 compacted: wasm-validate, r1cs info, wtns calculate, wtns check
+      let p1 ← match c1.compile { inputNames := ["in"], optLevel := .O2 } with
+        | .ok c => pure c | .error e => throw <| IO.userError e
+      let p1WasmStandalone ← match c1.toWasm { inputNames := ["in"], optLevel := .O2 } with
+        | .ok b => pure b | .error e => throw <| IO.userError e
+      if p1.wasm ≠ p1WasmStandalone then
+        throw <| IO.userError "FAIL Poseidon1 --O2: standalone WASM differs from bundled WASM"
+      let p1Wasm := s!"{dir}/p1.wasm"
+      let p1R1cs := s!"{dir}/p1.r1cs"
+      let p1In := s!"{dir}/p1_in.json"
+      let p1Wtns := s!"{dir}/p1.wtns"
+      IO.FS.writeBinFile p1Wasm p1.wasm
+      IO.FS.writeBinFile p1R1cs p1.r1csBin
+      IO.FS.writeFile p1In "{\"in\": \"5\"}"
+      let v1 ← IO.Process.output { cmd := "wasm-validate", args := #[p1Wasm] }
+      unless v1.exitCode == 0 do throw <| IO.userError s!"FAIL Poseidon1 --O2 wasm-validate: {v1.stderr}"
+      let info1 ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", p1R1cs] }
+      unless info1.exitCode == 0 && hasSubstr info1.stdout "# of Wires: 215" && hasSubstr info1.stdout "# of Constraints: 213" do
+        throw <| IO.userError s!"FAIL Poseidon1 --O2 r1cs info:\n{info1.stdout}{info1.stderr}"
+      let r1 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", p1Wasm, p1In, p1Wtns] }
+      unless r1.exitCode == 0 do throw <| IO.userError s!"FAIL Poseidon1 --O2 wtns calculate: {r1.stderr}"
+      let c1chk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", p1R1cs, p1Wtns] }
+      unless c1chk.exitCode == 0 && hasSubstr c1chk.stdout "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL Poseidon1 --O2 wtns check: {c1chk.stdout}{c1chk.stderr}"
 
-    -- Poseidon2 --O2 compacted (1 public + 1 private input): wasm-validate, r1cs info, wtns check, AND full Groth16 prove/verify
-    let p2 ← match c2.compile { inputNames := ["pub", "priv"], optLevel := .O2 } with
-      | .ok c => pure c | .error e => throw <| IO.userError e
-    let dir := "/tmp/test_m5_p2_groth16"
-    let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", dir] }
-    let p2Wasm := s!"{dir}/p2.wasm"
-    let p2R1cs := s!"{dir}/p2.r1cs"
-    let p2In := s!"{dir}/input.json"
-    let p2Wtns := s!"{dir}/witness.wtns"
-    let pot0 := s!"{dir}/pot0.ptau"
-    let pot1 := s!"{dir}/pot1.ptau"
-    let potFinal := s!"{dir}/pot_final.ptau"
-    let zkey := s!"{dir}/p2.zkey"
-    let vkey := s!"{dir}/vkey.json"
-    let proof := s!"{dir}/proof.json"
-    let pubJsonPath := s!"{dir}/public.json"
-    IO.FS.writeBinFile p2Wasm p2.wasm
-    IO.FS.writeBinFile p2R1cs p2.r1csBin
-    IO.FS.writeFile p2In "{\"pub\": \"1\", \"priv\": \"2\"}"
-    let v2 ← IO.Process.output { cmd := "wasm-validate", args := #[p2Wasm] }
-    unless v2.exitCode == 0 do throw <| IO.userError s!"FAIL Poseidon2 --O2 wasm-validate: {v2.stderr}"
-    let info2 ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", p2R1cs] }
-    unless info2.exitCode == 0 && hasSubstr info2.stdout "# of Wires: 243" &&
-        hasSubstr info2.stdout "# of Constraints: 240" && hasSubstr info2.stdout "# of Private Inputs: 1" do
-      throw <| IO.userError s!"FAIL Poseidon2 --O2 r1cs info:\n{info2.stdout}{info2.stderr}"
-    let runSnark (label : String) (args : Array String) : IO String := do
-      let r ← IO.Process.output { cmd := "snarkjs", args }
-      if r.exitCode ≠ 0 then throw <| IO.userError s!"FAIL Poseidon2 --O2 {label}: {r.stderr}\n{r.stdout}"
-      pure r.stdout
-    let _ ← runSnark "wtns calculate" #["wtns", "calculate", p2Wasm, p2In, p2Wtns]
-    let c2chk ← runSnark "wtns check" #["wtns", "check", p2R1cs, p2Wtns]
-    unless hasSubstr c2chk "WITNESS IS CORRECT" do
-      throw <| IO.userError s!"FAIL Poseidon2 --O2 wtns check: {c2chk}"
-    let _ ← runSnark "pot new" #["powersoftau", "new", "bn128", "9", pot0]
-    let _ ← runSnark "pot contribute" #["powersoftau", "contribute", pot0, pot1, "--name=test", "-e=clean_o2"]
-    let _ ← runSnark "pot prepare" #["powersoftau", "prepare", "phase2", pot1, potFinal]
-    let _ ← runSnark "groth16 setup" #["groth16", "setup", p2R1cs, potFinal, zkey]
-    let _ ← runSnark "zkey export" #["zkey", "export", "verificationkey", zkey, vkey]
-    let _ ← runSnark "groth16 prove" #["groth16", "prove", zkey, p2Wtns, proof, pubJsonPath]
-    let verOut ← runSnark "groth16 verify" #["groth16", "verify", vkey, pubJsonPath, proof]
-    unless hasSubstr verOut "OK!" do
-      throw <| IO.userError s!"FAIL Poseidon2 --O2 groth16 verify: {verOut}"
-    -- Confirm `public.json` has 2 entries ([output, "1"]) and excludes private input "2"
-    let pubTxt ← IO.FS.readFile pubJsonPath
-    match Lean.Json.parse pubTxt with
-    | .ok (.arr elems) =>
-      unless elems.size == 2 && elems[1]? == some (.str "1") do
-        throw <| IO.userError s!"FAIL Poseidon2 --O2 public.json: expected [out, \"1\"], got {pubTxt}"
-    | _ => throw <| IO.userError s!"FAIL Poseidon2 --O2 public.json parse: {pubTxt}"
+      -- Poseidon2 --O2 compacted (1 public + 1 private input): wasm-validate, r1cs info, wtns check, AND full Groth16 prove/verify
+      let p2 ← match c2.compile { inputNames := ["pub", "priv"], optLevel := .O2 } with
+        | .ok c => pure c | .error e => throw <| IO.userError e
+      let p2Wasm := s!"{dir}/p2.wasm"
+      let p2R1cs := s!"{dir}/p2.r1cs"
+      let p2In := s!"{dir}/input.json"
+      let p2Wtns := s!"{dir}/witness.wtns"
+      let pot0 := s!"{dir}/pot0.ptau"
+      let pot1 := s!"{dir}/pot1.ptau"
+      let potFinal := s!"{dir}/pot_final.ptau"
+      let zkey := s!"{dir}/p2.zkey"
+      let vkey := s!"{dir}/vkey.json"
+      let proof := s!"{dir}/proof.json"
+      let pubJsonPath := s!"{dir}/public.json"
+      IO.FS.writeBinFile p2Wasm p2.wasm
+      IO.FS.writeBinFile p2R1cs p2.r1csBin
+      IO.FS.writeFile p2In "{\"pub\": \"1\", \"priv\": \"2\"}"
+      let v2 ← IO.Process.output { cmd := "wasm-validate", args := #[p2Wasm] }
+      unless v2.exitCode == 0 do throw <| IO.userError s!"FAIL Poseidon2 --O2 wasm-validate: {v2.stderr}"
+      let info2 ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", p2R1cs] }
+      unless info2.exitCode == 0 && hasSubstr info2.stdout "# of Wires: 243" &&
+          hasSubstr info2.stdout "# of Constraints: 240" && hasSubstr info2.stdout "# of Private Inputs: 1" do
+        throw <| IO.userError s!"FAIL Poseidon2 --O2 r1cs info:\n{info2.stdout}{info2.stderr}"
+      let runSnark (label : String) (args : Array String) : IO String := do
+        let r ← IO.Process.output { cmd := "snarkjs", args }
+        if r.exitCode ≠ 0 then throw <| IO.userError s!"FAIL Poseidon2 --O2 {label}: {r.stderr}\n{r.stdout}"
+        pure r.stdout
+      let _ ← runSnark "wtns calculate" #["wtns", "calculate", p2Wasm, p2In, p2Wtns]
+      let c2chk ← runSnark "wtns check" #["wtns", "check", p2R1cs, p2Wtns]
+      unless hasSubstr c2chk "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL Poseidon2 --O2 wtns check: {c2chk}"
+      let _ ← runSnark "pot new" #["powersoftau", "new", "bn128", "9", pot0]
+      let _ ← runSnark "pot contribute" #["powersoftau", "contribute", pot0, pot1, "--name=test", "-e=clean_o2"]
+      let _ ← runSnark "pot prepare" #["powersoftau", "prepare", "phase2", pot1, potFinal]
+      let _ ← runSnark "groth16 setup" #["groth16", "setup", p2R1cs, potFinal, zkey]
+      let _ ← runSnark "zkey export" #["zkey", "export", "verificationkey", zkey, vkey]
+      let _ ← runSnark "groth16 prove" #["groth16", "prove", zkey, p2Wtns, proof, pubJsonPath]
+      let verOut ← runSnark "groth16 verify" #["groth16", "verify", vkey, pubJsonPath, proof]
+      unless hasSubstr verOut "OK!" do
+        throw <| IO.userError s!"FAIL Poseidon2 --O2 groth16 verify: {verOut}"
+      -- Confirm `public.json` has 2 entries ([output, "1"]) and excludes private input "2"
+      let pubTxt ← IO.FS.readFile pubJsonPath
+      match Lean.Json.parse pubTxt with
+      | .ok (.arr elems) =>
+        unless elems.size == 2 && elems[1]? == some (.str "1") do
+          throw <| IO.userError s!"FAIL Poseidon2 --O2 public.json: expected [out, \"1\"], got {pubTxt}"
+      | _ => throw <| IO.userError s!"FAIL Poseidon2 --O2 public.json parse: {pubTxt}"
   IO.println "OK: Poseidon1 (213c/215w) and Poseidon2 (240c/243w) compacted --O2 pass wasm-validate, r1cs info, wtns check, and Groth16 prove/verify" : IO Unit)
 
 /-! ### 5. `CompConstant`, `Num2Bits`, `BLS12-381`, and `SHA256.CompressBlock` compacted benchmarks -/
@@ -285,31 +298,26 @@ def main (input : Var (ProvablePair field field) (F BLS12_381.scalarFieldSize)) 
   let out <== t2 * pub
   return out
 
-def Spec (input : ProvablePair field field (F BLS12_381.scalarFieldSize))
-    (out : F BLS12_381.scalarFieldSize) : Prop :=
-  out = (input.1 + 3 + input.2) * input.1
-
-instance elaborated : ElaboratedCircuit (F BLS12_381.scalarFieldSize)
-    (ProvablePair field field) field main where
-  localLength _ := 3
-  output _ i0 := var ⟨i0 + 2⟩
-
-def circuit : FormalCircuit (F BLS12_381.scalarFieldSize) (ProvablePair field field) field where
-  main
-  Spec
-  elaborated := elaborated
-  soundness := by
-    circuit_proof_start
-    subst h_input
-    simp_all
-  completeness := by
-    circuit_proof_start
-    simp_all
+def circuit : TopLevelCircuit (F BLS12_381.scalarFieldSize) field field field :=
+  letI : ProvableType (ProvablePair field field) := ProvablePair.instance
+  { main
+    elaborated := {
+      localLength _ := 3
+      output _ i0 := var ⟨i0 + 2⟩
+    }
+    Spec := fun pub prv out => out = (pub + 3 + prv) * pub
+    soundness := by
+      circuit_proof_start
+      subst h_input
+      simp_all
+    completeness := by
+      circuit_proof_start
+      simp_all }
 
 end BlsSplit
 
 def blsSplitCircuit : TopLevelCircuit (F BLS12_381.scalarFieldSize) field field field :=
-  TopLevelCircuit.ofSplit BlsSplit.circuit
+  BlsSplit.circuit
 
 #eval! (do
   -- CompConstant on BN254
@@ -329,6 +337,8 @@ def blsSplitCircuit : TopLevelCircuit (F BLS12_381.scalarFieldSize) field field 
   let nb_o2 ← match nbCirc.toR1CS { optLevel := .O2 } with
     | .ok c => pure c | .error e => throw <| IO.userError e
   IO.println s!"Num2Bits 64: O0={nb_o0.constraints.length}c/{nb_o0.nVars}w, O2={nb_o2.constraints.length}c/{nb_o2.nVars}w"
+  if nb_o2.constraints.length ≠ 65 || nb_o2.nVars ≠ 66 then
+    throw <| IO.userError s!"FAIL Num2Bits 64 --O2: expected 65c/66w, got {nb_o2.constraints.length}c/{nb_o2.nVars}w"
 
   -- BLS12-381 split circuit with linear chain eliminated + wires compacted
   let bls_o0 ← match blsSplitCircuit.toR1CS { inputNames := ["pub", "priv"], optLevel := .O0 } with
@@ -339,26 +349,31 @@ def blsSplitCircuit : TopLevelCircuit (F BLS12_381.scalarFieldSize) field field 
   if bls_o2.constraints.length ≠ 1 || bls_o2.nVars ≠ 4 then
     throw <| IO.userError s!"FAIL BLS12-381 --O2: expected 1c/4w, got {bls_o2.constraints.length}c/{bls_o2.nVars}w"
   if (← hasCommand "snarkjs") && (← hasCommand "wasm-validate") then
-    let bls ← match blsSplitCircuit.compile { inputNames := ["pub", "priv"], optLevel := .O2 } with
-      | .ok c => pure c | .error e => throw <| IO.userError e
-    let blsWasmStandalone ← match blsSplitCircuit.toWasm { inputNames := ["pub", "priv"], optLevel := .O2 } with
-      | .ok b => pure b | .error e => throw <| IO.userError e
-    if bls.wasm ≠ blsWasmStandalone then
-      throw <| IO.userError "FAIL BLS12-381 --O2: standalone WASM differs from bundled WASM"
-    IO.FS.writeBinFile "/tmp/test_m5_bls.wasm" bls.wasm
-    IO.FS.writeBinFile "/tmp/test_m5_bls.r1cs" bls.r1csBin
-    IO.FS.writeFile "/tmp/test_m5_bls_in.json" "{\"pub\": \"7\", \"priv\": \"11\"}"
-    let vb ← IO.Process.output { cmd := "wasm-validate", args := #["/tmp/test_m5_bls.wasm"] }
-    unless vb.exitCode == 0 do throw <| IO.userError s!"FAIL BLS12-381 --O2 wasm-validate: {vb.stderr}"
-    let infob ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", "/tmp/test_m5_bls.r1cs"] }
-    unless infob.exitCode == 0 && hasSubstr infob.stdout "bls12-381" &&
-        hasSubstr infob.stdout "# of Wires: 4" && hasSubstr infob.stdout "# of Constraints: 1" do
-      throw <| IO.userError s!"FAIL BLS12-381 --O2 r1cs info:\n{infob.stdout}{infob.stderr}"
-    let rb ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", "/tmp/test_m5_bls.wasm", "/tmp/test_m5_bls_in.json", "/tmp/test_m5_bls.wtns"] }
-    unless rb.exitCode == 0 do throw <| IO.userError s!"FAIL BLS12-381 --O2 wtns calculate: {rb.stderr}"
-    let cb ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", "/tmp/test_m5_bls.r1cs", "/tmp/test_m5_bls.wtns"] }
-    unless cb.exitCode == 0 && hasSubstr cb.stdout "WITNESS IS CORRECT" do
-      throw <| IO.userError s!"FAIL BLS12-381 --O2 wtns check: {cb.stdout}{cb.stderr}"
+    withTempDir "bls_o2" fun dir => do
+      let bls ← match blsSplitCircuit.compile { inputNames := ["pub", "priv"], optLevel := .O2 } with
+        | .ok c => pure c | .error e => throw <| IO.userError e
+      let blsWasmStandalone ← match blsSplitCircuit.toWasm { inputNames := ["pub", "priv"], optLevel := .O2 } with
+        | .ok b => pure b | .error e => throw <| IO.userError e
+      if bls.wasm ≠ blsWasmStandalone then
+        throw <| IO.userError "FAIL BLS12-381 --O2: standalone WASM differs from bundled WASM"
+      let blsWasm := s!"{dir}/bls.wasm"
+      let blsR1cs := s!"{dir}/bls.r1cs"
+      let blsIn := s!"{dir}/bls_in.json"
+      let blsWtns := s!"{dir}/bls.wtns"
+      IO.FS.writeBinFile blsWasm bls.wasm
+      IO.FS.writeBinFile blsR1cs bls.r1csBin
+      IO.FS.writeFile blsIn "{\"pub\": \"7\", \"priv\": \"11\"}"
+      let vb ← IO.Process.output { cmd := "wasm-validate", args := #[blsWasm] }
+      unless vb.exitCode == 0 do throw <| IO.userError s!"FAIL BLS12-381 --O2 wasm-validate: {vb.stderr}"
+      let infob ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", blsR1cs] }
+      unless infob.exitCode == 0 && hasSubstr infob.stdout "bls12-381" &&
+          hasSubstr infob.stdout "# of Wires: 4" && hasSubstr infob.stdout "# of Constraints: 1" do
+        throw <| IO.userError s!"FAIL BLS12-381 --O2 r1cs info:\n{infob.stdout}{infob.stderr}"
+      let rb ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", blsWasm, blsIn, blsWtns] }
+      unless rb.exitCode == 0 do throw <| IO.userError s!"FAIL BLS12-381 --O2 wtns calculate: {rb.stderr}"
+      let cb ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", blsR1cs, blsWtns] }
+      unless cb.exitCode == 0 && hasSubstr cb.stdout "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL BLS12-381 --O2 wtns check: {cb.stdout}{cb.stderr}"
 
   -- SHA256.CompressBlock on pSHA256 (flatten once, time --O2 + wire compaction directly)
   let shaCirc := TopLevelCircuit.ofPublic (Gadgets.SHA256.CompressBlock.circuit (p := pSHA256))
@@ -373,5 +388,260 @@ def blsSplitCircuit : TopLevelCircuit (F BLS12_381.scalarFieldSize) field field 
   if sha_o2_comp.constraints.length ≥ sha_o0.constraints.length || sha_o2_comp.nVars ≥ sha_o0.nVars then
     throw <| IO.userError s!"FAIL SHA256.CompressBlock --O2 did not reduce constraints and wires"
   IO.println "OK: CompConstant, Num2Bits 64, BLS12-381, and SHA256.CompressBlock compacted --O2 benchmarks passed" : IO Unit)
+
+/-! ### 6. Round-1 `lowerAssert` linear classification, lenient+`privateInputIdx`, `FormalAssertion` (`nPubInputs = 0`, `nOutputs = 0`), and JSON `map` -/
+
+/- Circuit with an eliminable linear chain and a surviving internal witness so `--O2`
+   produces a non-identity `wireToLabel` map (`nVars < nLabels`). -/
+namespace LinChainQuad
+
+def main (input : Var (ProvablePair field field) Specs.Poseidon.F) :
+    Circuit Specs.Poseidon.F (Var field Specs.Poseidon.F) := do
+  let (a, b) := input
+  let t1 <== a + 3
+  let t2 <== t1 + b
+  let sq <== t2 * b
+  let out <== sq * b
+  return out
+
+def Spec (input : ProvablePair field field Specs.Poseidon.F) (out : Specs.Poseidon.F) : Prop :=
+  out = ((input.1 + 3 + input.2) * input.2) * input.2
+
+instance elaborated : ElaboratedCircuit Specs.Poseidon.F (ProvablePair field field) field main where
+  localLength _ := 4
+  output _ i0 := var ⟨i0 + 3⟩
+
+def circuit : FormalCircuit Specs.Poseidon.F (ProvablePair field field) field where
+  main
+  Spec
+  elaborated := elaborated
+  soundness := by
+    circuit_proof_start
+    subst h_input
+    simp_all
+  completeness := by
+    circuit_proof_start
+    simp_all
+
+end LinChainQuad
+
+def linChainQuadCircuit : FormalCircuit Specs.Poseidon.F (ProvablePair field field) field :=
+  LinChainQuad.circuit
+
+/- `FormalAssertion` (`nOutputs = 0`) with an eliminable linear witness and a surviving
+   quadratic witness, compiled with `nPubInputs = 0` and `nPrvInputs = 2`. -/
+namespace AssertProdEq
+
+def main (input : Var (ProvablePair field field) Specs.Poseidon.F) : Circuit Specs.Poseidon.F Unit := do
+  let (a, b) := input
+  let t1 <== a + 2
+  let sq <== t1 * b
+  sq * b === 18
+
+def Spec (input : ProvablePair field field Specs.Poseidon.F) : Prop :=
+  ((input.1 + 2) * input.2) * input.2 = 18
+
+instance elaborated : ElaboratedCircuit Specs.Poseidon.F (ProvablePair field field) unit main where
+  localLength _ := 2
+  output _ _ := ()
+
+def circuit : FormalAssertion Specs.Poseidon.F (ProvablePair field field) where
+  main
+  Spec
+  elaborated := elaborated
+  soundness := by
+    circuit_proof_start
+    subst h_input
+    obtain ⟨h1, h2, h3⟩ := h_holds
+    rw [h2, h1] at h3
+    exact h3
+  completeness := by
+    circuit_proof_start
+    subst h_input
+    simp_all
+
+end AssertProdEq
+
+def assertProdEq : FormalAssertion Specs.Poseidon.F (ProvablePair field field) :=
+  AssertProdEq.circuit
+
+private def parseJsonMap (jsonStr : String) : IO (List Nat) := do
+  match Lean.Json.parse jsonStr with
+  | .error e => throw <| IO.userError s!"JSON parse error: {e}"
+  | .ok j =>
+    match j.getObjVal? "map" with
+    | .error e => throw <| IO.userError s!"JSON missing \"map\": {e}"
+    | .ok (.arr elems) =>
+      elems.toList.mapM fun el =>
+        match el.getNat? with
+        | .ok n => pure n
+        | .error e => throw <| IO.userError s!"JSON \"map\" element not Nat: {e}"
+    | .ok other => throw <| IO.userError s!"JSON \"map\" not an array: {other}"
+
+#eval! (do
+  -- 6a. Round-1 `lowerAssert` linear form `(lc, [(0, 1)], [])` is classified as linear by
+  -- `normRows` / `reorderForO2` / `countOccs` (zero `qOcc` for signals only in linear rows).
+  let rawLinRows : List (Constraint Fp) :=
+    [ ([(2, 1), (3, -1)], [(0, 1)], []),
+      ([(3, 1), (4, 1), (5, -1)], [(0, 1)], []) ]
+  let (qRaw, tRaw) := countOccs rawLinRows
+  if qRaw.getD 3 0 ≠ 0 || tRaw.getD 3 0 ≠ 2 then
+    throw <| IO.userError s!"FAIL countOccs on lowerAssert linear rows: qOcc(3)={qRaw.getD 3 0}, tOcc(3)={tRaw.getD 3 0}"
+  let normed := normRows rawLinRows
+  let (qNorm, _) := countOccs normed
+  if qNorm.getD 3 0 ≠ 0 then
+    throw <| IO.userError s!"FAIL countOccs on normRows: qOcc(3)={qNorm.getD 3 0}"
+  let reord := reorderForO2 normed
+  match reord with
+  | [([], [], lc1), ([], [], lc2)] =>
+    if lc1.length ≠ 2 || lc2.length ≠ 3 then
+      throw <| IO.userError s!"FAIL reorderForO2 on normRows: lengths {lc1.length}, {lc2.length}"
+  | _ => throw <| IO.userError "FAIL reorderForO2 on normRows: expected two canonical linear rows"
+
+  -- 6b. Lenient mode (`inputNames := []`) + non-empty `privateInputIdx := [0]` at `--O2`
+  -- (both `inputTableSegment` and `wireTableSegment` coexist in WASM linear memory),
+  -- plus JSON `"map"` verification against compacted `wireToLabel`.
+  let lenInputVar : Var (ProvablePair field field) Specs.Poseidon.F :=
+    varFromOffset (ProvablePair field field) 0
+  let lenFlatOps := Operations.toFlat ((linChainQuadCircuit.main lenInputVar).operations 2)
+  let lenPlan ← match prepareCircuitPlanFromFlat "test_lenient_o2" Specs.Poseidon.BN254_PRIME 2 [] [5]
+      lenFlatOps (defaultNumWords Specs.Poseidon.BN254_PRIME) (privateInputIdx := [0]) with
+    | .ok p => pure p | .error e => throw <| IO.userError e
+  let lenCC ← match compileConstraintsFromPlan lenPlan .O2 with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  if lenCC.constraints.length ≠ 2 || lenCC.nVars ≠ 5 || lenCC.nLabels ≠ 7 ||
+      lenCC.nOutputs ≠ 1 || lenCC.nPubInputs ≠ 1 || lenCC.nPrvInputs ≠ 1 then
+    throw <| IO.userError s!"FAIL lenient+privateInputIdx --O2 layout: {lenCC.constraints.length}c/{lenCC.nVars}w/{lenCC.nLabels}l"
+  let lenMap ← parseJsonMap lenCC.toJson
+  if lenMap ≠ [0, 1, 2, 3, 6] then
+    throw <| IO.userError s!"FAIL lenient+privateInputIdx --O2 JSON map: expected [0, 1, 2, 3, 6], got {lenMap}"
+
+  -- 6c. `FormalAssertion` wrapped via `TopLevelCircuit.ofAssertionPrivate`
+  -- (`nOutputs = 0`, `nPubInputs = 0`, `nPrvInputs = 2`) at `--O2`, including JSON `"map"` check.
+  let assertTop := TopLevelCircuit.ofAssertionPrivate assertProdEq
+  let assertOpts : TopLevelOptions := { inputNames := ["a", "b"], optLevel := .O2 }
+  let assertCC ← match assertTop.toR1CS assertOpts with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  if assertCC.constraints.length ≠ 2 || assertCC.nVars ≠ 4 || assertCC.nLabels ≠ 5 ||
+      assertCC.nOutputs ≠ 0 || assertCC.nPubInputs ≠ 0 || assertCC.nPrvInputs ≠ 2 then
+    throw <| IO.userError s!"FAIL FormalAssertion --O2 layout: {assertCC.constraints.length}c/{assertCC.nVars}w/{assertCC.nLabels}l"
+  let assertMap ← parseJsonMap assertCC.toJson
+  if assertMap ≠ [0, 1, 2, 4] then
+    throw <| IO.userError s!"FAIL FormalAssertion --O2 JSON map: expected [0, 1, 2, 4], got {assertMap}"
+
+  if (← hasCommand "snarkjs") && (← hasCommand "wasm-validate") then
+    withTempDir "edge_o2" fun dir => do
+      -- End-to-end WASM + R1CS for lenient + `privateInputIdx` at `--O2`
+      let lenWasmBytes ← match compileModuleFromPlan [] lenPlan lenCC.wireToLabel with
+        | .ok b => pure b | .error e => throw <| IO.userError e
+      let lenWasm := s!"{dir}/lenient_prv.wasm"
+      let lenR1cs := s!"{dir}/lenient_prv.r1cs"
+      let lenIn := s!"{dir}/lenient_prv_in.json"
+      let lenWtns := s!"{dir}/lenient_prv.wtns"
+      let lenWtnsJson := s!"{dir}/lenient_prv_wtns.json"
+      IO.FS.writeBinFile lenWasm lenWasmBytes
+      IO.FS.writeBinFile lenR1cs lenCC.toBin
+      -- var 0 = 4 (private -> signal 3), var 1 = 3 (public -> signal 2), sq = 30 (wire 4), out = 90 (signal 1)
+      IO.FS.writeFile lenIn "{\"in\": [\"4\", \"3\"]}"
+      let vLen ← IO.Process.output { cmd := "wasm-validate", args := #[lenWasm] }
+      unless vLen.exitCode == 0 do throw <| IO.userError s!"FAIL lenient+prv --O2 wasm-validate: {vLen.stderr}"
+      let infoLen ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", lenR1cs] }
+      unless infoLen.exitCode == 0 && hasSubstr infoLen.stdout "# of Wires: 5" &&
+          hasSubstr infoLen.stdout "# of Constraints: 2" && hasSubstr infoLen.stdout "# of Labels: 7" &&
+          hasSubstr infoLen.stdout "# of Public Inputs: 1" && hasSubstr infoLen.stdout "# of Private Inputs: 1" do
+        throw <| IO.userError s!"FAIL lenient+prv --O2 r1cs info:\n{infoLen.stdout}{infoLen.stderr}"
+      let calcLen ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", lenWasm, lenIn, lenWtns] }
+      unless calcLen.exitCode == 0 do throw <| IO.userError s!"FAIL lenient+prv --O2 wtns calculate: {calcLen.stderr}"
+      let chkLen ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", lenR1cs, lenWtns] }
+      unless chkLen.exitCode == 0 && hasSubstr chkLen.stdout "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL lenient+prv --O2 wtns check: {chkLen.stdout}{chkLen.stderr}"
+      let expLen ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "export", "json", lenWtns, lenWtnsJson] }
+      unless expLen.exitCode == 0 do throw <| IO.userError s!"FAIL lenient+prv --O2 wtns export json: {expLen.stderr}"
+      let lenWitTxt ← IO.FS.readFile lenWtnsJson
+      match Lean.Json.parse lenWitTxt with
+      | .ok (.arr elems) =>
+        let strs := elems.toList.filterMap (fun e => e.getStr?.toOption)
+        if strs ≠ ["1", "90", "3", "4", "30"] then
+          throw <| IO.userError s!"FAIL lenient+prv --O2 witness: expected [1, 90, 3, 4, 30], got {strs}"
+      | _ => throw <| IO.userError s!"FAIL lenient+prv --O2 witness json parse: {lenWitTxt}"
+
+      -- End-to-end WASM + R1CS for `FormalAssertion` (`nOutputs = 0`, `nPubInputs = 0`) at `--O2`
+      let assertCompiled ← match assertTop.compile assertOpts with
+        | .ok c => pure c | .error e => throw <| IO.userError e
+      let asWasm := s!"{dir}/assert_o2.wasm"
+      let asR1cs := s!"{dir}/assert_o2.r1cs"
+      let asIn := s!"{dir}/assert_o2_in.json"
+      let asWtns := s!"{dir}/assert_o2.wtns"
+      let asWtnsJson := s!"{dir}/assert_o2_wtns.json"
+      IO.FS.writeBinFile asWasm assertCompiled.wasm
+      IO.FS.writeBinFile asR1cs assertCompiled.r1csBin
+      -- a = 0, b = 3 -> t1 = 2 (eliminated), sq = 6 (wire 3), sq * b = 18
+      IO.FS.writeFile asIn "{\"a\": \"0\", \"b\": \"3\"}"
+      let vAs ← IO.Process.output { cmd := "wasm-validate", args := #[asWasm] }
+      unless vAs.exitCode == 0 do throw <| IO.userError s!"FAIL FormalAssertion --O2 wasm-validate: {vAs.stderr}"
+      let infoAs ← IO.Process.output { cmd := "snarkjs", args := #["r1cs", "info", asR1cs] }
+      unless infoAs.exitCode == 0 && hasSubstr infoAs.stdout "# of Wires: 4" &&
+          hasSubstr infoAs.stdout "# of Constraints: 2" && hasSubstr infoAs.stdout "# of Labels: 5" &&
+          hasSubstr infoAs.stdout "# of Outputs: 0" && hasSubstr infoAs.stdout "# of Public Inputs: 0" &&
+          hasSubstr infoAs.stdout "# of Private Inputs: 2" do
+        throw <| IO.userError s!"FAIL FormalAssertion --O2 r1cs info:\n{infoAs.stdout}{infoAs.stderr}"
+      let calcAs ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "calculate", asWasm, asIn, asWtns] }
+      unless calcAs.exitCode == 0 do throw <| IO.userError s!"FAIL FormalAssertion --O2 wtns calculate: {calcAs.stderr}"
+      let chkAs ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", asR1cs, asWtns] }
+      unless chkAs.exitCode == 0 && hasSubstr chkAs.stdout "WITNESS IS CORRECT" do
+        throw <| IO.userError s!"FAIL FormalAssertion --O2 wtns check: {chkAs.stdout}{chkAs.stderr}"
+      let expAs ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "export", "json", asWtns, asWtnsJson] }
+      unless expAs.exitCode == 0 do throw <| IO.userError s!"FAIL FormalAssertion --O2 wtns export json: {expAs.stderr}"
+      let asWitTxt ← IO.FS.readFile asWtnsJson
+      match Lean.Json.parse asWitTxt with
+      | .ok (.arr elems) =>
+        let strs := elems.toList.filterMap (fun e => e.getStr?.toOption)
+        if strs ≠ ["1", "0", "3", "6"] then
+          throw <| IO.userError s!"FAIL FormalAssertion --O2 witness: expected [1, 0, 3, 6], got {strs}"
+      | _ => throw <| IO.userError s!"FAIL FormalAssertion --O2 witness json parse: {asWitTxt}"
+
+      -- 6d. Verify out-of-range `getWitness(i >= compactedWitnessSize)` traps cleanly at `--O2`
+      -- (including `compactedWitnessSize <= i < totalSignals`, proving the trap checks against
+      -- the compacted wire table size BEFORE reading `wireTableBase[i]`).
+      if ← hasCommand "node" then
+        let js := "
+const fs = require('node:fs');
+const [wasmPath, expectedWSize] = process.argv.slice(1);
+const wSizeExpected = Number(expectedWSize);
+function expectTrap(label, fn) {
+  let trapped = false;
+  try { fn(); } catch (e) {
+    if (e instanceof WebAssembly.RuntimeError) trapped = true;
+    else throw e;
+  }
+  if (!trapped) throw Error('expected WebAssembly.RuntimeError trap for: ' + label);
+}
+const inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmPath))).exports;
+inst.init(0);
+// Lenient inputs: var 0 = 4, var 1 = 3
+for (const [idx, val] of [[0, 4], [1, 3]]) {
+  inst.writeSharedRWMemory(0, val);
+  for (let w = 1; w < 8; w++) inst.writeSharedRWMemory(w, 0);
+  inst.setInputSignal(0, 0, idx);
+}
+const wSize = inst.getWitnessSize();
+if (wSize !== wSizeExpected) throw Error('expected compacted witnessSize ' + wSizeExpected + ', got ' + wSize);
+// Indices 5 and 6 are < totalSignals (7) but >= compactedWitnessSize (5): MUST trap!
+expectTrap('O2 getWitness(wSize)', () => inst.getWitness(wSize));
+expectTrap('O2 getWitness(wSize + 1)', () => inst.getWitness(wSize + 1));
+expectTrap('O2 getWitness(-1)', () => inst.getWitness(-1));
+// Valid compacted indices 0..wSize-1 still succeed after trapped OOB calls.
+const expected = [1, 90, 3, 4, 30];
+for (let i = 0; i < wSize; i++) {
+  inst.getWitness(i);
+  const lo = inst.readSharedRWMemory(0) >>> 0;
+  if (lo !== expected[i]) throw Error('wire ' + i + ': expected ' + expected[i] + ', got ' + lo);
+}
+"
+        let rTrap ← IO.Process.output { cmd := "node", args := #["-e", js, lenWasm, "5"] }
+        unless rTrap.exitCode == 0 do
+          throw <| IO.userError s!"FAIL --O2 getWitness OOB trap check: {rTrap.stderr}{rTrap.stdout}"
+
+  IO.println "OK: Round-1 linear classification, lenient+privateInputIdx --O2, FormalAssertion (0 pub/0 out) --O2, JSON map, and --O2 getWitness OOB trap passed" : IO Unit)
 
 end TestOptimize
