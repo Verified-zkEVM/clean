@@ -14,9 +14,9 @@ Memory-backed lowering (modeled after Circom's WASM witness generator):
 - Per-op let-steps live in a reusable linear-memory frame (`stepBase`).
 - Every compute / intermediate function uses a small, constant number of WASM
   locals (`2 * numWords + 3`, e.g. 11 locals for BN254/BLS12-381) and 0 params,
-  completely eliminating WASM's 50,000-locals-per-function and 1,000-params limits.
+  staying well below WASM's 50,000-locals-per-function and V8's 1,000-parameter limits.
 - Large circuits are automatically chunked across helper functions (`$compute_0`,
-  `$compute_1`, ..., `$intermediates_0`, ...) so individual function bodies stay
+  `$compute_1`, ..., `$computeIntermediates_0`, ...) so individual function bodies stay
   compact for fast V8/WASM compilation.
 - During witness computation, signal memory holds Montgomery-form values (for
   `numWords > 1`) so variable reads/writes and intermediate linear combinations
@@ -657,7 +657,7 @@ deriving Inhabited
 /-- Checked O(1) R1CS signal index of circuit variable `v`.
     Returns an error if `v` is outside `[0, totalVars)` rather than silently
     falling back to an unchecked offset. -/
-def signalOfVar? (vm : VarMap) (v : ℕ) : Except String ℕ :=
+def signalOfVar (vm : VarMap) (v : ℕ) : Except String ℕ :=
   match vm.varToSignal[v]? with
   | some sig => pure sig
   | none => .error s!"variable index {v} is out of range (circuit has {vm.varToSignal.size} variables)"
@@ -667,8 +667,8 @@ def VarMap.signalAddr (vm : VarMap) (sig : ℕ) : ℕ :=
   vm.signalBase + sig * vm.signalBytes
 
 /-- Checked byte address in WASM linear memory of circuit variable `v`. -/
-def VarMap.varAddr? (vm : VarMap) (v : ℕ) : Except String ℕ := do
-  let sig ← signalOfVar? vm v
+def VarMap.varAddr (vm : VarMap) (v : ℕ) : Except String ℕ := do
+  let sig ← signalOfVar vm v
   pure (vm.signalAddr sig)
 
 /-- Byte address in WASM linear memory of let-step `i` in the reusable step frame. -/
@@ -687,7 +687,7 @@ structure CircuitPlan (F : Type) where
 
 /-- Validate prime, limb width, inputs, outputs, and `native` witnesses on an
     already-flattened operation list, and build the shared signal layout.
-    Used by `compileModule`, `R1CS`, and `Formal`. -/
+    Used by `compileModule`, `R1CS`, and `TopLevel`. -/
 def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
     (inputNames : List String) (outputVarIdx : List ℕ)
     (flatOps : List (FlatOperation F)) (numWords : ℕ)
@@ -695,6 +695,8 @@ def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
     Except String (CircuitPlan F) := do
   if fieldPrime < 2 then
     throw s!"{caller}: fieldPrime ({fieldPrime}) must be at least 2"
+  if FiniteField.size F ≠ fieldPrime then
+    throw s!"{caller}: fieldPrime ({fieldPrime}) does not match field size ({FiniteField.size F})"
   let primeBits := Nat.log2 fieldPrime + 1
   let minWords := (primeBits + limbBits - 1) / limbBits
   if numWords = 1 ∧ fieldPrime > singleWordPrimeMax then
@@ -810,7 +812,7 @@ def pushStepVar (stepIdx : ℕ) (vm : VarMap) (cb : CodeBuilder) : CodeBuilder :
     Structurally recursive on the expression tree, mirroring `Expression.eval`. -/
 def compileExpr (vm : VarMap) : Expression F → CodeBuilder → Except String CodeBuilder
   | .var i, cb => do
-    let addr ← vm.varAddr? i.index
+    let addr ← vm.varAddr i.index
     pure (pushMemLimbs addr vm.numWords cb)
   | .const c, cb => pure (pushConst c vm cb)
   | .add a e, cb => do
@@ -1090,7 +1092,7 @@ def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
 open Expression (var const add mul) in
 def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → Except String (List (ℕ × F) × FlattenState F)
   | .var i, st => do
-    let sig ← signalOfVar? vm i.index
+    let sig ← signalOfVar vm i.index
     pure ([(sig, (1 : F))], st)
   | .const c, st => pure ([(0, c)], st)
   | .add a b, st => do
@@ -1207,7 +1209,7 @@ def compileLit (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) (es : List (FExpr F))
     Except String (ℕ × ChunkBuilder) :=
   es.foldlM (fun ((vi, b) : ℕ × ChunkBuilder) (e : FExpr F) => do
     let cb ← compileFExpr vm e {}
-    let addr ← vm.varAddr? vi
+    let addr ← vm.varAddr vi
     let store := storeMemLimbs addr vm.numWords
     pure (vi + 1, b.addBlock (cb.build ++ store))
   ) (vi, b)
@@ -1224,9 +1226,9 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
       pure (vi, b)
     else
       let nw := vm.numWords
-      let baseSig ← signalOfVar? vm vi
+      let baseSig ← signalOfVar vm vi
       let isContiguous ← (List.range n).foldlM (fun ok i => do
-        let s ← signalOfVar? vm (vi + i)
+        let s ← signalOfVar vm (vi + i)
         pure (ok && s == baseSig + i)) true
       if isContiguous then
         -- Emit a single compact WASM loop over [0, n) using fixed locals
@@ -1253,7 +1255,7 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
         -- Non-contiguous outputs split this range: unroll per element into chunks.
         let bF ← (List.range n).foldlM (fun (b : ChunkBuilder) (i : ℕ) => do
           let cb ← compileFExpr { vm with loopIdx := .const i } body {}
-          let addr ← vm.varAddr? (vi + i)
+          let addr ← vm.varAddr (vi + i)
           let store := storeMemLimbs addr nw
           pure (b.addBlock (cb.build ++ store))
         ) b
@@ -1266,8 +1268,8 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
     -- Direct memory-to-memory limb copy from each source signal to its destination witness.
     let nw := vm.numWords
     let bF ← (List.range n).foldlM (fun (b : ChunkBuilder) (i : ℕ) => do
-      let srcAddr ← vm.varAddr? (offset + i)
-      let dstAddr ← vm.varAddr? (vi + i)
+      let srcAddr ← vm.varAddr (offset + i)
+      let dstAddr ← vm.varAddr (vi + i)
       let copyInstrs : List Instr := (List.range nw) >>= fun w =>
         [ i32.const (dstAddr + w * bytesPerI64),
           i32.const (srcAddr + w * bytesPerI64),
@@ -1289,7 +1291,7 @@ def compileVExpr (vm : VarMap) (vi : ℕ) (b : ChunkBuilder) :
     let bitCB ← (List.range n).foldlM (fun (cb : CodeBuilder) (i : ℕ) => do
       let limbIdx := i / limbBits
       let bitIdx := i % limbBits
-      let dstAddr ← vm.varAddr? (vi + i)
+      let dstAddr ← vm.varAddr (vi + i)
       let storeZero : List Instr := (List.range nw) >>= fun w =>
         [ i32.const (dstAddr + w * bytesPerI64), i64.const 0, .memStore .i64 0 alignmentI64 ]
       let instrs : List Instr :=
@@ -1342,7 +1344,7 @@ private def u32BytesLE (n : ℕ) : List ℕ :=
   (List.range 4).map fun i => (n >>> (8 * i)) % 256
 
 /-- Compile a validated `CircuitPlan` to a WASM binary module (LEB128-encoded WASM).
-    Shared by `compileModule` and `Formal.lean` so `prepareCircuitPlan` only runs once. -/
+    Shared by `compileModule` and `TopLevel.lean` so `prepareCircuitPlan` only runs once. -/
 def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     Except String ByteArray := do
   let fieldPrime := plan.vm.prime
@@ -1366,7 +1368,7 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   let stepBase := signalBase + totalSignals * signalBytes
   let vm := { plan.vm with stepBase }
   let inputsContiguous ← (List.range numInputs).foldlM (fun ok j => do
-    let s ← signalOfVar? vm j
+    let s ← signalOfVar vm j
     pure (ok && s == 1 + numOutputs + j)) true
   let needsInputTable := inputNames.isEmpty ∧ !inputsContiguous
   let inputTableBase := stepBase + plan.maxSteps * signalBytes
@@ -1446,7 +1448,7 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
       if_ none [call "$runWitness"] [] ]
   let strictInputChecksCB ← (inputNames.zipIdx).foldlM (fun (cb : CodeBuilder) (n, j) => do
     let h := fnv1a64 n
-    let addr ← vm.varAddr? j
+    let addr ← vm.varAddr j
     pure (cb.pushList
       [ local.get 0, i32.const (h >>> 32), i32.eq,
         local.get 1, i32.const (h % 2^32), i32.eq, i32.and,
@@ -1505,32 +1507,55 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
       body :=
         let addrIdx : ℕ := 3
         -- Load `abiNw` 64-bit limbs from SRWM and zero-pad upper internal limbs (`w ≥ abiNw`).
-        let storeLimbs : List Instr := (List.range nw) >>= fun w =>
-          if w < abiNw then
+        -- In single-word mode (`nw = 1`), reduce mod `fieldPrime` so raw ABI calls with
+        -- unreduced `u64` inputs canonicalize into `[0, p)` (multi-word mode canonicalizes
+        -- via `$toMontAt` in `$runWitness`).
+        let storeLimbs : List Instr :=
+          if nw = 1 then
             [ local.get addrIdx,
-              i32.const (srwmBase + 2*w*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
-              i32.const (srwmBase + (2*w+1)*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
+              i32.const srwmBase, .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
+              i32.const (srwmBase + bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
               i64.const hiWordShift, i64.shl, i64.or,
-              .memStore .i64 (w * bytesPerI64) alignmentI64 ]
+              i64.const fieldPrime, i64.rem_u,
+              .memStore .i64 0 alignmentI64 ]
           else
-            [ local.get addrIdx, i64.const 0,
-              .memStore .i64 (w * bytesPerI64) alignmentI64 ]
+            (List.range nw) >>= fun w =>
+              if w < abiNw then
+                [ local.get addrIdx,
+                  i32.const (srwmBase + 2*w*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
+                  i32.const (srwmBase + (2*w+1)*bytesPerI32), .memLoad .i32 0 alignmentI32, .unop .i64 .extend_i32_u,
+                  i64.const hiWordShift, i64.shl, i64.or,
+                  .memStore .i64 (w * bytesPerI64) alignmentI64 ]
+              else
+                [ local.get addrIdx, i64.const 0,
+                  .memStore .i64 (w * bytesPerI64) alignmentI64 ]
         if inputNames.isEmpty then
+          let checkIdx : List Instr :=
+            [ local.get 2, i32.const numInputs, i32.ge_u,
+              if_ none [.unreachable] [] ]
           if inputsContiguous then
+            checkIdx ++
             [ i32.const (signalBase + (1 + numOutputs) * signalBytes),
               local.get 2, i32.const signalBytes, .binop .i32 .mul, .binop .i32 .add,
               local.set addrIdx ] ++ storeLimbs
           else
+            checkIdx ++
             [ local.get 2, i32.const bytesPerI32, .binop .i32 .mul,
               .memLoad .i32 inputTableBase alignmentI32,
               local.set addrIdx ] ++ storeLimbs
         else
+          -- Each named input has size 1; reject any out-of-range `$idx` as well as unknown hashes.
           -- Flat dispatch inside `block "found"` (nesting depth 2).
-          [ block "found" (strictInputChecks ++ [.unreachable]) ] ++ storeLimbs },
+          [ local.get 2, i32.const 1, i32.ge_u,
+            if_ none [.unreachable] [],
+            block "found" (strictInputChecks ++ [.unreachable]) ] ++ storeLimbs },
     { name := "$getWitness"
       exportName := some "getWitness"
       params := [("$i", .i32)]
-      body := ensureComputed ++ gwTail },
+      body :=
+        [ local.get 0, i32.const totalSignals, i32.ge_u,
+          if_ none [.unreachable] [] ]
+        ++ ensureComputed ++ gwTail },
     { name := "$getMessageChar"
       exportName := some "getMessageChar"
       results := [.i32]
@@ -1570,7 +1595,7 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   let inputTableSegment : List (ℕ × List ℕ) ←
     if needsInputTable then do
       let bytesRev ← (List.range numInputs).foldlM (fun (acc : List ℕ) j => do
-        let addr ← vm.varAddr? j
+        let addr ← vm.varAddr j
         pure ((u32BytesLE addr).reverse ++ acc)) []
       pure [(inputTableBase, bytesRev.reverse)]
     else pure []
@@ -1581,8 +1606,11 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   }
   Binary.Module.toBinary module
 
-/-- Compile to a WASM binary module (LEB128-encoded WASM).
-    - `fieldPrime` must be at least 2 (and odd when `numWords > 1`).
+/-- Low-level unchecked escape hatch: compile raw `Operation F` lists directly to
+    a WASM binary module (LEB128-encoded WASM). Unlike `TopLevelCircuit`, this
+    does not enforce soundness or public/private `Assumptions` boundaries.
+    - `fieldPrime` must equal `FiniteField.size F`, be at least 2, and be odd
+      when `numWords > 1`.
     - `numWords` must be at least `⌈bitLength(fieldPrime) / 64⌉`, and
       `numWords = 1` additionally requires `fieldPrime ≤ 2^32`.
     - `inputNames` enables strict snarkjs input validation: when non-empty (one

@@ -102,7 +102,7 @@ structure CompiledConstraints (F : Type) where
   nPubInputs : ℕ
   nPrvInputs : ℕ
 
-/-- Extract R1CS constraints from a validated `CircuitPlan` (shared with `Formal.lean`
+/-- Extract R1CS constraints from a validated `CircuitPlan` (shared with `TopLevel.lean`
     so operation flattening and layout validation only run once). -/
 def compileConstraintsFromPlan (plan : CircuitPlan F) :
     Except String (CompiledConstraints F) := do
@@ -139,7 +139,9 @@ def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
   json.pretty
 
 /--
-Compile Clean circuit operations to R1CS JSON (snarkjs-compatible format).
+Low-level unchecked escape hatch: compile raw Clean circuit operations to R1CS
+JSON (snarkjs-compatible format). Unlike `TopLevelCircuit`, this does not
+enforce soundness or public/private `Assumptions` boundaries.
 Returns a pretty-printed JSON string, or an error for invalid prime / limb
 settings, invalid input/output/private-input layout, out-of-range variable
 indices in assertions, `native` witnesses, lookups, or interactions.
@@ -224,8 +226,10 @@ def CompiledConstraints.toBin (cc : CompiledConstraints F) : ByteArray :=
   putUInt32LE arr 3 |> fun a => putUInt64LE a mapSec.size |> fun a => a ++ mapSec
 
 /--
-Compile Clean circuit operations to a binary `.r1cs` file (the r1csfile
-format consumed by `snarkjs r1cs info`, `groth16 setup`, ...).
+Low-level unchecked escape hatch: compile raw Clean circuit operations to a
+binary `.r1cs` file (the r1csfile format consumed by `snarkjs r1cs info`,
+`groth16 setup`, ...). Unlike `TopLevelCircuit`, this does not enforce
+soundness or public/private `Assumptions` boundaries.
 Returns the raw bytes, or an error for invalid prime / limb settings, invalid
 input/output/private-input layout, out-of-range variable indices in assertions,
 `native` witnesses, lookups, or interactions.
