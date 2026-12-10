@@ -16,7 +16,7 @@ jobs:
         run: python3 scripts/check-consecutive-empty-lines.py
       - name: Install snarkjs and wabt (wasm-validate / wasm2wat)
         run: |
-          npm install -g snarkjs
+          npm install -g snarkjs@0.8.0
           sudo apt-get update
           sudo apt-get install -y wabt
       - uses: leanprover/lean-action@v1
