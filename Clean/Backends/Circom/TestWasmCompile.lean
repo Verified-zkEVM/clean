@@ -751,6 +751,7 @@ instance : Fact (p1009 > 2) := ⟨by native_decide⟩
   let wtnsPath := "/tmp/bls_groth16_witness.wtns"
   let ptau0 := "/tmp/bls_groth16_pot5_0.ptau"
   let ptauF := "/tmp/bls_groth16_pot5_final.ptau"
+  let zkey0Path := "/tmp/bls_groth16_0.zkey"
   let zkeyPath := "/tmp/bls_groth16.zkey"
   let vkeyPath := "/tmp/bls_groth16_vkey.json"
   let proofPath := "/tmp/bls_groth16_proof.json"
@@ -769,7 +770,7 @@ instance : Fact (p1009 > 2) := ⟨by native_decide⟩
       throw <| IO.userError s!"FAIL: snarkjs {args}: {r.stdout} {r.stderr}"
   let removeIfExists (path : String) : IO Unit := do
     try IO.FS.removeFile (System.FilePath.mk path) catch _ => pure ()
-  for f in [ptau0, ptauF, zkeyPath, vkeyPath, proofPath, pubPath] do
+  for f in [ptau0, ptauF, zkey0Path, zkeyPath, vkeyPath, proofPath, pubPath] do
     removeIfExists f
   let a := 2^254 + 7
   let b := p - 3
@@ -779,7 +780,8 @@ instance : Fact (p1009 > 2) := ⟨by native_decide⟩
   runSnark #["wtns", "check", r1csPath, wtnsPath]
   runSnark #["powersoftau", "new", "bls12381", "5", ptau0]
   runSnark #["powersoftau", "prepare", "phase2", ptau0, ptauF]
-  runSnark #["groth16", "setup", r1csPath, ptauF, zkeyPath]
+  runSnark #["groth16", "setup", r1csPath, ptauF, zkey0Path]
+  runSnark #["zkey", "contribute", zkey0Path, zkeyPath, "-e=clean-ci-test"]
   runSnark #["zkey", "export", "verificationkey", zkeyPath, vkeyPath]
   runSnark #["groth16", "prove", zkeyPath, wtnsPath, proofPath, pubPath]
   runSnark #["groth16", "verify", vkeyPath, pubPath, proofPath]
