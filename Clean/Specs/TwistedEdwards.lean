@@ -1181,6 +1181,107 @@ def babyJubjubBase8 : F pBN254 × F pBN254 :=
 def babyJubjubSubgroupOrder : ℕ :=
   2736030358979909402780800718157159386076813972158567259200215660948447373041
 
+/-- Primality of `babyJubjubSubgroupOrder`, verified by a Pratt certificate. -/
+theorem babyJubjubSubgroupOrder_prime : babyJubjubSubgroupOrder.Prime := by
+  unfold babyJubjubSubgroupOrder
+  refine PrattCertificate'.out (p := 2736030358979909402780800718157159386076813972158567259200215660948447373041) ⟨31, (by reduce_mod_char), ?_⟩
+  refine .split [2 ^ 4, 3, 5, 11 ^ 2, 17, 967, 32151195060611136810608359, 178259130663561045147472537592047227885001] (fun r hr => ?_) (by norm_num)
+  simp at hr
+  rcases hr with hr | hr | hr | hr | hr | hr | hr | hr
+  all_goals rw [hr]
+  · exact .prime 2 4 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · exact .prime 3 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · exact .prime 5 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · exact .prime 11 2 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · exact .prime 17 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · exact .prime 967 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · refine .prime 32151195060611136810608359 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+    refine PrattCertificate'.out (p := 32151195060611136810608359) ⟨3, (by reduce_mod_char), ?_⟩
+    refine .split [2, 3 ^ 2, 4139, 431548080059745198929] (fun r hr => ?_) (by norm_num)
+    simp at hr
+    rcases hr with hr | hr | hr | hr
+    all_goals rw [hr]
+    · exact .prime 2 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · exact .prime 3 2 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · exact .prime 4139 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · refine .prime 431548080059745198929 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+      refine PrattCertificate'.out (p := 431548080059745198929) ⟨3, (by reduce_mod_char), ?_⟩
+      refine .split [2 ^ 4, 7, 19, 202795150404015601] (fun r hr => ?_) (by norm_num)
+      simp at hr
+      rcases hr with hr | hr | hr | hr
+      all_goals rw [hr]
+      · exact .prime 2 4 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+      · exact .prime 7 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+      · exact .prime 19 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+      · refine .prime 202795150404015601 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+        refine PrattCertificate'.out (p := 202795150404015601) ⟨7, (by reduce_mod_char), ?_⟩
+        refine .split [2 ^ 4, 3, 5 ^ 2, 19, 349, 25485742523] (fun r hr => ?_) (by norm_num)
+        simp at hr
+        rcases hr with hr | hr | hr | hr | hr | hr
+        all_goals rw [hr]
+        · exact .prime 2 4 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 3 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 5 2 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 19 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 349 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · refine .prime 25485742523 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+          refine PrattCertificate'.out (p := 25485742523) ⟨2, (by reduce_mod_char), ?_⟩
+          refine .split [2, 43189, 295049] (fun r hr => ?_) (by norm_num)
+          simp at hr
+          rcases hr with hr | hr | hr
+          all_goals rw [hr]
+          · exact .prime 2 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+          · exact .prime 43189 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+          · exact .prime 295049 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+  · refine .prime 178259130663561045147472537592047227885001 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+    refine PrattCertificate'.out (p := 178259130663561045147472537592047227885001) ⟨14, (by reduce_mod_char), ?_⟩
+    refine .split [2 ^ 3, 3 ^ 2, 5 ^ 4, 6323, 336157, 1863691091902891838383581623] (fun r hr => ?_) (by norm_num)
+    simp at hr
+    rcases hr with hr | hr | hr | hr | hr | hr
+    all_goals rw [hr]
+    · exact .prime 2 3 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · exact .prime 3 2 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · exact .prime 5 4 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · exact .prime 6323 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · exact .prime 336157 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+    · refine .prime 1863691091902891838383581623 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+      refine PrattCertificate'.out (p := 1863691091902891838383581623) ⟨5, (by reduce_mod_char), ?_⟩
+      refine .split [2, 33409, 27892051421815855583579] (fun r hr => ?_) (by norm_num)
+      simp at hr
+      rcases hr with hr | hr | hr
+      all_goals rw [hr]
+      · exact .prime 2 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+      · exact .prime 33409 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+      · refine .prime 27892051421815855583579 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+        refine PrattCertificate'.out (p := 27892051421815855583579) ⟨2, (by reduce_mod_char), ?_⟩
+        refine .split [2, 23, 521, 27743, 513749, 81654569] (fun r hr => ?_) (by norm_num)
+        simp at hr
+        rcases hr with hr | hr | hr | hr | hr | hr
+        all_goals rw [hr]
+        · exact .prime 2 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 23 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 521 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 27743 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · exact .prime 513749 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+        · refine .prime 81654569 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+          refine PrattCertificate'.out (p := 81654569) ⟨3, (by reduce_mod_char), ?_⟩
+          refine .split [2 ^ 3, 10206821] (fun r hr => ?_) (by norm_num)
+          simp at hr
+          rcases hr with hr | hr
+          all_goals rw [hr]
+          · exact .prime 2 3 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+          · refine .prime 10206821 1 _ ?_ (by reduce_mod_char; decide) (by norm_num)
+            refine PrattCertificate'.out (p := 10206821) ⟨2, (by reduce_mod_char), ?_⟩
+            refine .split [2 ^ 2, 5, 13, 37, 1061] (fun r hr => ?_) (by norm_num)
+            simp at hr
+            rcases hr with hr | hr | hr | hr | hr
+            all_goals rw [hr]
+            · exact .prime 2 2 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+            · exact .prime 5 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+            · exact .prime 13 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+            · exact .prime 37 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+            · exact .prime 1061 1 _ (by pratt) (by reduce_mod_char; decide) (by norm_num)
+
 lemma babyJubjubBase8_onCurve : babyJubjub.onCurve babyJubjubBase8 := by
   simp only [CurveParams.onCurve, babyJubjub, babyJubjubBase8]
   decide

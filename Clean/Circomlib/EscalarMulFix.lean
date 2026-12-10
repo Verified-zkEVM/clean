@@ -1633,19 +1633,15 @@ attribute [irreducible] sliceBits sliceBitsVal
 /-- Window index `k = nWindows - 1` for the final segment of `EscalarMulFix(n)` when `n > 246`. -/
 def lastSegK (n : ℕ) : ℕ := (n - 247) / 3
 
-/-- Order condition for `EscalarMulFix(n)`: holds for every generator of the BabyJubjub (`l > 2^250`)
-and Jubjub (`l > 2^251`) prime-order subgroups, since `2^249 < l`. -/
-def ValidBase (c : CompleteCurveParams (F p)) (n : ℕ) (base : F p × F p) : Prop :=
-  c.onCurve base ∧
-  if n ≤ 246 then
-    c.HasOrderGt base (2 ^ (3 * ((n - 1) / 3 + 1) + 3))
-  else
-    c.HasOrderGt base (2 ^ 249) ∧
-    c.HasOrderGt (c.edSMul base (2 ^ 246)) (2 ^ (3 * (lastSegK n + 1) + 3))
+/-- Order condition for `EscalarMulFix`: `base` lies on `c` and has odd additive order `> 2^249`,
+so every 2-power segment base `[2^(246*s)] base` automatically has order `> 2^249`.
+Holds for every generator of the BabyJubjub (`l > 2^250`) and Jubjub (`l > 2^251`)
+prime-order subgroups. -/
+abbrev ValidBase (c : CompleteCurveParams (F p)) (base : F p × F p) : Prop :=
+  c.HasOddOrderGt base (2 ^ 249)
 
-def Assumptions (c : CompleteCurveParams (F p)) (base : F p × F p) (n : ℕ)
-    (e : Vector (F p) n) : Prop :=
-  (∀ i (_ : i < n), IsBool e[i]) ∧ ValidBase c n base
+def Assumptions (n : ℕ) (e : Vector (F p) n) : Prop :=
+  ∀ i (_ : i < n), IsBool e[i]
 
 def Spec (c : CompleteCurveParams (F p)) (base : F p × F p) (n : ℕ)
     (e : Vector (F p) n) (output : F p × F p) : Prop :=
@@ -1658,13 +1654,11 @@ private lemma edAdd_edSMul_edSMul (c : CompleteCurveParams (F p)) {P : F p × F 
 
 def segLen (k : ℕ) : ℕ := 31 * k + 47
 
-def totalLen (n : ℕ) : ℕ :=
-  if n ≤ 246 then segLen ((n - 1) / 3)
-  else segLen 81 + 2 + segLen (lastSegK n) + 6
-
 def totalOutBase (n : ℕ) : ℕ :=
   if n ≤ 246 then 31 * ((n - 1) / 3) + 45
   else segLen 81 + 2 + segLen (lastSegK n) + 4
+
+def totalLen (n : ℕ) : ℕ := totalOutBase n + 2
 
 namespace OneSeg
 
@@ -1682,12 +1676,14 @@ instance elaborated (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : �
   } using by
     simp +arith only [circuit_norm, segLen]
 
-theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ)
+theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n k : ℕ)
     (hn1 : 1 ≤ n) (h246 : n ≤ 246) (hk : k = (n - 1) / 3) :
-    Soundness (F p) (main c base n k) (Assumptions c base n) (Spec c base n) := by
+    Soundness (F p) (main c base n k) (Assumptions n) (Spec c base n) := by
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec]
-  obtain ⟨hbool, hbase, hord⟩ := h_assumptions
-  simp only [h246, ↓reduceIte, ← hk] at hord
+  have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
+  have hord : c.HasOrderGt base (2 ^ (3 * (k + 1) + 3)) :=
+    hbase.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
   have he_eval : eval env (sliceBits n 0 (3 * (k + 1)) input_var) =
       sliceBitsVal n 0 (3 * (k + 1)) input := by
     rw [eval_sliceBits, h_input]
@@ -1696,7 +1692,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ
     intro j hj
     rw [congrArg (fun v => v[j]'hj) he_eval]
     exact sliceBitsVal_isBool n 0 (3 * (k + 1)) input hbool j hj
-  have hseg := (h_holds ⟨he_bool, hbase, hord⟩).1
+  have hseg := (h_holds ⟨he_bool, hbase.onCurve, hord⟩).1
   rw [he_eval, fromBits_slice_pad n (3 * (k + 1)) (by omega)] at hseg
   have hidx1 : i₀ + (31 * k + 45) = i₀ + 2 + (25 + 28 * k) + 4 + 3 + 3 * (k + 1) + 2 + 2 + 4 := by
     omega
@@ -1705,12 +1701,14 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ
   rw [hidx1, hidx2]
   exact hseg
 
-theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ)
+theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n k : ℕ)
     (h246 : n ≤ 246) (hk : k = (n - 1) / 3) :
-    Completeness (F p) (main c base n k) (Assumptions c base n) := by
+    Completeness (F p) (main c base n k) (Assumptions n) := by
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec]
-  obtain ⟨hbool, hbase, hord⟩ := h_assumptions
-  simp only [h246, ↓reduceIte, ← hk] at hord
+  have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
+  have hord : c.HasOrderGt base (2 ^ (3 * (k + 1) + 3)) :=
+    hbase.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
   have he_bool : ∀ j (_ : j < 3 * (k + 1)),
       IsBool (eval env.toEnvironment (sliceBits n 0 (3 * (k + 1)) input_var))[j] := by
     intro j hj
@@ -1719,19 +1717,11 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : 
         (congrArg (sliceBitsVal n 0 (3 * (k + 1))) h_input))
     rw [hw]
     exact sliceBitsVal_isBool n 0 (3 * (k + 1)) input hbool j hj
-  exact ⟨he_bool, hbase, hord⟩
+  exact ⟨he_bool, hbase.onCurve, hord⟩
 
-def circuit (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ)
-    (hn1 : 1 ≤ n) (h246 : n ≤ 246) (hk : k = (n - 1) / 3) :
-    FormalCircuit (F p) (fields n) fieldPair where
-  main := main c base n k
-  elaborated := elaborated c base n k
-  Assumptions := Assumptions c base n
-  Spec := Spec c base n
-  soundness := soundness c base n k hn1 h246 hk
-  completeness := completeness c base n k h246 hk
-  computableWitnesses := by
-    computable_witnesses [SegmentMulFix.circuit]
+theorem computableWitnesses (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ) :
+    FormalCircuitBase.ComputableWitnesses (main c base n k) := by
+  computable_witnesses [SegmentMulFix.circuit]
 
 end OneSeg
 
@@ -1770,19 +1760,21 @@ private lemma bridge_math (c : CompleteCurveParams (F p)) {base : F p × F p}
   simp only [c.edZSMul_ofNat, c.edSMul_one] at he2m hm2e
   exact ⟨hm2e.1, hm2e.2.1, montgomery2Edwards_edwards2Montgomery he2m.1 he2m.2.1 he2m.2.2 c.h2⟩
 
-theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ)
+theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n k0 : ℕ)
     (hk0 : k0 = 81) (h246 : ¬ n ≤ 246) (hn492 : n ≤ 492) :
-    Soundness (F p) (main c base n k0) (Assumptions c base n) (Spec c base n) := by
+    Soundness (F p) (main c base n k0) (Assumptions n) (Spec c base n) := by
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec,
     Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions, Montgomery2Edwards.Spec,
     BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
-  obtain ⟨hbool, hbase, hord⟩ := h_assumptions
-  simp only [h246, ↓reduceIte] at hord
-  obtain ⟨hord0, hord1⟩ := hord
-  have hord0' : c.HasOrderGt base (2 ^ (3 * (k0 + 1) + 3)) := by rw [hk0]; exact hord0
+  have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
+  have hord0' : c.HasOrderGt base (2 ^ (3 * (k0 + 1) + 3)) := by
+    rw [hk0]; exact hbase.hasOrderGt
   have h8_eq : 8 ^ (k0 + 1) = 2 ^ (3 * (k0 + 1)) := by rw [pow_mul]; norm_num
   have hord1' : c.HasOrderGt (c.edSMul base (8 ^ (k0 + 1))) (2 ^ (3 * (lastSegK n + 1) + 3)) := by
-    rw [h8_eq, hk0]; exact hord1
+    rw [h8_eq, hk0]
+    exact (hbase.two_pow_mul 246).hasOrderGt.mono
+      (Nat.pow_le_pow_right (by decide) (by unfold lastSegK; omega))
   obtain ⟨hseg0, hm2e, hseg1, hadd⟩ := h_holds
   have he0_eval : eval env (sliceBits n 0 (3 * (k0 + 1)) input_var) =
       sliceBitsVal n 0 (3 * (k0 + 1)) input := by
@@ -1800,8 +1792,8 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : �
     intro j hj
     rw [congrArg (fun v => v[j]'hj) he1_eval]
     exact sliceBitsVal_isBool n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) input hbool j hj
-  have hseg0' := hseg0 ⟨he0_bool, hbase, hord0'⟩
-  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase hord1'
+  have hseg0' := hseg0 ⟨he0_bool, hbase.onCurve, hord0'⟩
+  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase.onCurve hord1'
   have hdX := congrArg Prod.fst hseg0'.2; dsimp only at hdX
   have hdY := congrArg Prod.snd hseg0'.2; dsimp only at hdY
   have hm2e' := hm2e (by rw [hdX, hdY]; exact ⟨hmv, hmu⟩)
@@ -1810,13 +1802,13 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : �
   have hb1X := congrArg Prod.fst hbase1; dsimp only at hb1X
   have hb1Y := congrArg Prod.snd hbase1; dsimp only at hb1Y
   have hseg1' := (hseg1 ⟨he1_bool,
-    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase _,
+    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.onCurve _,
     by rw [hb1X, hb1Y, Prod.mk.eta]; exact hord1'⟩).1
   rw [hb1X, hb1Y, Prod.mk.eta] at hseg1'
-  have hadd' := (hadd ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase _,
-    by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase _) _⟩).1
+  have hadd' := (hadd ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase.onCurve _,
+    by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase.onCurve _) _⟩).1
   rw [hseg0'.1, hseg1', he0_eval, he1_eval, h8_eq] at hadd'
-  have hcomb := edAdd_edSMul_edSMul c hbase (2 ^ (3 * (k0 + 1)))
+  have hcomb := edAdd_edSMul_edSMul c hbase.onCurve (2 ^ (3 * (k0 + 1)))
     (fromBits ((sliceBitsVal n 0 (3 * (k0 + 1)) input).map ZMod.val))
     (fromBits ((sliceBitsVal n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) input).map ZMod.val))
   have hfb := fromBits_split n (3 * (k0 + 1)) (by omega) input (3 * (lastSegK n + 1))
@@ -1832,19 +1824,21 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : �
   rw [hidx1, hidx2]
   exact hadd'.trans (hcomb.trans (by rw [hfb]))
 
-theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ)
-    (hk0 : k0 = 81) (h246 : ¬ n ≤ 246) :
-    Completeness (F p) (main c base n k0) (Assumptions c base n) := by
+theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n k0 : ℕ)
+    (hk0 : k0 = 81) (h246 : ¬ n ≤ 246) (hn492 : n ≤ 492) :
+    Completeness (F p) (main c base n k0) (Assumptions n) := by
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec,
     Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions, Montgomery2Edwards.Spec,
     BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
-  obtain ⟨hbool, hbase, hord⟩ := h_assumptions
-  simp only [h246, ↓reduceIte] at hord
-  obtain ⟨hord0, hord1⟩ := hord
-  have hord0' : c.HasOrderGt base (2 ^ (3 * (k0 + 1) + 3)) := by rw [hk0]; exact hord0
+  have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
+  have hord0' : c.HasOrderGt base (2 ^ (3 * (k0 + 1) + 3)) := by
+    rw [hk0]; exact hbase.hasOrderGt
   have h8_eq : 8 ^ (k0 + 1) = 2 ^ (3 * (k0 + 1)) := by rw [pow_mul]; norm_num
   have hord1' : c.HasOrderGt (c.edSMul base (8 ^ (k0 + 1))) (2 ^ (3 * (lastSegK n + 1) + 3)) := by
-    rw [h8_eq, hk0]; exact hord1
+    rw [h8_eq, hk0]
+    exact (hbase.two_pow_mul 246).hasOrderGt.mono
+      (Nat.pow_le_pow_right (by decide) (by unfold lastSegK; omega))
   obtain ⟨hseg0, hm2e, hseg1, _⟩ := h_env
   have he0_bool : ∀ j (_ : j < 3 * (k0 + 1)),
       IsBool (eval env.toEnvironment (sliceBits n 0 (3 * (k0 + 1)) input_var))[j] := by
@@ -1862,8 +1856,8 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 :
         (congrArg (sliceBitsVal n (3 * (k0 + 1)) (3 * (lastSegK n + 1))) h_input))
     rw [hw]
     exact sliceBitsVal_isBool n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) input hbool j hj
-  have hseg0' := hseg0 ⟨he0_bool, hbase, hord0'⟩
-  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase hord1'
+  have hseg0' := hseg0 ⟨he0_bool, hbase.onCurve, hord0'⟩
+  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase.onCurve hord1'
   have hdX := congrArg Prod.fst hseg0'.2; dsimp only at hdX
   have hdY := congrArg Prod.snd hseg0'.2; dsimp only at hdY
   have hm2e' := hm2e (by rw [hdX, hdY]; exact ⟨hmv, hmu⟩)
@@ -1872,101 +1866,174 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 :
   have hb1X := congrArg Prod.fst hbase1; dsimp only at hb1X
   have hb1Y := congrArg Prod.snd hbase1; dsimp only at hb1Y
   have hseg1' := (hseg1 ⟨he1_bool,
-    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase _,
+    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.onCurve _,
     by rw [hb1X, hb1Y, Prod.mk.eta]; exact hord1'⟩).1
   rw [hb1X, hb1Y, Prod.mk.eta] at hseg1'
-  exact ⟨⟨he0_bool, hbase, hord0'⟩,
+  exact ⟨⟨he0_bool, hbase.onCurve, hord0'⟩,
     by rw [hdX, hdY]; exact ⟨hmv, hmu⟩,
     ⟨he1_bool,
-      by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase _,
+      by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.onCurve _,
       by rw [hb1X, hb1Y, Prod.mk.eta]; exact hord1'⟩,
-    ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase _,
-     by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase _) _⟩⟩
+    ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase.onCurve _,
+     by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase.onCurve _) _⟩⟩
 
-def circuit (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ)
-    (hk0 : k0 = 81) (h246 : ¬ n ≤ 246) (hn492 : n ≤ 492) :
-    FormalCircuit (F p) (fields n) fieldPair where
-  main := main c base n k0
-  elaborated := elaborated c base n k0
-  Assumptions := Assumptions c base n
-  Spec := Spec c base n
-  soundness := soundness c base n k0 hk0 h246 hn492
-  completeness := completeness c base n k0 hk0 h246
-  computableWitnesses := by
-    computable_witnesses [SegmentMulFix.circuit, Montgomery2Edwards.circuit,
-      BabyAdd.circuit]
+theorem computableWitnesses (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ) :
+    FormalCircuitBase.ComputableWitnesses (main c base n k0) := by
+  computable_witnesses [SegmentMulFix.circuit, Montgomery2Edwards.circuit, BabyAdd.circuit]
 
 end TwoSeg
 
-def circuitRaw (c : CompleteCurveParams (F p)) (base : F p × F p) (n : ℕ)
-    (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    { fc : FormalCircuit (F p) (fields n) fieldPair //
-      fc.Assumptions = Assumptions c base n ∧
-      fc.Spec = Spec c base n ∧
-      fc.channelsWithRequirements = [] ∧
-      (∀ inp, fc.elaborated.localLength inp = totalLen n) ∧
-      (∀ inp i₀, fc.elaborated.output inp i₀ =
-        (var { index := i₀ + totalOutBase n }, var { index := i₀ + totalOutBase n + 1 })) } :=
-  if h246 : n ≤ 246 then
-    ⟨OneSeg.circuit c base n ((n - 1) / 3) hn1 h246 rfl,
-      rfl, rfl, rfl,
-      fun _ => by simp only [totalLen, h246, ↓reduceIte]; rfl,
-      fun _ i₀ => by
-        simp only [totalOutBase, h246, ↓reduceIte, OneSeg.circuit, OneSeg.elaborated]
-        rfl⟩
+def main (c : CompleteCurveParams (F p)) (base : F p × F p) (n : ℕ)
+    (e : Var (fields n) (F p)) : Circuit (F p) (Var fieldPair (F p)) :=
+  if _h246 : n ≤ 246 then
+    OneSeg.main c base n ((n - 1) / 3) e
   else
-    ⟨TwoSeg.circuit c base n 81 rfl h246 hn492,
-      rfl, rfl, rfl,
-      fun _ => by simp only [totalLen, h246, ↓reduceIte]; rfl,
-      fun _ i₀ => by
-        simp only [totalOutBase, h246, ↓reduceIte, TwoSeg.circuit, TwoSeg.elaborated]
-        rfl⟩
+    TwoSeg.main c base n 81 e
+
+private lemma winChain_channelsWithGuarantees (c : CompleteCurveParams (F p)) :
+    ∀ k, (SegmentMulFix.WinChain.circuitBundle c k).1.elaborated.channelsWithGuarantees = []
+  | 0 => rfl
+  | k + 1 => by
+    have ih := winChain_channelsWithGuarantees c k
+    change (SegmentMulFix.WinChain.Step.elaborated c k
+      (SegmentMulFix.WinChain.circuitBundle c k).1).channelsWithGuarantees = []
+    unfold SegmentMulFix.WinChain.Step.elaborated
+    simp only [circuit_norm, ih]
+
+instance elaborated (c : CompleteCurveParams (F p)) (base : F p × F p) (n : ℕ) :
+    ElaboratedCircuit (F p) (fields n) fieldPair (main c base n) where
+  localLength _ := totalLen n
+  output _ i₀ := (var { index := i₀ + totalOutBase n }, var { index := i₀ + totalOutBase n + 1 })
+  localLength_eq input offset := by
+    unfold main totalLen totalOutBase
+    split_ifs with h246
+    · have h := (OneSeg.elaborated c base n ((n - 1) / 3)).localLength_eq input offset
+      simp only [circuit_norm, segLen] at h
+      rw [Circuit.localLength, h]
+    · have h := (TwoSeg.elaborated c base n 81).localLength_eq input offset
+      simp only [circuit_norm, segLen] at h
+      rw [Circuit.localLength, h]; unfold segLen; omega
+  output_eq input offset := by
+    unfold main totalOutBase
+    split_ifs with h246
+    · have h := (OneSeg.elaborated c base n ((n - 1) / 3)).output_eq input offset
+      simp only [circuit_norm] at h
+      rw [Circuit.output, h]
+      exact Prod.ext (congrArg var (congrArg _ (by omega))) (congrArg var (congrArg _ (by omega)))
+    · have h := (TwoSeg.elaborated c base n 81).output_eq input offset
+      simp only [circuit_norm] at h
+      rw [Circuit.output, h]
+      exact Prod.ext (congrArg var (congrArg _ (by omega))) (congrArg var (congrArg _ (by omega)))
+  subcircuitsConsistent input offset := by
+    unfold main
+    split_ifs with h246
+    · exact (OneSeg.elaborated c base n ((n - 1) / 3)).subcircuitsConsistent input offset
+    · exact (TwoSeg.elaborated c base n 81).subcircuitsConsistent input offset
+  channelsLawful input offset := by
+    unfold main
+    split_ifs with h246
+    · have h := (OneSeg.elaborated c base n ((n - 1) / 3)).channelsLawful input offset
+      simp only [circuit_norm, winChain_channelsWithGuarantees] at h ⊢
+      exact h
+    · have h := (TwoSeg.elaborated c base n 81).channelsLawful input offset
+      simp only [circuit_norm, winChain_channelsWithGuarantees, List.append_nil] at h ⊢
+      exact h
+
+theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n : ℕ) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
+    Soundness (F p) (main c base n) (Assumptions n) (Spec c base n) := by
+  by_cases h246 : n ≤ 246
+  · intro offset env input_var input h_input h_assumptions h_holds
+    have h_holds' : ConstraintsHold.Soundness env
+        ((OneSeg.main c base n ((n - 1) / 3) input_var).operations offset) := by
+      simp only [main, h246, ↓reduceDIte] at h_holds
+      exact h_holds
+    have hres := OneSeg.soundness c base hbase n ((n - 1) / 3) hn1 h246 rfl offset env input_var
+      input h_input h_assumptions h_holds'
+    have hout : eval env ((elaborated c base n).output input_var offset) =
+        eval env ((OneSeg.elaborated c base n ((n - 1) / 3)).output input_var offset) := by
+      simp only [circuit_norm, totalOutBase, h246, ↓reduceIte]
+      exact Prod.ext (congrArg env.get (by omega)) (congrArg env.get (by omega))
+    simp only [hout, main, h246, ↓reduceDIte]
+    exact hres
+  · intro offset env input_var input h_input h_assumptions h_holds
+    have h_holds' : ConstraintsHold.Soundness env
+        ((TwoSeg.main c base n 81 input_var).operations offset) := by
+      simp only [main, h246, ↓reduceDIte] at h_holds
+      exact h_holds
+    have hres := TwoSeg.soundness c base hbase n 81 rfl h246 hn492 offset env input_var input
+      h_input h_assumptions h_holds'
+    have hout : eval env ((elaborated c base n).output input_var offset) =
+        eval env ((TwoSeg.elaborated c base n 81).output input_var offset) := by
+      simp only [circuit_norm, totalOutBase, h246, ↓reduceIte]
+      exact Prod.ext (congrArg env.get (by omega)) (congrArg env.get (by omega))
+    simp only [hout, main, h246, ↓reduceDIte]
+    exact hres
+
+theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n : ℕ) (hn492 : n ≤ 492) :
+    Completeness (F p) (main c base n) (Assumptions n) := by
+  by_cases h246 : n ≤ 246
+  · intro offset env input_var h_env input h_input h_assumptions
+    have h_env' : env.UsesLocalWitnessesCompleteness offset
+        ((OneSeg.main c base n ((n - 1) / 3) input_var).operations offset) := by
+      simp only [main, h246, ↓reduceDIte] at h_env
+      exact h_env
+    have hres := OneSeg.completeness c base hbase n ((n - 1) / 3) h246 rfl offset env input_var
+      h_env' input h_input h_assumptions
+    simp only [main, h246, ↓reduceDIte]
+    exact hres
+  · intro offset env input_var h_env input h_input h_assumptions
+    have h_env' : env.UsesLocalWitnessesCompleteness offset
+        ((TwoSeg.main c base n 81 input_var).operations offset) := by
+      simp only [main, h246, ↓reduceDIte] at h_env
+      exact h_env
+    have hres := TwoSeg.completeness c base hbase n 81 rfl h246 hn492 offset env input_var h_env'
+      input h_input h_assumptions
+    simp only [main, h246, ↓reduceDIte]
+    exact hres
 
 /-- Fixed-base scalar multiplication `EscalarMulFix(n, base)` for `1 ≤ n ≤ 492`
 (1 segment for `n ≤ 246`, 2 segments of `246 + (n - 246)` bits for `246 < n ≤ 492`). -/
-def circuit (c : CompleteCurveParams (F p)) (base : F p × F p) (n : ℕ)
-    (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    FormalCircuit (F p) (fields n) fieldPair :=
-  let b := circuitRaw c base n hn1 hn492
-  let elab' : ElaboratedCircuit (F p) (fields n) fieldPair b.1.main :=
-    b.1.elaborated.withData {
-      localLength := fun _ => totalLen n
-      output := fun _ i₀ =>
-        (var { index := i₀ + totalOutBase n }, var { index := i₀ + totalOutBase n + 1 })
-    } ⟨b.2.2.2.2.1, b.2.2.2.2.2, List.Subset.refl _⟩
-  { b.1 with
-    elaborated := elab'
-    Assumptions := Assumptions c base n
-    Spec := Spec c base n
-    channelsWithRequirements := []
-    requirementsChannelsLawful := by
-      intro inp ofs
-      have h := b.1.requirementsChannelsLawful inp ofs
-      rw [b.2.2.2.1] at h
-      exact h
-    soundness := by
-      intro ofs env iv inp hin ha hc
-      have ha' : b.1.Assumptions inp := by rw [b.2.1]; exact ha
-      have hs := b.1.soundness ofs env iv inp hin ha' hc
-      rw [b.2.2.1] at hs
-      have hout_eq : elab'.output iv ofs = b.1.elaborated.output iv ofs := by
-        rw [← elab'.output_eq, b.1.elaborated.output_eq]
-      rw [hout_eq]
-      exact hs
-    completeness := by
-      intro ofs env iv henv inp hin ha
-      have ha' : b.1.Assumptions inp := by rw [b.2.1]; exact ha
-      exact b.1.completeness ofs env iv henv inp hin ha' }
+def circuit (c : CompleteCurveParams (F p)) (base : F p × F p)
+    (hbase : ValidBase c base) (n : ℕ) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
+    FormalCircuit (F p) (fields n) fieldPair where
+  main := main c base n
+  elaborated := elaborated c base n
+  Assumptions := Assumptions n
+  Spec := Spec c base n
+  soundness := soundness c base hbase n hn1 hn492
+  completeness := completeness c base hbase n hn492
+  exposedChannels_eq := by
+    intro input offset
+    unfold main
+    split_ifs <;> simp only [circuit_norm, seval, OneSeg.main, TwoSeg.main]
+  requirementsChannelsLawful := by
+    intro input offset
+    unfold main
+    split_ifs <;> simp only [circuit_norm, seval, OneSeg.main, TwoSeg.main] <;> trivial
+  computableWitnesses := by
+    by_cases h246 : n ≤ 246
+    · have h : main c base n = OneSeg.main c base n ((n - 1) / 3) := by
+        funext input; simp only [main, h246, ↓reduceDIte]
+      rw [h]
+      exact OneSeg.computableWitnesses c base n ((n - 1) / 3)
+    · have h : main c base n = TwoSeg.main c base n 81 := by
+        funext input; simp only [main, h246, ↓reduceDIte]
+      rw [h]
+      exact TwoSeg.computableWitnesses c base n 81
 
 /-- BN254 BabyJubjub fixed-base scalar multiplication (`EscalarMulFix(n, base)`). -/
-def circuitBN254 (base : F pBN254 × F pBN254) (n : ℕ) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
+def circuitBN254 (base : F pBN254 × F pBN254) (hbase : ValidBase babyJubjub base)
+    (n : ℕ) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
     FormalCircuit (F pBN254) (fields n) fieldPair :=
-  circuit babyJubjub base n hn1 hn492
+  circuit babyJubjub base hbase n hn1 hn492
 
 /-- BLS12-381 Jubjub fixed-base scalar multiplication (`EscalarMulFix(n, base)`). -/
-def circuitBLS12_381 (base : F pBLS12_381 × F pBLS12_381) (n : ℕ) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
+def circuitBLS12_381 (base : F pBLS12_381 × F pBLS12_381) (hbase : ValidBase jubjub base)
+    (n : ℕ) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
     FormalCircuit (F pBLS12_381) (fields n) fieldPair :=
-  circuit jubjub base n hn1 hn492
+  circuit jubjub base hbase n hn1 hn492
 
 end EscalarMulFix
 
@@ -1976,27 +2043,26 @@ namespace BabyPbk
 
 variable [Fact (p > 2)]
 
-def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+def main (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492)
     (input : Var field (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
   let bits ← Num2Bits.circuit n hn input
-  EscalarMulFix.circuit c base8 n hn1 hn492 bits
+  EscalarMulFix.circuit c base8 hbase8 n hn1 hn492 bits
 
-def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (_input : F p) : Prop :=
-  EscalarMulFix.ValidBase c n base8
+def Assumptions (_input : F p) : Prop := True
 
-def ProverAssumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (input : F p) : Prop :=
-  input.val < 2 ^ n ∧ EscalarMulFix.ValidBase c n base8
+def ProverAssumptions (n : ℕ) (input : F p) : Prop :=
+  input.val < 2 ^ n
 
 def Spec (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (input : F p) (output : F p × F p) : Prop :=
   input.val < 2 ^ n ∧ output = c.edSMul base8 input.val
 
-instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    ElaboratedCircuit (F p) field fieldPair (main c base8 n hn hn1 hn492) := by
+    ElaboratedCircuit (F p) field fieldPair (main c base8 hbase8 n hn hn1 hn492) := by
   elaborate_circuit
 
 private lemma fromBits_fieldToBits_val {n : ℕ} {x : F p} (hx : x.val < 2 ^ n) :
@@ -2019,14 +2085,14 @@ private lemma fieldToBits_isBool {n : ℕ} (x : F p) :
   rw [getElem_fieldToBits]
   rcases Nat.mod_two_eq_zero_or_one (x.val >>> i) with h | h <;> simp [IsBool, h]
 
-theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    GeneralFormalCircuit.Soundness (F p) (main c base8 n hn hn1 hn492)
-      (fun input _ => Assumptions c base8 n input)
+    GeneralFormalCircuit.Soundness (F p) (main c base8 hbase8 n hn hn1 hn492)
+      (fun input _ => Assumptions input)
       (fun input output _ => Spec c base8 n input output) := by
   circuit_proof_start [Num2Bits.circuit, EscalarMulFix.circuit,
     EscalarMulFix.Assumptions, EscalarMulFix.Spec]
-  have hbase : EscalarMulFix.ValidBase c n base8 := h_assumptions
   obtain ⟨hbits, hmul⟩ := h_holds
   have hval : input.val < 2 ^ n := hbits.1
   have hbits_eq : (Vector.mapRange n fun i => env.get (i₀ + i)) = fieldToBits n input := hbits.2
@@ -2036,18 +2102,19 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     simp only [Vector.getElem_mapRange] at hbi
     rw [hbi]
     exact fieldToBits_isBool input i hi
-  have hmul' := hmul ⟨hbits_bool, hbase⟩
+  have hmul' := hmul hbits_bool
   rw [hbits_eq, fromBits_fieldToBits_val hval] at hmul'
   exact ⟨hval, hmul'⟩
 
 omit [Fact (p > 2)] in
-theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
-    GeneralFormalCircuit.Completeness (F p) (main c base8 n hn hn1 hn492)
-      (fun input _ _ => ProverAssumptions c base8 n input) (fun _ _ _ => True) := by
+    GeneralFormalCircuit.Completeness (F p) (main c base8 hbase8 n hn hn1 hn492)
+      (fun input _ _ => ProverAssumptions n input) (fun _ _ _ => True) := by
   circuit_proof_start [Num2Bits.circuit, EscalarMulFix.circuit,
     EscalarMulFix.Assumptions, EscalarMulFix.Spec]
-  obtain ⟨hval, hbase⟩ := h_assumptions
+  have hval : input.val < 2 ^ n := h_assumptions
   obtain ⟨hbits, _⟩ := h_env
   have hbits_eq : (Vector.mapRange n fun i => env.get (i₀ + i)) = fieldToBits n input :=
     (hbits hval).2
@@ -2057,32 +2124,32 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : �
     simp only [Vector.getElem_mapRange] at hbi
     rw [hbi]
     exact fieldToBits_isBool input i hi
-  exact ⟨hval, hbits_bool, hbase⟩
+  exact ⟨hval, hbits_bool⟩
 
-def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8) (n : ℕ)
     (hn : 2 ^ n < p) (hn1 : 1 ≤ n) (hn492 : n ≤ 492) :
     GeneralFormalCircuit (F p) field fieldPair where
-  main := main c base8 n hn hn1 hn492
-  elaborated := elaborated c base8 n hn hn1 hn492
-  Assumptions input _ := Assumptions c base8 n input
-  ProverAssumptions input _ _ := ProverAssumptions c base8 n input
+  main := main c base8 hbase8 n hn hn1 hn492
+  elaborated := elaborated c base8 hbase8 n hn hn1 hn492
+  Assumptions input _ := Assumptions input
+  ProverAssumptions input _ _ := ProverAssumptions n input
   Spec input output _ := Spec c base8 n input output
-  soundness := soundness c base8 n hn hn1 hn492
-  completeness := completeness c base8 n hn hn1 hn492
+  soundness := soundness c base8 hbase8 n hn hn1 hn492
+  completeness := completeness c base8 hbase8 n hn hn1 hn492
   computableWitnesses := by
     have hlt : EscalarMulFix.totalOutBase n + 1 < EscalarMulFix.totalLen n := by
-      unfold EscalarMulFix.totalOutBase EscalarMulFix.totalLen EscalarMulFix.segLen
-      split_ifs <;> omega
+      unfold EscalarMulFix.totalLen; omega
     computable_witnesses [Num2Bits.circuit, EscalarMulFix.circuit]
 
 /-- BN254 BabyJubjub public-key derivation (`BabyPbk()`, 253-bit scalar × `BASE8`). -/
 def circuitBN254 : GeneralFormalCircuit (F pBN254) field fieldPair :=
-  circuit babyJubjub babyJubjubBase8 253
+  circuit babyJubjub babyJubjubBase8 babyJubjubBase8_hasOddOrderGt 253
     (inferInstance : Fact (pBN254 > 2 ^ 253)).elim (by decide) (by decide)
 
 /-- BLS12-381 Jubjub public-key derivation (`BabyPbk()`, 254-bit scalar × `jubjubBase8`). -/
 def circuitBLS12_381 : GeneralFormalCircuit (F pBLS12_381) field fieldPair :=
-  circuit jubjub jubjubBase8 254
+  circuit jubjub jubjubBase8 jubjubBase8_hasOddOrderGt 254
     (inferInstance : Fact (pBLS12_381 > 2 ^ 254)).elim (by decide) (by decide)
 
 end BabyPbk

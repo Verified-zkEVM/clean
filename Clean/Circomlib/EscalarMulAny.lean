@@ -255,8 +255,9 @@ structure Inputs (n : ℕ) (F : Type) where
   initY : F
 deriving ProvableStruct
 
-def main (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)]
+def main (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n)
     (input : Var (Inputs n) (F p)) : Circuit (F p) (Var BitElementMulAny.Outputs (F p)) :=
+  haveI : NeZero (n - 1) := ⟨by omega⟩
   Circuit.foldlRange (n - 1)
     (⟨input.initX, input.initY, input.initX, input.initY⟩ : Var BitElementMulAny.Outputs (F p))
     (fun s i => BitElementMulAny.circuit c.toCurveParams
@@ -276,8 +277,9 @@ def Spec (c : CompleteCurveParams (F p)) (n : ℕ) (input : Inputs n (F p))
     (output.dblOutX, output.dblOutY) = edwards2Montgomery (c.edSMul P (2 ^ (n - 1))) ∧
     (output.addOutX, output.addOutY) = edwards2Montgomery (c.edSMul P (accScalar n input.e (n - 1)))
 
-instance elaborated (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+instance elaborated (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     ElaboratedCircuit (F p) (Inputs n) BitElementMulAny.Outputs (main c n hn) := by
+  haveI : NeZero (n - 1) := ⟨by omega⟩
   elaborate_circuit_with {
     localLength _ := 9 * (n - 1)
     output _ i₀ :=
@@ -328,7 +330,7 @@ private lemma bit_step_assumptions (c : CompleteCurveParams (F p)) {P : F p × F
   · simp
   · rw [add_comm]
 
-theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     Soundness (F p) (main c n hn) (Assumptions c n) (Spec c n) := by
   circuit_proof_start [BitElementMulAny.circuit, BitElementMulAny.Assumptions,
     BitElementMulAny.Spec]
@@ -386,7 +388,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZe
   rw [← hpred, Nat.mul_comm (n - 2) 9] at hfinal
   exact hfinal
 
-theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     Completeness (F p) (main c n hn) (Assumptions c n) := by
   circuit_proof_start [BitElementMulAny.circuit, BitElementMulAny.Assumptions,
     BitElementMulAny.Spec]
@@ -454,7 +456,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [N
     rw [hdX, hdY, haX, Prod.mk.eta]
     exact hstep_a
 
-def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     FormalCircuit (F p) (Inputs n) BitElementMulAny.Outputs where
   main := main c n hn
   elaborated := elaborated c n hn
@@ -463,12 +465,12 @@ def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n 
   soundness := soundness c n hn
   completeness := completeness c n hn
   computableWitnesses := by
-    have := Nat.le_mul_of_pos_left 9 (NeZero.pos (n - 1))
+    have := Nat.le_mul_of_pos_left 9 (show 0 < n - 1 by omega)
     computable_witnesses [BitElementMulAny.circuit, add_one_mul, Nat.sub_one_mul, Nat.mul_comm]
 
 end BitElementLoop
 
-def main (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)]
+def main (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n)
     (input : Var (Inputs n) (F p)) : Circuit (F p) (Var Outputs (F p)) := do
   let e2m ← Edwards2Montgomery.circuit (input.pX, input.pY)
   let state ← BitElementLoop.circuit c n hn ⟨input.e, e2m.1, e2m.2⟩
@@ -487,7 +489,7 @@ def Spec (c : CompleteCurveParams (F p)) (n : ℕ) (input : Inputs n (F p))
   (output.outX, output.outY) = c.edSMul (input.pX, input.pY) (fromBits (input.e.map ZMod.val)) ∧
   (output.dblX, output.dblY) = edwards2Montgomery (c.edSMul (input.pX, input.pY) (2 ^ (n - 1)))
 
-instance elaborated (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+instance elaborated (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     ElaboratedCircuit (F p) (Inputs n) Outputs (main c n hn) := by
   elaborate_circuit_with {
     localLength _ := 2 + 9 * (n - 1) + 10
@@ -499,7 +501,7 @@ instance elaborated (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [Ne
   } using by
     simp +arith only [circuit_norm]
 
-theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     Soundness (F p) (main c n hn) (Assumptions c n) (Spec c n) := by
   circuit_proof_start [Edwards2Montgomery.circuit, Edwards2Montgomery.Assumptions,
     Edwards2Montgomery.Spec, BitElementLoop.circuit, BitElementLoop.Assumptions,
@@ -561,7 +563,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZe
     rw [hm2e_eq, hacc_fb]
     congr 1; omega
 
-theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     Completeness (F p) (main c n hn) (Assumptions c n) := by
   circuit_proof_start [Edwards2Montgomery.circuit, Edwards2Montgomery.Assumptions,
     Edwards2Montgomery.Spec, BitElementLoop.circuit, BitElementLoop.Assumptions,
@@ -604,7 +606,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [N
     exact hneg
   · exact hbool 0 (by omega)
 
-def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) [NeZero (n - 1)] :
+def circuit (c : CompleteCurveParams (F p)) (n : ℕ) (hn : 2 ≤ n) :
     FormalCircuit (F p) (Inputs n) Outputs where
   main := main c n hn
   elaborated := elaborated c n hn
@@ -643,7 +645,7 @@ structure Outputs (F : Type) where
   dblY : F
 deriving ProvableStruct
 
-def main (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen) [NeZero (segLen - 1)]
+def main (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen)
     (input : Var (Inputs segLen) (F p)) : Circuit (F p) (Var Outputs (F p)) := do
   let dbl ← MontgomeryDouble.circuit c.toCurveParams (input.prevDblX, input.prevDblY)
   let pEd ← Montgomery2Edwards.circuit dbl
@@ -667,8 +669,7 @@ def Spec (c : CompleteCurveParams (F p)) (segLen : ℕ) (input : Inputs segLen (
     c.edAdd (input.accX, input.accY) (c.edSMul pEd (fromBits (input.e.map ZMod.val))) ∧
   (output.dblX, output.dblY) = edwards2Montgomery (c.edSMul pEd (2 ^ (segLen - 1)))
 
-instance elaborated (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen)
-    [NeZero (segLen - 1)] :
+instance elaborated (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen) :
     ElaboratedCircuit (F p) (Inputs segLen) Outputs (main c segLen hseg) := by
   elaborate_circuit_with {
     localLength _ := 4 + 2 + (2 + 9 * (segLen - 1) + 10) + 6
@@ -680,8 +681,7 @@ instance elaborated (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤
   } using by
     simp +arith only [circuit_norm]
 
-theorem soundness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen)
-    [NeZero (segLen - 1)] :
+theorem soundness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen) :
     Soundness (F p) (main c segLen hseg) (Assumptions c segLen) (Spec c segLen) := by
   circuit_proof_start [MontgomeryDouble.circuit, MontgomeryDouble.Assumptions,
     MontgomeryDouble.Spec, Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions,
@@ -713,8 +713,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ s
   rw [h3, h4] at hSeg'
   exact ⟨hAdd', hSeg'.2⟩
 
-theorem completeness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen)
-    [NeZero (segLen - 1)] :
+theorem completeness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen) :
     Completeness (F p) (main c segLen hseg) (Assumptions c segLen) := by
   circuit_proof_start [MontgomeryDouble.circuit, MontgomeryDouble.Assumptions,
     MontgomeryDouble.Spec, Montgomery2Edwards.circuit, Montgomery2Edwards.Assumptions,
@@ -737,8 +736,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 �
       by rw [hM2eX, hM2eY, Prod.mk.eta]; exact hp_ord⟩,
     ⟨hacc, by rw [hSeg'.1]; exact c.edSMul_onCurve hp_curve _⟩⟩
 
-def circuit (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen)
-    [NeZero (segLen - 1)] :
+def circuit (c : CompleteCurveParams (F p)) (segLen : ℕ) (hseg : 2 ≤ segLen) :
     FormalCircuit (F p) (Inputs segLen) Outputs where
   main := main c segLen hseg
   elaborated := elaborated c segLen hseg
@@ -763,8 +761,6 @@ def nSegments (n : ℕ) : ℕ := (n - 1) / 148 + 1
 
 /-- Length of the final segment, padded to at least 2 bits if `(n - 1) % 148 = 0` and `n > 148`. -/
 def lastSegLen (n : ℕ) : ℕ := max (n - ((n - 1) / 148) * 148) 2
-
-instance (n : ℕ) : NeZero (lastSegLen n - 1) := ⟨by unfold lastSegLen; omega⟩
 
 /-- Slice bits `[start .. start + len)` of `e`, zero-padding past `n`. -/
 def sliceBits (n start len : ℕ) (e : Vector (Expression (F p)) n) :
@@ -849,24 +845,18 @@ private lemma fromBits_split (n k : ℕ) (hk : k ≤ n) (e : Vector (F p) n)
 
 attribute [irreducible] sliceBits sliceBitsVal
 
-/-- Order condition for `EscalarMulAny(n)`: every segment base `[2^(148*s)] P` has order `> 2^149`
-(for single-segment `n ≤ 148`, `P` has order `> 2^(n+1)`). Holds for every non-identity point in
-the BabyJubjub or Jubjub prime-order subgroup. -/
-def ValidBase (c : CompleteCurveParams (F p)) (n : ℕ) (P : F p × F p) : Prop :=
-  c.onCurve P ∧
-  if n ≤ 148 then
-    c.HasOrderGt P (2 ^ (n + 1))
-  else
-    c.HasOrderGt P (2 ^ 149) ∧
-    c.HasOrderGt (c.edSMul P (2 ^ 148)) (2 ^ (lastSegLen n + 1))
+/-- Order condition for `EscalarMulAny`: `P` lies on `c` and has odd additive order `> 2^149`,
+so every 2-power segment base `[2^(148*s)] P` automatically has order `> 2^149`.
+Holds for every non-identity point in the BabyJubjub or Jubjub prime-order subgroup. -/
+abbrev ValidBase (c : CompleteCurveParams (F p)) (P : F p × F p) : Prop :=
+  c.HasOddOrderGt P (2 ^ 149)
 
-def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+def Assumptions (c : CompleteCurveParams (F p)) (n : ℕ)
     (input : Inputs n (F p)) : Prop :=
   (∀ i (_ : i < n), IsBool input.e[i]) ∧
   c.onCurve (input.pX, input.pY) ∧
   (input.pX = 0 → input.pY = 1) ∧
-  (input.pX ≠ 0 → ValidBase c n (input.pX, input.pY)) ∧
-  ValidBase c n base8
+  (input.pX ≠ 0 → ValidBase c (input.pX, input.pY))
 
 def Spec (c : CompleteCurveParams (F p)) (n : ℕ) (input : Inputs n (F p))
     (output : F p × F p) : Prop :=
@@ -909,7 +899,7 @@ private lemma seg1_bridge (c : CompleteCurveParams (F p)) {P : F p × F p}
 namespace OneSeg
 
 def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ) (hn : 2 ≤ n)
-    [NeZero (n - 1)] (input : Var (Inputs n) (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
+    (input : Var (Inputs n) (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
   let zeropoint ← IsZero.circuit input.pX
   let p0X <== input.pX + (Expression.const base8.1 - input.pX) * zeropoint
   let p0Y <== input.pY + (Expression.const base8.2 - input.pY) * zeropoint
@@ -919,7 +909,7 @@ def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ) (hn : 2 
   return (outX, outY)
 
 instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (hn : 2 ≤ n) [NeZero (n - 1)] :
+    (hn : 2 ≤ n) :
     ElaboratedCircuit (F p) (Inputs n) fieldPair (main c base8 n hn) := by
   elaborate_circuit_with {
     localLength _ := 2 + 2 + (2 + 9 * (n - 1) + 10) + 2
@@ -929,12 +919,12 @@ instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : �
   } using by
     simp +arith only [circuit_norm]
 
-theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (hn : 2 ≤ n) (h148 : n ≤ 148) [NeZero (n - 1)] :
-    Soundness (F p) (main c base8 n hn) (Assumptions c base8 n) (Spec c n) := by
+theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n : ℕ) (hn : 2 ≤ n) (h148 : n ≤ 148) :
+    Soundness (F p) (main c base8 n hn) (Assumptions c n) (Spec c n) := by
   circuit_proof_start [IsZero.circuit, SegmentMulAny.circuit, SegmentMulAny.Assumptions,
     SegmentMulAny.Spec]
-  obtain ⟨hbool, hcurve, hzero_y, hnz_valid, hbase_valid⟩ := h_assumptions
+  obtain ⟨hbool, hcurve, hzero_y, hnz_valid⟩ := h_assumptions
   obtain ⟨hiz, hp0x, hp0y, hseg0, houtx, houty⟩ := h_holds
   have hP0 : (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) =
       if input_pX = 0 then base8 else (input_pX, input_pY) := by
@@ -944,16 +934,14 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
     · simp only [hz, ↓reduceIte] at hp0x hp0y
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
-  have hP0_valid : ValidBase c n (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
+  have hP0_valid : ValidBase c (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
     rw [hP0]
     split_ifs with hz
-    · exact hbase_valid
+    · exact hbase8
     · exact hnz_valid hz
-  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.1
-  have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (n + 1)) := by
-    have := hP0_valid.2
-    simp only [h148, ↓reduceIte] at this
-    exact this
+  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.onCurve
+  have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (n + 1)) :=
+    hP0_valid.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
   have hseg0' := hseg0 ⟨hbool, hP0_curve, hP0_ord⟩
   have hidx1 : i₀ + 4 + (2 + 9 * (n - 1) + 10) =
       i₀ + 2 + 1 + 1 + (2 + 9 * (n - 1) + 10) := by omega
@@ -976,12 +964,12 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
           env.get (i₀ + 2 + 1 + 1 + 2 + 9 * (n - 1) + 9) by ring]
     exact hseg_out
 
-theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (hn : 2 ≤ n) (h148 : n ≤ 148) [NeZero (n - 1)] :
-    Completeness (F p) (main c base8 n hn) (Assumptions c base8 n) := by
+theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n : ℕ) (hn : 2 ≤ n) (h148 : n ≤ 148) :
+    Completeness (F p) (main c base8 n hn) (Assumptions c n) := by
   circuit_proof_start [IsZero.circuit, SegmentMulAny.circuit, SegmentMulAny.Assumptions,
     SegmentMulAny.Spec]
-  obtain ⟨hbool, hcurve, _, hnz_valid, hbase_valid⟩ := h_assumptions
+  obtain ⟨hbool, _, _, hnz_valid⟩ := h_assumptions
   obtain ⟨hiz, hp0x, hp0y, _, houtx, houty⟩ := h_env
   have hP0 : (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) =
       if input_pX = 0 then base8 else (input_pX, input_pY) := by
@@ -991,28 +979,19 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : �
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
     · simp only [hz, ↓reduceIte] at hp0x hp0y
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
-  have hP0_valid : ValidBase c n (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
+  have hP0_valid : ValidBase c (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
     rw [hP0]
     split_ifs with hz
-    · exact hbase_valid
+    · exact hbase8
     · exact hnz_valid hz
-  have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (n + 1)) := by
-    have := hP0_valid.2
-    simp only [h148, ↓reduceIte] at this
-    exact this
-  exact ⟨hp0x, hp0y, ⟨hbool, hP0_valid.1, hP0_ord⟩, houtx, houty⟩
+  have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (n + 1)) :=
+    hP0_valid.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
+  exact ⟨hp0x, hp0y, ⟨hbool, hP0_valid.onCurve, hP0_ord⟩, houtx, houty⟩
 
-def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (hn : 2 ≤ n) (h148 : n ≤ 148) [NeZero (n - 1)] :
-    FormalCircuit (F p) (Inputs n) fieldPair where
-  main := main c base8 n hn
-  elaborated := elaborated c base8 n hn
-  Assumptions := Assumptions c base8 n
-  Spec := Spec c n
-  soundness := soundness c base8 n hn h148
-  completeness := completeness c base8 n hn h148
-  computableWitnesses := by
-    computable_witnesses [IsZero.circuit, SegmentMulAny.circuit]
+theorem computableWitnesses (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
+    (hn : 2 ≤ n) :
+    FormalCircuitBase.ComputableWitnesses (main c base8 n hn) := by
+  computable_witnesses [IsZero.circuit, SegmentMulAny.circuit]
 
 end OneSeg
 
@@ -1024,7 +1003,7 @@ private lemma edAdd_edSMul_edSMul (c : CompleteCurveParams (F p)) {P : F p × F 
 namespace TwoSeg
 
 def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
-    (hseg0 : 2 ≤ seg0Len) [NeZero (seg0Len - 1)]
+    (hseg0 : 2 ≤ seg0Len)
     (input : Var (Inputs n) (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
   let zeropoint ← IsZero.circuit input.pX
   let p0X <== input.pX + (Expression.const base8.1 - input.pX) * zeropoint
@@ -1037,7 +1016,7 @@ def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
   return (outX, outY)
 
 instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
-    (hseg0 : 2 ≤ seg0Len) [NeZero (seg0Len - 1)] :
+    (hseg0 : 2 ≤ seg0Len) :
     ElaboratedCircuit (F p) (Inputs n) fieldPair (main c base8 n seg0Len hseg0) := by
   elaborate_circuit_with {
     localLength _ := 2 + 2 + (2 + 9 * (seg0Len - 1) + 10) +
@@ -1050,13 +1029,14 @@ instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0
   } using by
     simp +arith only [circuit_norm]
 
-theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
-    (hseg0 : 2 ≤ seg0Len) [NeZero (seg0Len - 1)]
+theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n seg0Len : ℕ)
+    (hseg0 : 2 ≤ seg0Len)
     (hk : seg0Len = 148) (h148 : ¬ n ≤ 148) (hn296 : n ≤ 296) :
-    Soundness (F p) (main c base8 n seg0Len hseg0) (Assumptions c base8 n) (Spec c n) := by
+    Soundness (F p) (main c base8 n seg0Len hseg0) (Assumptions c n) (Spec c n) := by
   circuit_proof_start [IsZero.circuit, SegmentMulAny.circuit, SegmentMulAny.Assumptions,
     SegmentMulAny.Spec, SegStep.circuit, SegStep.Assumptions, SegStep.Spec]
-  obtain ⟨hbool, hcurve, hzero_y, hnz_valid, hbase_valid⟩ := h_assumptions
+  obtain ⟨hbool, hcurve, hzero_y, hnz_valid⟩ := h_assumptions
   obtain ⟨hiz, hp0x, hp0y, hseg0_h, hseg1_h, houtx, houty⟩ := h_holds
   have hP0 : (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) =
       if input_pX = 0 then base8 else (input_pX, input_pY) := by
@@ -1066,19 +1046,22 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Le
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
     · simp only [hz, ↓reduceIte] at hp0x hp0y
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
-  have hP0_valid : ValidBase c n (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
+  have hP0_valid : ValidBase c (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
     rw [hP0]
     split_ifs with hz
-    · exact hbase_valid
+    · exact hbase8
     · exact hnz_valid hz
-  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.1
+  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.onCurve
+  have hlast_le : lastSegLen n ≤ 148 := by
+    unfold lastSegLen
+    have hdiv : (n - 1) / 148 = 1 := by omega
+    rw [hdiv]; omega
   have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (seg0Len + 1)) ∧
       c.HasOrderGt (c.edSMul (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ seg0Len))
         (2 ^ (lastSegLen n + 1)) := by
-    have := hP0_valid.2
-    simp only [h148, ↓reduceIte] at this
     rw [hk]
-    exact this
+    exact ⟨hP0_valid.hasOrderGt,
+      (hP0_valid.two_pow_mul 148).hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))⟩
   have he0_eval : eval env (sliceBits n 0 seg0Len input_var_e) = sliceBitsVal n 0 seg0Len input_e := by
     rw [eval_sliceBits, h_input.1]
   have he1_eval : eval env (sliceBits n seg0Len (lastSegLen n) input_var_e) =
@@ -1156,13 +1139,14 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Le
             (2 + 9 * (lastSegLen n - 1) + 10) + 5) by ring]
     exact hacc_eq
 
-theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
-    (hseg0 : 2 ≤ seg0Len) [NeZero (seg0Len - 1)]
-    (hk : seg0Len = 148) (h148 : ¬ n ≤ 148) :
-    Completeness (F p) (main c base8 n seg0Len hseg0) (Assumptions c base8 n) := by
+theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n seg0Len : ℕ)
+    (hseg0 : 2 ≤ seg0Len)
+    (hk : seg0Len = 148) (h148 : ¬ n ≤ 148) (hn296 : n ≤ 296) :
+    Completeness (F p) (main c base8 n seg0Len hseg0) (Assumptions c n) := by
   circuit_proof_start [IsZero.circuit, SegmentMulAny.circuit, SegmentMulAny.Assumptions,
     SegmentMulAny.Spec, SegStep.circuit, SegStep.Assumptions, SegStep.Spec]
-  obtain ⟨hbool, hcurve, _, hnz_valid, hbase_valid⟩ := h_assumptions
+  obtain ⟨hbool, _, _, hnz_valid⟩ := h_assumptions
   obtain ⟨hiz, hp0x, hp0y, hseg0_h, _, houtx, houty⟩ := h_env
   have hP0 : (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) =
       if input_pX = 0 then base8 else (input_pX, input_pY) := by
@@ -1172,18 +1156,21 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
     · simp only [hz, ↓reduceIte] at hp0x hp0y
       exact Prod.ext (by rw [hp0x]; ring) (by rw [hp0y]; ring)
-  have hP0_valid : ValidBase c n (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
+  have hP0_valid : ValidBase c (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := by
     rw [hP0]
     split_ifs with hz
-    · exact hbase_valid
+    · exact hbase8
     · exact hnz_valid hz
+  have hlast_le : lastSegLen n ≤ 148 := by
+    unfold lastSegLen
+    have hdiv : (n - 1) / 148 = 1 := by omega
+    rw [hdiv]; omega
   have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (seg0Len + 1)) ∧
       c.HasOrderGt (c.edSMul (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ seg0Len))
         (2 ^ (lastSegLen n + 1)) := by
-    have := hP0_valid.2
-    simp only [h148, ↓reduceIte] at this
     rw [hk]
-    exact this
+    exact ⟨hP0_valid.hasOrderGt,
+      (hP0_valid.two_pow_mul 148).hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))⟩
   have he0_bool : ∀ j (_ : j < seg0Len),
       IsBool (eval env.toEnvironment (sliceBits n 0 seg0Len input_var_e))[j] := by
     intro j hj
@@ -1200,13 +1187,13 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg
         (congrArg (sliceBitsVal n seg0Len (lastSegLen n)) h_input.1))
     rw [hw]
     exact sliceBitsVal_isBool n seg0Len (lastSegLen n) input_e hbool j hj
-  have hseg0' := hseg0_h ⟨he0_bool, hP0_valid.1, hP0_ord.1⟩
+  have hseg0' := hseg0_h ⟨he0_bool, hP0_valid.onCurve, hP0_ord.1⟩
   obtain ⟨hd0_nz, hd1_v, hd1_u, _, hm2e_c, hm2e_o⟩ :=
-    seg1_bridge c hP0_valid.1 hseg0 hP0_ord.1 hP0_ord.2
+    seg1_bridge c hP0_valid.onCurve hseg0 hP0_ord.1 hP0_ord.2
   have hdbl0X := congrArg Prod.fst hseg0'.2; dsimp only at hdbl0X
   have hdbl0Y := congrArg Prod.snd hseg0'.2; dsimp only at hdbl0Y
-  exact ⟨hp0x, hp0y, ⟨he0_bool, hP0_valid.1, hP0_ord.1⟩,
-    ⟨he1_bool, by rw [hseg0'.1]; exact c.edSMul_onCurve hP0_valid.1 _,
+  exact ⟨hp0x, hp0y, ⟨he0_bool, hP0_valid.onCurve, hP0_ord.1⟩,
+    ⟨he1_bool, by rw [hseg0'.1]; exact c.edSMul_onCurve hP0_valid.onCurve _,
       by rw [hdbl0Y]; exact hd0_nz,
       by rw [hdbl0X, hdbl0Y, Prod.mk.eta]; exact hd1_v,
       by rw [hdbl0X, hdbl0Y, Prod.mk.eta]; exact hd1_u,
@@ -1214,40 +1201,159 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg
       by rw [hdbl0X, hdbl0Y, Prod.mk.eta]; exact hm2e_o⟩,
     houtx, houty⟩
 
-def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
-    (hseg0 : 2 ≤ seg0Len) [NeZero (seg0Len - 1)]
-    (hk : seg0Len = 148) (h148 : ¬ n ≤ 148) (hn296 : n ≤ 296) :
-    FormalCircuit (F p) (Inputs n) fieldPair where
-  main := main c base8 n seg0Len hseg0
-  elaborated := elaborated c base8 n seg0Len hseg0
-  Assumptions := Assumptions c base8 n
-  Spec := Spec c n
-  soundness := soundness c base8 n seg0Len hseg0 hk h148 hn296
-  completeness := completeness c base8 n seg0Len hseg0 hk h148
-  computableWitnesses := by
-    computable_witnesses [IsZero.circuit, SegmentMulAny.circuit, SegStep.circuit]
+theorem computableWitnesses (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n seg0Len : ℕ)
+    (hseg0 : 2 ≤ seg0Len) :
+    FormalCircuitBase.ComputableWitnesses (main c base8 n seg0Len hseg0) := by
+  computable_witnesses [IsZero.circuit, SegmentMulAny.circuit, SegStep.circuit]
 
 end TwoSeg
 
+/-- Output wire offset of `EscalarMulAny(n)` relative to the starting offset. -/
+def totalOutBase (n : ℕ) : ℕ :=
+  if n ≤ 148 then
+    4 + (2 + 9 * (n - 1) + 10)
+  else
+    4 + (2 + 9 * (148 - 1) + 10) +
+      (4 + 2 + (2 + 9 * (lastSegLen n - 1) + 10) + 6)
+
+/-- Total witness count of `EscalarMulAny(n)`. -/
+def totalLen (n : ℕ) : ℕ := totalOutBase n + 2
+
+def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ) (hn : 2 ≤ n)
+    (input : Var (Inputs n) (F p)) : Circuit (F p) (Var fieldPair (F p)) :=
+  if _h148 : n ≤ 148 then
+    OneSeg.main c base8 n hn input
+  else
+    TwoSeg.main c base8 n 148 (by decide) input
+
+instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ) (hn : 2 ≤ n) :
+    ElaboratedCircuit (F p) (Inputs n) fieldPair (main c base8 n hn) where
+  localLength _ := totalLen n
+  output _ i₀ := (var { index := i₀ + totalOutBase n }, var { index := i₀ + totalOutBase n + 1 })
+  localLength_eq input offset := by
+    unfold main totalLen totalOutBase
+    split_ifs with h148
+    · have h := (OneSeg.elaborated c base8 n hn).localLength_eq input offset
+      simp only [circuit_norm] at h
+      rw [Circuit.localLength, h]
+    · have h := (TwoSeg.elaborated c base8 n 148 (by decide)).localLength_eq input offset
+      simp only [circuit_norm] at h
+      rw [Circuit.localLength, h]
+  output_eq input offset := by
+    unfold main totalOutBase
+    split_ifs with h148
+    · have h := (OneSeg.elaborated c base8 n hn).output_eq input offset
+      simp only [circuit_norm] at h
+      rw [Circuit.output, h]
+      exact Prod.ext (congrArg var (congrArg _ (by omega))) (congrArg var (congrArg _ (by omega)))
+    · have h := (TwoSeg.elaborated c base8 n 148 (by decide)).output_eq input offset
+      simp only [circuit_norm] at h
+      rw [Circuit.output, h]
+      exact Prod.ext (congrArg var (congrArg _ (by omega))) (congrArg var (congrArg _ (by omega)))
+  subcircuitsConsistent input offset := by
+    unfold main
+    split_ifs with h148
+    · exact (OneSeg.elaborated c base8 n hn).subcircuitsConsistent input offset
+    · exact (TwoSeg.elaborated c base8 n 148 (by decide)).subcircuitsConsistent input offset
+  channelsLawful input offset := by
+    unfold main
+    split_ifs with h148
+    · exact (OneSeg.elaborated c base8 n hn).channelsLawful input offset
+    · exact (TwoSeg.elaborated c base8 n 148 (by decide)).channelsLawful input offset
+
+theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
+    Soundness (F p) (main c base8 n hn) (Assumptions c n) (Spec c n) := by
+  by_cases h148 : n ≤ 148
+  · intro offset env input_var input h_input h_assumptions h_holds
+    have h_holds' : ConstraintsHold.Soundness env
+        ((OneSeg.main c base8 n hn input_var).operations offset) := by
+      simp only [main, h148, ↓reduceDIte] at h_holds
+      exact h_holds
+    have hres := OneSeg.soundness c base8 hbase8 n hn h148 offset env input_var input
+      h_input h_assumptions h_holds'
+    have hout : eval env ((elaborated c base8 n hn).output input_var offset) =
+        eval env ((OneSeg.elaborated c base8 n hn).output input_var offset) := by
+      simp only [circuit_norm, totalOutBase, h148, ↓reduceIte]
+      exact Prod.ext (congrArg env.get (by omega)) (congrArg env.get (by omega))
+    simp only [hout, main, h148, ↓reduceDIte]
+    exact hres
+  · intro offset env input_var input h_input h_assumptions h_holds
+    have h_holds' : ConstraintsHold.Soundness env
+        ((TwoSeg.main c base8 n 148 (by decide) input_var).operations offset) := by
+      simp only [main, h148, ↓reduceDIte] at h_holds
+      exact h_holds
+    have hres := TwoSeg.soundness c base8 hbase8 n 148 (by decide) rfl h148 hn296 offset env
+      input_var input h_input h_assumptions h_holds'
+    have hout : eval env ((elaborated c base8 n hn).output input_var offset) =
+        eval env ((TwoSeg.elaborated c base8 n 148 (by decide)).output input_var offset) := by
+      simp only [circuit_norm, totalOutBase, h148, ↓reduceIte]
+      exact Prod.ext (congrArg env.get (by omega)) (congrArg env.get (by omega))
+    simp only [hout, main, h148, ↓reduceDIte]
+    exact hres
+
+theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
+    Completeness (F p) (main c base8 n hn) (Assumptions c n) := by
+  by_cases h148 : n ≤ 148
+  · intro offset env input_var h_env input h_input h_assumptions
+    have h_env' : env.UsesLocalWitnessesCompleteness offset
+        ((OneSeg.main c base8 n hn input_var).operations offset) := by
+      simp only [main, h148, ↓reduceDIte] at h_env
+      exact h_env
+    have hres := OneSeg.completeness c base8 hbase8 n hn h148 offset env input_var h_env'
+      input h_input h_assumptions
+    simp only [main, h148, ↓reduceDIte]
+    exact hres
+  · intro offset env input_var h_env input h_input h_assumptions
+    have h_env' : env.UsesLocalWitnessesCompleteness offset
+        ((TwoSeg.main c base8 n 148 (by decide) input_var).operations offset) := by
+      simp only [main, h148, ↓reduceDIte] at h_env
+      exact h_env
+    have hres := TwoSeg.completeness c base8 hbase8 n 148 (by decide) rfl h148 hn296 offset env
+      input_var h_env' input h_input h_assumptions
+    simp only [main, h148, ↓reduceDIte]
+    exact hres
+
 /-- `EscalarMulAny(n)` for `2 ≤ n ≤ 296` (covers all 254-bit BN254, 255-bit BLS12-381, and
 256-bit EdDSA scalars, with 1 segment for `n ≤ 148` and 2 segments for `148 < n ≤ 296`). -/
-def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
-    (hn : 2 ≤ n) (hn296 : n ≤ 296) [NeZero (n - 1)] :
-    FormalCircuit (F p) (Inputs n) fieldPair :=
-  if h148 : n ≤ 148 then
-    OneSeg.circuit c base8 n hn h148
-  else
-    TwoSeg.circuit c base8 n 148 (by decide) rfl h148 hn296
+def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : ValidBase c base8) (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
+    FormalCircuit (F p) (Inputs n) fieldPair where
+  main := main c base8 n hn
+  elaborated := elaborated c base8 n hn
+  Assumptions := Assumptions c n
+  Spec := Spec c n
+  soundness := soundness c base8 hbase8 n hn hn296
+  completeness := completeness c base8 hbase8 n hn hn296
+  exposedChannels_eq := by
+    intro input offset
+    unfold main
+    split_ifs <;> simp only [circuit_norm, seval, OneSeg.main, TwoSeg.main]
+  requirementsChannelsLawful := by
+    intro input offset
+    unfold main
+    split_ifs <;> simp only [circuit_norm, seval, OneSeg.main, TwoSeg.main] <;> trivial
+  computableWitnesses := by
+    by_cases h148 : n ≤ 148
+    · have h : main c base8 n hn = OneSeg.main c base8 n hn := by
+        funext input; simp only [main, h148, ↓reduceDIte]
+      rw [h]
+      exact OneSeg.computableWitnesses c base8 n hn
+    · have h : main c base8 n hn = TwoSeg.main c base8 n 148 (by decide) := by
+        funext input; simp only [main, h148, ↓reduceDIte]
+      rw [h]
+      exact TwoSeg.computableWitnesses c base8 n 148 (by decide)
 
 /-- BN254 BabyJubjub variable-base scalar multiplication (`EscalarMulAny(n)`). -/
-def circuitBN254 (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) [NeZero (n - 1)] :
+def circuitBN254 (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
     FormalCircuit (F pBN254) (Inputs n) fieldPair :=
-  circuit babyJubjub babyJubjubBase8 n hn hn296
+  circuit babyJubjub babyJubjubBase8 (babyJubjubBase8_hasOddOrderGt.mono (by norm_num)) n hn hn296
 
 /-- BLS12-381 Jubjub variable-base scalar multiplication (`EscalarMulAny(n)`). -/
-def circuitBLS12_381 (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) [NeZero (n - 1)] :
+def circuitBLS12_381 (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
     FormalCircuit (F pBLS12_381) (Inputs n) fieldPair :=
-  circuit jubjub jubjubBase8 n hn hn296
+  circuit jubjub jubjubBase8 (jubjubBase8_hasOddOrderGt.mono (by norm_num)) n hn hn296
 
 end EscalarMulAny
 

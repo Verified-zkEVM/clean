@@ -501,20 +501,20 @@ structure Inputs (nBits : ℕ) (F : Type) where
   R8y : F
 deriving ProvableStruct
 
-def main (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
-    (h148 : ¬ nBits ≤ 148) (hn296 : nBits ≤ 296)
+def main (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulAny.ValidBase c base8) (nBits : ℕ)
+    (hn2 : 2 ≤ nBits) (hn296 : nBits ≤ 296)
     (input : Var (Inputs nBits) (F p)) : Circuit (F p) (Var fieldPair (F p)) := do
-  let mulAny ← EscalarMulAny.TwoSeg.circuit c base8 nBits 148 (by decide) rfl h148 hn296
+  let mulAny ← EscalarMulAny.circuit c base8 hbase8 nBits hn2 hn296
     ⟨input.hBits, input.A8x, input.A8y⟩
   BabyAdd.circuit c ⟨(input.R8x, input.R8y), mulAny⟩
 
-def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
+def Assumptions (c : CompleteCurveParams (F p)) (nBits : ℕ)
     (input : Inputs nBits (F p)) : Prop :=
   (∀ i (_ : i < nBits), IsBool input.hBits[i]) ∧
   c.onCurve (input.A8x, input.A8y) ∧
   (input.A8x = 0 → input.A8y = 1) ∧
-  (input.A8x ≠ 0 → EscalarMulAny.ValidBase c nBits (input.A8x, input.A8y)) ∧
-  EscalarMulAny.ValidBase c nBits base8 ∧
+  (input.A8x ≠ 0 → EscalarMulAny.ValidBase c (input.A8x, input.A8y)) ∧
   c.onCurve (input.R8x, input.R8y)
 
 def Spec (c : CompleteCurveParams (F p)) (nBits : ℕ)
@@ -523,59 +523,63 @@ def Spec (c : CompleteCurveParams (F p)) (nBits : ℕ)
     (c.edSMul (input.A8x, input.A8y) (fromBits (input.hBits.map ZMod.val)))
 
 def outBase (nBits : ℕ) : ℕ :=
-  1339 + (6 + (2 + 9 * (EscalarMulAny.lastSegLen nBits - 1) + 10) + 6) + 2 + 4
+  EscalarMulAny.totalLen nBits + 4
 
-instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
-    (h148 : ¬ nBits ≤ 148) (hn296 : nBits ≤ 296) :
-    ElaboratedCircuit (F p) (Inputs nBits) fieldPair (main c base8 nBits h148 hn296) := by
+instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulAny.ValidBase c base8) (nBits : ℕ)
+    (hn2 : 2 ≤ nBits) (hn296 : nBits ≤ 296) :
+    ElaboratedCircuit (F p) (Inputs nBits) fieldPair (main c base8 hbase8 nBits hn2 hn296) := by
   elaborate_circuit_with {
     localLength _ := outBase nBits + 2
     output _ i₀ := (var { index := i₀ + outBase nBits }, var { index := i₀ + outBase nBits + 1 })
   } using by
     simp +arith only [circuit_norm, outBase]
 
-theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
-    (h148 : ¬ nBits ≤ 148) (hn296 : nBits ≤ 296) :
-    Soundness (F p) (main c base8 nBits h148 hn296)
-      (Assumptions c base8 nBits) (Spec c nBits) := by
-  circuit_proof_start [EscalarMulAny.TwoSeg.circuit, EscalarMulAny.Assumptions,
+theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulAny.ValidBase c base8) (nBits : ℕ)
+    (hn2 : 2 ≤ nBits) (hn296 : nBits ≤ 296) :
+    Soundness (F p) (main c base8 hbase8 nBits hn2 hn296)
+      (Assumptions c nBits) (Spec c nBits) := by
+  circuit_proof_start [EscalarMulAny.circuit, EscalarMulAny.Assumptions,
     EscalarMulAny.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
-  obtain ⟨hb, hA8c, hA8z, hA8v, hbv, hR8c⟩ := h_assumptions
+  obtain ⟨hb, hA8c, hA8z, hA8v, hR8c⟩ := h_assumptions
   obtain ⟨hmul, hadd⟩ := h_holds
-  have hm := hmul ⟨hb, hA8c, hA8z, hA8v, hbv⟩
+  have hm := hmul ⟨hb, hA8c, hA8z, hA8v⟩
   obtain ⟨ha, _⟩ := hadd ⟨hR8c, by rw [hm]; exact c.edSMul_onCurve hA8c _⟩
   rw [hm] at ha
   have h1 : i₀ + outBase nBits =
-      i₀ + (4 + (2 + 9 * (148 - 1) + 10) + (6 + (2 + 9 * (EscalarMulAny.lastSegLen nBits - 1) + 10) + 6) + 2) +
-        1 + 1 + 1 + 1 := by
+      i₀ + EscalarMulAny.totalLen nBits + 1 + 1 + 1 + 1 := by
     unfold outBase; omega
   have h2 : i₀ + outBase nBits + 1 =
-      i₀ + (4 + (2 + 9 * (148 - 1) + 10) + (6 + (2 + 9 * (EscalarMulAny.lastSegLen nBits - 1) + 10) + 6) + 2) + 5 := by
+      i₀ + EscalarMulAny.totalLen nBits + 5 := by
     unfold outBase; omega
   rw [h2, h1]
   exact ha
 
-theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
-    (h148 : ¬ nBits ≤ 148) (hn296 : nBits ≤ 296) :
-    Completeness (F p) (main c base8 nBits h148 hn296) (Assumptions c base8 nBits) := by
-  circuit_proof_start [EscalarMulAny.TwoSeg.circuit, EscalarMulAny.Assumptions,
+theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulAny.ValidBase c base8) (nBits : ℕ)
+    (hn2 : 2 ≤ nBits) (hn296 : nBits ≤ 296) :
+    Completeness (F p) (main c base8 hbase8 nBits hn2 hn296) (Assumptions c nBits) := by
+  circuit_proof_start [EscalarMulAny.circuit, EscalarMulAny.Assumptions,
     EscalarMulAny.Spec, BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
-  obtain ⟨hb, hA8c, hA8z, hA8v, hbv, hR8c⟩ := h_assumptions
+  obtain ⟨hb, hA8c, hA8z, hA8v, hR8c⟩ := h_assumptions
   obtain ⟨hmul, _⟩ := h_env
-  have hm := hmul ⟨hb, hA8c, hA8z, hA8v, hbv⟩
-  exact ⟨⟨hb, hA8c, hA8z, hA8v, hbv⟩, ⟨hR8c, by rw [hm]; exact c.edSMul_onCurve hA8c _⟩⟩
+  have hm := hmul ⟨hb, hA8c, hA8z, hA8v⟩
+  exact ⟨⟨hb, hA8c, hA8z, hA8v⟩, ⟨hR8c, by rw [hm]; exact c.edSMul_onCurve hA8c _⟩⟩
 
-def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p) (nBits : ℕ)
-    (h148 : ¬ nBits ≤ 148) (hn296 : nBits ≤ 296) :
+def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulAny.ValidBase c base8) (nBits : ℕ)
+    (hn2 : 2 ≤ nBits) (hn296 : nBits ≤ 296) :
     FormalCircuit (F p) (Inputs nBits) fieldPair where
-  main := main c base8 nBits h148 hn296
-  elaborated := elaborated c base8 nBits h148 hn296
-  Assumptions := Assumptions c base8 nBits
+  main := main c base8 hbase8 nBits hn2 hn296
+  elaborated := elaborated c base8 hbase8 nBits hn2 hn296
+  Assumptions := Assumptions c nBits
   Spec := Spec c nBits
-  soundness := soundness c base8 nBits h148 hn296
-  completeness := completeness c base8 nBits h148 hn296
+  soundness := soundness c base8 hbase8 nBits hn2 hn296
+  completeness := completeness c base8 hbase8 nBits hn2 hn296
   computableWitnesses := by
-    computable_witnesses [EscalarMulAny.TwoSeg.circuit, BabyAdd.circuit]
+    have hlenAny : EscalarMulAny.totalLen nBits = EscalarMulAny.totalOutBase nBits + 2 := rfl
+    computable_witnesses [EscalarMulAny.circuit, BabyAdd.circuit, hlenAny]
 
 end EdDSAVerifyRight
 
@@ -808,38 +812,36 @@ private lemma eval_gateExpr (gateChecks : Bool) (x enabled : Expression (F p))
   cases gateChecks <;> simp [gateExpr, Expression.eval]
 
 def main (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits)
     (hash5 : Hash5Circuit p) (gateChecks : Bool)
     (input : Var Inputs (F p)) : Circuit (F p) Unit := do
-  let sRes ← EdDSASFieldBits.circuit nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnBits_pos
+  let sRes ← EdDSASFieldBits.circuit nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p (by omega)
     hp_sum hsub_pos hsub_lt input.S
   gateExpr gateChecks sRes.overOrder input.enabled === 0
-  let hBits ← EdDSAFieldChallenge.circuit nBits hnBits_pos hp_lt hp_sum hash5
+  let hBits ← EdDSAFieldChallenge.circuit nBits (by omega) hp_lt hp_sum hash5
     #v[input.R8x, input.R8y, input.Ax, input.Ay, input.M]
   let a8Res ← EdDSAMul8.circuit c (input.Ax, input.Ay)
   gateExpr gateChecks a8Res.isZ input.enabled === 0
-  let right ← EdDSAVerifyRight.circuit c base8 nBits hnBits_gt148 hnBits_296
+  let right ← EdDSAVerifyRight.circuit c base8 (hbase8.mono (by norm_num)) nBits hnBits_ge2 hnBits_296
     ⟨hBits, a8Res.a8X, a8Res.a8Y, input.R8x, input.R8y⟩
-  let left ← EscalarMulFix.circuit c base8 nS hnS_pos hnS_492 sRes.sBits
+  let left ← EscalarMulFix.circuit c base8 hbase8 nS hnS_pos hnS_492 sRes.sBits
   ForceEqualIfEnabled.circuit ⟨input.enabled, (left.1, right.1)⟩
   ForceEqualIfEnabled.circuit ⟨input.enabled, (left.2, right.2)⟩
 
-def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p)
-    (nS nBits : ℕ) (input : Inputs (F p)) : Prop :=
+def Assumptions (c : CompleteCurveParams (F p)) (input : Inputs (F p)) : Prop :=
   let A := (input.Ax, input.Ay)
   let A8 := c.edSMul A 8
   IsBool input.enabled ∧
   c.onCurve A ∧
   c.onCurve (input.R8x, input.R8y) ∧
-  EscalarMulFix.ValidBase c nS base8 ∧
-  EscalarMulAny.ValidBase c nBits base8 ∧
   (A8.1 = 0 → A8.2 = 1) ∧
-  (A8.1 ≠ 0 → EscalarMulAny.ValidBase c nBits A8)
+  (A8.1 ≠ 0 → EscalarMulAny.ValidBase c A8)
 
 def Spec (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     (nS subgroupOrder : ℕ) (H : Vector (F p) 5 → F p) (gateChecks : Bool)
@@ -860,36 +862,38 @@ def Spec (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       c.edSMul base8 input.S.val = c.edAdd R8 (c.edSMul (c.edSMul A 8) h.val))
 
 def ProverAssumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p)
-    (nS nBits subgroupOrder : ℕ) (H : Vector (F p) 5 → F p) (gateChecks : Bool)
+    (nS subgroupOrder : ℕ) (H : Vector (F p) 5 → F p) (gateChecks : Bool)
     (input : Inputs (F p)) : Prop :=
-  Assumptions c base8 nS nBits input ∧
+  Assumptions c input ∧
   Spec c base8 nS subgroupOrder H gateChecks input
 
 instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits)
     (hash5 : Hash5Circuit p) (gateChecks : Bool) :
     ElaboratedCircuit (F p) Inputs unit
-      (main c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-        hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks) := by
+      (main c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+        hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks) := by
   elaborate_circuit
 
 theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits)
     (hash5 : Hash5Circuit p) (gateChecks : Bool) :
     GeneralFormalCircuit.Soundness (F p) (Output := unit)
-      (main c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-        hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks)
-      (fun input _ => Assumptions c base8 nS nBits input)
+      (main c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+        hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks)
+      (fun input _ => Assumptions c input)
       (fun input _ _ => Spec c base8 nS subgroupOrder hash5.fn gateChecks input) := by
   cases gateChecks
   · circuit_proof_start [gateExpr, EdDSASFieldBits.circuit, EdDSASFieldBits.Spec,
@@ -899,7 +903,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       EscalarMulFix.circuit, EscalarMulFix.Assumptions, EscalarMulFix.Spec,
       ForceEqualIfEnabled.circuit]
     have hp2 : 2 < p := (inferInstance : Fact (p > 2)).elim
-    obtain ⟨_, hA_c, hR8_c, hFix_b, hAny_b, hA8_zero, hA8_valid⟩ := h_assumptions
+    obtain ⟨_, hA_c, hR8_c, hA8_zero, hA8_valid⟩ := h_assumptions
     obtain ⟨⟨hS_lt, hS_bits, hS_over⟩, hS0, hChal, hMul8, hZ0, hRight, hLeft, hEqX, hEqY⟩ := h_holds
     have hS_sub : input_S.val < subgroupOrder := by
       rw [hS_over] at hS0
@@ -925,7 +929,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     dsimp only at hA8_x hA8_y
     have hRight_eq := hRight ⟨hH_bool, hA8_c,
       by rw [hA8_x, hA8_y]; exact hA8_zero,
-      by rw [hA8_x, hA8_y]; exact hA8_valid, hAny_b, hR8_c⟩
+      by rw [hA8_x, hA8_y]; exact hA8_valid, hR8_c⟩
     rw [hChal, hA8_x, hA8_y,
       fromBits_fieldToBits_val_lt (lt_trans (ZMod.val_lt _) hp_lt) hp2] at hRight_eq
     have hS_bool : ∀ i (_ : i < nS), IsBool (env.get (i₀ + i)) := by
@@ -934,7 +938,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       simp only [Vector.getElem_mapRange] at hbi
       rw [hbi]
       exact fieldToBits_isBool_aux input_S i hi
-    have hLeft_eq := hLeft ⟨hS_bool, hFix_b⟩
+    have hLeft_eq := hLeft hS_bool
     rw [hS_bits, fromBits_fieldToBits_val_lt hS_lt hp2] at hLeft_eq
     have hEqX' := hEqX (Or.inr hen1) hen1
     have hEqY' := hEqY (Or.inr hen1) hen1
@@ -947,7 +951,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       EscalarMulFix.circuit, EscalarMulFix.Assumptions, EscalarMulFix.Spec,
       ForceEqualIfEnabled.circuit]
     have hp2 : 2 < p := (inferInstance : Fact (p > 2)).elim
-    obtain ⟨_, hA_c, hR8_c, hFix_b, hAny_b, hA8_zero, hA8_valid⟩ := h_assumptions
+    obtain ⟨_, hA_c, hR8_c, hA8_zero, hA8_valid⟩ := h_assumptions
     obtain ⟨⟨hS_lt, hS_bits, hS_over⟩, hS0, hChal, hMul8, hZ0, hRight, hLeft, hEqX, hEqY⟩ := h_holds
     refine ⟨hS_lt, fun hen1 => ?_⟩
     have hS_sub : input_S.val < subgroupOrder := by
@@ -974,7 +978,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     dsimp only at hA8_x hA8_y
     have hRight_eq := hRight ⟨hH_bool, hA8_c,
       by rw [hA8_x, hA8_y]; exact hA8_zero,
-      by rw [hA8_x, hA8_y]; exact hA8_valid, hAny_b, hR8_c⟩
+      by rw [hA8_x, hA8_y]; exact hA8_valid, hR8_c⟩
     rw [hChal, hA8_x, hA8_y,
       fromBits_fieldToBits_val_lt (lt_trans (ZMod.val_lt _) hp_lt) hp2] at hRight_eq
     have hS_bool : ∀ i (_ : i < nS), IsBool (env.get (i₀ + i)) := by
@@ -983,7 +987,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       simp only [Vector.getElem_mapRange] at hbi
       rw [hbi]
       exact fieldToBits_isBool_aux input_S i hi
-    have hLeft_eq := hLeft ⟨hS_bool, hFix_b⟩
+    have hLeft_eq := hLeft hS_bool
     rw [hS_bits, fromBits_fieldToBits_val_lt hS_lt hp2] at hLeft_eq
     have hEqX' := hEqX (Or.inr hen1) hen1
     have hEqY' := hEqY (Or.inr hen1) hen1
@@ -991,17 +995,18 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     exact Prod.ext hEqX' hEqY'
 
 theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits)
     (hash5 : Hash5Circuit p) (gateChecks : Bool) :
     GeneralFormalCircuit.Completeness (F p) (Output := unit)
-      (main c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-        hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks)
-      (fun input _ _ => ProverAssumptions c base8 nS nBits subgroupOrder hash5.fn gateChecks input)
+      (main c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+        hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks)
+      (fun input _ _ => ProverAssumptions c base8 nS subgroupOrder hash5.fn gateChecks input)
       (fun _ _ _ => True) := by
   cases gateChecks
   · circuit_proof_start [gateExpr, EdDSASFieldBits.circuit, EdDSASFieldBits.ProverAssumptions, EdDSASFieldBits.Spec,
@@ -1012,7 +1017,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       ForceEqualIfEnabled.circuit]
     have hp2 : 2 < p := (inferInstance : Fact (p > 2)).elim
     simp only [Assumptions, Spec, Bool.false_eq_true, ↓reduceIte] at h_assumptions
-    obtain ⟨⟨hen_b, hA_c, hR8_c, hFix_b, hAny_b, hA8_zero, hA8_valid⟩,
+    obtain ⟨⟨hen_b, hA_c, hR8_c, hA8_zero, hA8_valid⟩,
       ⟨hS_lt, hS_sub, hA8_ne, hEq_spec⟩⟩ := h_assumptions
     obtain ⟨hS_res, hChal, hMul8, hRight, hLeft⟩ := h_env
     obtain ⟨_, hS_bits, hS_over⟩ := hS_res hS_lt
@@ -1034,14 +1039,14 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       rw [hA8_x, hA8_y]; exact hA8_zero
     have hA8_nz : (env.get (i₀ + (nS + EdDSASFieldBits.compOutIdx nBits + 1) +
         (hash5.len + nBits + EdDSASFieldBits.compOutIdx nBits + 1) + 16) ≠ 0 →
-        EscalarMulAny.ValidBase c nBits
+        EscalarMulAny.ValidBase c
           (env.get (i₀ + (nS + EdDSASFieldBits.compOutIdx nBits + 1) +
             (hash5.len + nBits + EdDSASFieldBits.compOutIdx nBits + 1) + 16),
           env.get (i₀ + (nS + EdDSASFieldBits.compOutIdx nBits + 1) +
             (hash5.len + nBits + EdDSASFieldBits.compOutIdx nBits + 1) + 17))) := by
       rw [hA8_x, hA8_y]; exact hA8_valid
     have hRight_assump := And.intro hH_bool (And.intro hA8_c (And.intro hA8_z0
-      (And.intro hA8_nz (And.intro hAny_b hR8_c))))
+      (And.intro hA8_nz hR8_c)))
     have hRight_eq := hRight hRight_assump
     rw [hChal, hA8_x, hA8_y,
       fromBits_fieldToBits_val_lt (lt_trans (ZMod.val_lt _) hp_lt) hp2] at hRight_eq
@@ -1051,9 +1056,9 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       simp only [Vector.getElem_mapRange] at hbi
       rw [hbi]
       exact fieldToBits_isBool_aux input_S i hi
-    have hLeft_eq := hLeft ⟨hS_bool, hFix_b⟩
+    have hLeft_eq := hLeft hS_bool
     rw [hS_bits, fromBits_fieldToBits_val_lt hS_lt hp2] at hLeft_eq
-    refine ⟨hS_lt, ?_, hA_c, ?_, hRight_assump, ⟨hS_bool, hFix_b⟩,
+    refine ⟨hS_lt, ?_, hA_c, ?_, hRight_assump, hS_bool,
       ⟨hen_b, fun hen1 => ?_⟩, ⟨hen_b, fun hen1 => ?_⟩⟩
     · rw [hS_over]; simp [hS_sub]
     · rw [hA8_z]; simp [hA8_ne]
@@ -1067,7 +1072,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       ForceEqualIfEnabled.circuit]
     have hp2 : 2 < p := (inferInstance : Fact (p > 2)).elim
     simp only [Assumptions, Spec, ↓reduceIte] at h_assumptions
-    obtain ⟨⟨hen_b, hA_c, hR8_c, hFix_b, hAny_b, hA8_zero, hA8_valid⟩,
+    obtain ⟨⟨hen_b, hA_c, hR8_c, hA8_zero, hA8_valid⟩,
       ⟨hS_lt, h_spec⟩⟩ := h_assumptions
     obtain ⟨hS_res, hChal, hMul8, hRight, hLeft⟩ := h_env
     obtain ⟨_, hS_bits, hS_over⟩ := hS_res hS_lt
@@ -1089,14 +1094,14 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       rw [hA8_x, hA8_y]; exact hA8_zero
     have hA8_nz : (env.get (i₀ + (nS + EdDSASFieldBits.compOutIdx nBits + 1) +
         (hash5.len + nBits + EdDSASFieldBits.compOutIdx nBits + 1) + 16) ≠ 0 →
-        EscalarMulAny.ValidBase c nBits
+        EscalarMulAny.ValidBase c
           (env.get (i₀ + (nS + EdDSASFieldBits.compOutIdx nBits + 1) +
             (hash5.len + nBits + EdDSASFieldBits.compOutIdx nBits + 1) + 16),
           env.get (i₀ + (nS + EdDSASFieldBits.compOutIdx nBits + 1) +
             (hash5.len + nBits + EdDSASFieldBits.compOutIdx nBits + 1) + 17))) := by
       rw [hA8_x, hA8_y]; exact hA8_valid
     have hRight_assump := And.intro hH_bool (And.intro hA8_c (And.intro hA8_z0
-      (And.intro hA8_nz (And.intro hAny_b hR8_c))))
+      (And.intro hA8_nz hR8_c)))
     have hRight_eq := hRight hRight_assump
     rw [hChal, hA8_x, hA8_y,
       fromBits_fieldToBits_val_lt (lt_trans (ZMod.val_lt _) hp_lt) hp2] at hRight_eq
@@ -1106,9 +1111,9 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       simp only [Vector.getElem_mapRange] at hbi
       rw [hbi]
       exact fieldToBits_isBool_aux input_S i hi
-    have hLeft_eq := hLeft ⟨hS_bool, hFix_b⟩
+    have hLeft_eq := hLeft hS_bool
     rw [hS_bits, fromBits_fieldToBits_val_lt hS_lt hp2] at hLeft_eq
-    refine ⟨hS_lt, ?_, hA_c, ?_, hRight_assump, ⟨hS_bool, hFix_b⟩,
+    refine ⟨hS_lt, ?_, hA_c, ?_, hRight_assump, hS_bool,
       ⟨hen_b, fun hen1 => ?_⟩, ⟨hen_b, fun hen1 => ?_⟩⟩
     · rcases hen_b with h0 | h1e
       · rw [h0, mul_zero]
@@ -1120,48 +1125,32 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     · exact congrArg Prod.snd (hLeft_eq.trans ((h_spec hen1).2.2.trans hRight_eq.symm))
 
 def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits)
     (hash5 : Hash5Circuit p) (gateChecks : Bool) :
     GeneralFormalCircuit (F p) Inputs unit where
-  main := main c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
-  elaborated := elaborated c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
-  Assumptions input _ := Assumptions c base8 nS nBits input
+  main := main c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
+  elaborated := elaborated c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
+  Assumptions input _ := Assumptions c input
   ProverAssumptions input _ _ :=
-    ProverAssumptions c base8 nS nBits subgroupOrder hash5.fn gateChecks input
+    ProverAssumptions c base8 nS subgroupOrder hash5.fn gateChecks input
   Spec input _ _ := Spec c base8 nS subgroupOrder hash5.fn gateChecks input
-  soundness := soundness c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
-  completeness := completeness c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
+  soundness := soundness c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
+  completeness := completeness c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5 gateChecks
   computableWitnesses := by
-    by_cases hn246 : nS ≤ 246
-    · have hlenFix : EscalarMulFix.totalLen nS = 31 * ((nS - 1) / 3) + 47 := by
-        unfold EscalarMulFix.totalLen EscalarMulFix.segLen
-        simp only [hn246, ↓reduceIte]
-      have houtFix : EscalarMulFix.totalOutBase nS = 31 * ((nS - 1) / 3) + 45 := by
-        unfold EscalarMulFix.totalOutBase EscalarMulFix.segLen
-        simp only [hn246, ↓reduceIte]
-      computable_witnesses [EdDSASFieldBits.circuit, EdDSAFieldChallenge.circuit,
-        EdDSAMul8.circuit, EdDSAVerifyRight.circuit, EscalarMulFix.circuit,
-        ForceEqualIfEnabled.circuit, hlenFix, houtFix]
-    · have hlenFix : EscalarMulFix.totalLen nS =
-          2558 + 2 + (31 * EscalarMulFix.lastSegK nS + 47) + 6 := by
-        unfold EscalarMulFix.totalLen EscalarMulFix.segLen
-        simp only [hn246, ↓reduceIte]
-      have houtFix : EscalarMulFix.totalOutBase nS =
-          2558 + 2 + (31 * EscalarMulFix.lastSegK nS + 47) + 4 := by
-        unfold EscalarMulFix.totalOutBase EscalarMulFix.segLen
-        simp only [hn246, ↓reduceIte]
-      computable_witnesses [EdDSASFieldBits.circuit, EdDSAFieldChallenge.circuit,
-        EdDSAMul8.circuit, EdDSAVerifyRight.circuit, EscalarMulFix.circuit,
-        ForceEqualIfEnabled.circuit, hlenFix, houtFix]
+    have hlenFix : EscalarMulFix.totalLen nS = EscalarMulFix.totalOutBase nS + 2 := rfl
+    computable_witnesses [EdDSASFieldBits.circuit, EdDSAFieldChallenge.circuit,
+      EdDSAMul8.circuit, EdDSAVerifyRight.circuit, EscalarMulFix.circuit,
+      ForceEqualIfEnabled.circuit, hlenFix]
 
 end EdDSAFieldVerifier
 
@@ -1176,30 +1165,31 @@ variable [Fact (p > 2)]
 abbrev Inputs := EdDSAFieldVerifier.Inputs
 
 def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits)
     (params : Specs.PoseidonOptimized.Params p 6) :
     GeneralFormalCircuit (F p) Inputs unit :=
-  EdDSAFieldVerifier.circuit c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt (hash5Poseidon params) true
+  EdDSAFieldVerifier.circuit c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt (hash5Poseidon params) true
 
 /-- BN254 BabyJubjub `EdDSAPoseidonVerifier` (`eddsaposeidon.circom`). -/
 def circuitBN254 : GeneralFormalCircuit (F pBN254) Inputs unit :=
-  circuit babyJubjub babyJubjubBase8 253 254 babyJubjubSubgroupOrder
+  circuit babyJubjub babyJubjubBase8 babyJubjubBase8_hasOddOrderGt 253 254 babyJubjubSubgroupOrder
     (by decide) (by decide) (inferInstance : Fact (pBN254 > 2 ^ 253)).elim (by decide)
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
     (inferInstance : Fact (pBN254 < 2 ^ 254)).elim CompConstant.hp_sumBits_254
     (by decide) (by decide) Specs.PoseidonOptimized.params_t6
 
 /-- BLS12-381 Jubjub `EdDSAPoseidonVerifier`. -/
 def circuitBLS12_381 : GeneralFormalCircuit (F pBLS12_381) Inputs unit :=
-  circuit jubjub jubjubBase8 254 255 jubjubSubgroupOrder
+  circuit jubjub jubjubBase8 jubjubBase8_hasOddOrderGt 254 255 jubjubSubgroupOrder
     (by decide) (by decide) (inferInstance : Fact (pBLS12_381 > 2 ^ 254)).elim (by decide)
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
     (inferInstance : Fact (pBLS12_381 < 2 ^ 255)).elim CompConstant.hp_sumBits_255
     (by decide) (by decide) Specs.PoseidonOptimized.BLS12_381.params_t6
 
@@ -1213,29 +1203,30 @@ variable [Fact (p > 2)]
 abbrev Inputs := EdDSAFieldVerifier.Inputs
 
 def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits) :
     GeneralFormalCircuit (F p) Inputs unit :=
-  EdDSAFieldVerifier.circuit c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5MiMC false
+  EdDSAFieldVerifier.circuit c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5MiMC false
 
 /-- BN254 BabyJubjub `EdDSAMiMCVerifier` (`eddsamimc.circom`). -/
 def circuitBN254 : GeneralFormalCircuit (F pBN254) Inputs unit :=
-  circuit babyJubjub babyJubjubBase8 253 254 babyJubjubSubgroupOrder
+  circuit babyJubjub babyJubjubBase8 babyJubjubBase8_hasOddOrderGt 253 254 babyJubjubSubgroupOrder
     (by decide) (by decide) (inferInstance : Fact (pBN254 > 2 ^ 253)).elim (by decide)
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
     (inferInstance : Fact (pBN254 < 2 ^ 254)).elim CompConstant.hp_sumBits_254
     (by decide) (by decide)
 
 /-- BLS12-381 Jubjub `EdDSAMiMCVerifier`. -/
 def circuitBLS12_381 : GeneralFormalCircuit (F pBLS12_381) Inputs unit :=
-  circuit jubjub jubjubBase8 254 255 jubjubSubgroupOrder
+  circuit jubjub jubjubBase8 jubjubBase8_hasOddOrderGt 254 255 jubjubSubgroupOrder
     (by decide) (by decide) (inferInstance : Fact (pBLS12_381 > 2 ^ 254)).elim (by decide)
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
     (inferInstance : Fact (pBLS12_381 < 2 ^ 255)).elim CompConstant.hp_sumBits_255
     (by decide) (by decide)
 
@@ -1250,29 +1241,30 @@ variable [Fact (p > 2)]
 abbrev Inputs := EdDSAFieldVerifier.Inputs
 
 def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (nS nBits subgroupOrder : ℕ)
     (hnS_pos : 1 ≤ nS) (hnS_le : nS ≤ nBits) (hnS_lt_p : 2 ^ nS < p) (hnS_492 : nS ≤ 492)
-    (hnBits_pos : 0 < nBits) (hnBits_gt148 : ¬ nBits ≤ 148) (hnBits_296 : nBits ≤ 296)
+    (hnBits_ge2 : 2 ≤ nBits) (hnBits_296 : nBits ≤ 296)
     (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits) :
     GeneralFormalCircuit (F p) Inputs unit :=
-  EdDSAFieldVerifier.circuit c base8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
-    hnBits_pos hnBits_gt148 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5MiMCSponge false
+  EdDSAFieldVerifier.circuit c base8 hbase8 nS nBits subgroupOrder hnS_pos hnS_le hnS_lt_p hnS_492
+    hnBits_ge2 hnBits_296 hp_lt hp_sum hsub_pos hsub_lt hash5MiMCSponge false
 
 /-- BN254 BabyJubjub `EdDSAMiMCSpongeVerifier` (`eddsamimcsponge.circom`). -/
 def circuitBN254 : GeneralFormalCircuit (F pBN254) Inputs unit :=
-  circuit babyJubjub babyJubjubBase8 253 254 babyJubjubSubgroupOrder
+  circuit babyJubjub babyJubjubBase8 babyJubjubBase8_hasOddOrderGt 253 254 babyJubjubSubgroupOrder
     (by decide) (by decide) (inferInstance : Fact (pBN254 > 2 ^ 253)).elim (by decide)
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
     (inferInstance : Fact (pBN254 < 2 ^ 254)).elim CompConstant.hp_sumBits_254
     (by decide) (by decide)
 
 /-- BLS12-381 Jubjub `EdDSAMiMCSpongeVerifier`. -/
 def circuitBLS12_381 : GeneralFormalCircuit (F pBLS12_381) Inputs unit :=
-  circuit jubjub jubjubBase8 254 255 jubjubSubgroupOrder
+  circuit jubjub jubjubBase8 jubjubBase8_hasOddOrderGt 254 255 jubjubSubgroupOrder
     (by decide) (by decide) (inferInstance : Fact (pBLS12_381 > 2 ^ 254)).elim (by decide)
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
     (inferInstance : Fact (pBLS12_381 < 2 ^ 255)).elim CompConstant.hp_sumBits_255
     (by decide) (by decide)
 
@@ -1580,6 +1572,7 @@ instance (n : ℕ) : Inhabited (Var (Inputs n) (F p)) :=
     Vector.replicate 256 0, default, default⟩⟩
 
 def main (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (n nBits subgroupOrder : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments (512 + n)))
     (hnBits_pos : 0 < nBits) (hnBits_255 : nBits ≤ 255) (hp_lt : p < 2 ^ nBits)
@@ -1595,14 +1588,14 @@ def main (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     ⟨input.R8, input.A, input.msg⟩
   let a8Res ← EdDSAMul8.circuit c ptA
   a8Res.isZ === 0
-  let right ← EdDSAVerifyRight.circuit c base8 256 (by decide) (by decide)
+  let right ← EdDSAVerifyRight.circuit c base8 (hbase8.mono (by norm_num)) 256 (by decide) (by decide)
     ⟨hBits, a8Res.a8X, a8Res.a8Y, ptR8.1, ptR8.2⟩
-  let left ← EscalarMulFix.circuit c base8 256 (by decide) (by decide) input.S
+  let left ← EscalarMulFix.circuit c base8 hbase8 256 (by decide) (by decide) input.S
   left.1 === right.1
   left.2 === right.2
 
-/-- Public soundness assumptions on the bit-encoded signature `(msg, A, R8, S)` and base points. -/
-def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n nBits : ℕ)
+/-- Public soundness assumptions on the bit-encoded signature `(msg, A, R8, S)` and Pedersen bases. -/
+def Assumptions (c : CompleteCurveParams (F p)) (n nBits : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments (512 + n)))
     (input : Inputs.Value n (F p)) : Prop :=
   let msg : Vector (F p) n := input.msg
@@ -1614,11 +1607,9 @@ def Assumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n nBits : 
   (∀ i (_ : i < 256), IsBool R8[i]) ∧
   (∀ i (_ : i < 256), IsBool S[i]) ∧
   Pedersen.ValidBases c (512 + n) bases ∧
-  EscalarMulFix.ValidBase c 256 base8 ∧
-  EscalarMulAny.ValidBase c 256 base8 ∧
   (∀ P : F p × F p, c.onCurve P → A = pointToBits nBits P →
     let A8 := c.edSMul P 8
-    (A8.1 = 0 → A8.2 = 1) ∧ (A8.1 ≠ 0 → EscalarMulAny.ValidBase c 256 A8))
+    (A8.1 = 0 → A8.2 = 1) ∧ (A8.1 ≠ 0 → EscalarMulAny.ValidBase c A8))
 
 /-- Semantic EdDSA verification postcondition: `S < subgroupOrder`, `A` and `R8` decode to
 valid curve points with `[8] A ≠ edId`, and `[S] base8 = R8 + [h] ([8] A)` where `h` is the
@@ -1650,7 +1641,7 @@ def ProverAssumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p)
   let A : Vector (F p) 256 := input.A
   let R8 : Vector (F p) 256 := input.R8
   let val : Inputs.Value n (F p) := ⟨input.msg, input.A, input.R8, input.S, (), ()⟩
-  Assumptions c base8 n nBits bases val ∧
+  Assumptions c n nBits bases val ∧
   Spec c base8 n nBits subgroupOrder bases val ∧
   let yA := fieldFromBits (Vector.ofFn fun (i : Fin nBits) => A[i.val]'(by omega))
   let yR8 := fieldFromBits (Vector.ofFn fun (i : Fin nBits) => R8[i.val]'(by omega))
@@ -1658,13 +1649,14 @@ def ProverAssumptions (c : CompleteCurveParams (F p)) (base8 : F p × F p)
   c.onCurve (input.R8xHint, yR8) ∧ R8 = pointToBits nBits (input.R8xHint, yR8)
 
 instance elaborated (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (n nBits subgroupOrder : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments (512 + n)))
     (hnBits_pos : 0 < nBits) (hnBits_255 : nBits ≤ 255) (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits) :
     ElaboratedCircuit (F p) (Inputs n) unit
-      (main c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt) := by
+      (main c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt) := by
   elaborate_circuit
 
 private lemma pointToBits_isBool_aux {nBits : ℕ} (P : F p × F p) :
@@ -1681,14 +1673,15 @@ private lemma pointToBits_isBool_aux {nBits : ℕ} (P : F p × F p) :
       split_ifs <;> simp [IsBool]
 
 theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (n nBits subgroupOrder : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments (512 + n)))
     (hnBits_pos : 0 < nBits) (hnBits_255 : nBits ≤ 255) (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits) :
     GeneralFormalCircuit.WithHint.Soundness (F p) (Input := Inputs n) (Output := unit)
-      (main c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt)
-      (fun input _ => Assumptions c base8 n nBits bases input)
+      (main c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt)
+      (fun input _ => Assumptions c n nBits bases input)
       (fun input _ _ => Spec c base8 n nBits subgroupOrder bases input) := by
   circuit_proof_start [EdDSASBitsCheck.circuit, EdDSASBitsCheck.Assumptions, EdDSASBitsCheck.Spec,
     Bits2Point_Strict.circuitN, Bits2Point_Strict.Assumptions, Bits2Point_Strict.Spec,
@@ -1696,7 +1689,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     EdDSAMul8.circuit, EdDSAMul8.Assumptions, EdDSAMul8.Spec,
     EdDSAVerifyRight.circuit, EdDSAVerifyRight.Assumptions, EdDSAVerifyRight.Spec,
     EscalarMulFix.circuit, EscalarMulFix.Assumptions, EscalarMulFix.Spec]
-  obtain ⟨hM_b, hA_b, hR8_b, hS_b, hbases, hFix_b, hAny_b, hA8_prop⟩ := h_assumptions
+  obtain ⟨hM_b, hA_b, hR8_b, hS_b, hbases, hA8_prop⟩ := h_assumptions
   obtain ⟨hS_chk, hPtA, hPtR8, hChal, hMul8, hZ0, hRight, hLeft, hEqX, hEqY⟩ := h_holds
   have hS_sub : fromBits (input_S.map ZMod.val) < subgroupOrder := hS_chk hS_b
   obtain ⟨hA_c, hA_enc⟩ := hPtA hA_b
@@ -1715,21 +1708,22 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
         rw [hbi]; exact pointToBits_isBool_aux _ i hi,
       hA8_c,
       by rw [hA8_x, hA8_y]; exact hA8_zero,
-      by rw [hA8_x, hA8_y]; exact hA8_valid, hAny_b, hR8_c⟩
+      by rw [hA8_x, hA8_y]; exact hA8_valid, hR8_c⟩
     rw [hChal_eq, hA8_x, hA8_y] at hRight_eq
-    have hLeft_eq := hLeft ⟨hS_b, hFix_b⟩
+    have hLeft_eq := hLeft hS_b
     refine ⟨hS_sub, _, _, hA_c, hA_enc, hR8_c, hR8_enc, hA8_id, ?_⟩
     rw [← hLeft_eq, ← hRight_eq]
     exact Prod.ext hEqX hEqY
 
 theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (n nBits subgroupOrder : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments (512 + n)))
     (hnBits_pos : 0 < nBits) (hnBits_255 : nBits ≤ 255) (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits) :
     GeneralFormalCircuit.WithHint.Completeness (F p) (Input := Inputs n) (Output := unit)
-      (main c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt)
+      (main c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt)
       (fun input _ _ => ProverAssumptions c base8 n nBits subgroupOrder hnBits_255 bases input)
       (fun _ _ _ => True) := by
   circuit_proof_start [EdDSASBitsCheck.circuit, EdDSASBitsCheck.Assumptions, EdDSASBitsCheck.Spec,
@@ -1739,7 +1733,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     EdDSAMul8.circuit, EdDSAMul8.Assumptions, EdDSAMul8.Spec,
     EdDSAVerifyRight.circuit, EdDSAVerifyRight.Assumptions, EdDSAVerifyRight.Spec,
     EscalarMulFix.circuit, EscalarMulFix.Assumptions, EscalarMulFix.Spec]
-  obtain ⟨⟨hM_b, hA_b, hR8_b, hS_b, hbases, hFix_b, hAny_b, hA8_prop⟩,
+  obtain ⟨⟨hM_b, hA_b, hR8_b, hS_b, hbases, hA8_prop⟩,
     ⟨hS_sub, ptA, ptR8, hptA_c, hptA_enc, hptR8_c, hptR8_enc, hptA8_ne, hEq_spec⟩,
     hHintA_c, hHintA_enc, hHintR8_c, hHintR8_enc⟩ := h_assumptions
   obtain ⟨hPtA, hPtR8, hChal, hMul8, hRight, hLeft⟩ := h_env
@@ -1762,9 +1756,9 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       rw [hbi]; exact pointToBits_isBool_aux _ i hi,
     hA8_c,
     by rw [hA8_x, hA8_y]; exact hA8_zero,
-    by rw [hA8_x, hA8_y]; exact hA8_valid, hAny_b, hR8_c⟩
+    by rw [hA8_x, hA8_y]; exact hA8_valid, hR8_c⟩
   rw [hChal_eq, hA8_x, hA8_y, hR8_x, hR8_y] at hRight_eq
-  have hLeft_eq := hLeft ⟨hS_b, hFix_b⟩
+  have hLeft_eq := hLeft hS_b
   refine ⟨⟨hS_b, hS_sub⟩, ⟨hA_b, hHintA_c, hHintA_enc⟩, ⟨hR8_b, hHintR8_c, hHintR8_enc⟩,
     ⟨hR8_b, hA_b, hM_b, hbases⟩, hA_c, ?_,
     ⟨fun i hi => by
@@ -1772,28 +1766,29 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       rw [hbi]; exact pointToBits_isBool_aux _ i hi,
       hA8_c,
       by rw [hA8_x, hA8_y]; exact hA8_zero,
-      by rw [hA8_x, hA8_y]; exact hA8_valid, hAny_b, hR8_c⟩,
-    ⟨hS_b, hFix_b⟩, ?_, ?_⟩
+      by rw [hA8_x, hA8_y]; exact hA8_valid, hR8_c⟩,
+    hS_b, ?_, ?_⟩
   · rw [hA8_z]; simp [hptA8_ne]
   · exact congrArg Prod.fst (hLeft_eq.trans (hEq_spec.trans hRight_eq.symm))
   · exact congrArg Prod.snd (hLeft_eq.trans (hEq_spec.trans hRight_eq.symm))
 
 def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
+    (hbase8 : EscalarMulFix.ValidBase c base8)
     (n nBits subgroupOrder : ℕ)
     (bases : Vector (F p × F p) (pedersenNSegments (512 + n)))
     (hnBits_pos : 0 < nBits) (hnBits_255 : nBits ≤ 255) (hp_lt : p < 2 ^ nBits)
     (hp_sum : p > 2 ^ CompConstant.sumBits (CompConstant.numPairs nBits))
     (hsub_pos : 1 ≤ subgroupOrder) (hsub_lt : subgroupOrder - 1 < 2 ^ nBits) :
     GeneralFormalCircuit.WithHint (F p) (Inputs n) unit where
-  main := main c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt
-  elaborated := elaborated c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum
+  main := main c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum hsub_pos hsub_lt
+  elaborated := elaborated c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum
     hsub_pos hsub_lt
-  Assumptions input _ := Assumptions c base8 n nBits bases input
+  Assumptions input _ := Assumptions c n nBits bases input
   ProverAssumptions input _ _ := ProverAssumptions c base8 n nBits subgroupOrder hnBits_255 bases input
   Spec input _ _ := Spec c base8 n nBits subgroupOrder bases input
-  soundness := soundness c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum
+  soundness := soundness c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum
     hsub_pos hsub_lt
-  completeness := completeness c base8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum
+  completeness := completeness c base8 hbase8 n nBits subgroupOrder bases hnBits_pos hnBits_255 hp_lt hp_sum
     hsub_pos hsub_lt
   computableWitnesses := by
     have hlenFix : EscalarMulFix.totalLen 256 = 2706 := by decide
@@ -1829,7 +1824,7 @@ circomlib's 10 standard Pedersen generators). -/
 def circuitBN254 (n : ℕ) (hn : n ≤ 1488) :
     GeneralFormalCircuit.WithHint (F pBN254) (Inputs n) unit :=
   have hseg : pedersenNSegments (512 + n) ≤ 10 := by unfold pedersenNSegments; omega
-  circuit babyJubjub babyJubjubBase8 n 254 babyJubjubSubgroupOrder
+  circuit babyJubjub babyJubjubBase8 babyJubjubBase8_hasOddOrderGt n 254 babyJubjubSubgroupOrder
     (Vector.ofFn fun (i : Fin (pedersenNSegments (512 + n))) => Pedersen.basesBN254[i.val]'(by omega))
     (by decide) (by decide) (inferInstance : Fact (pBN254 < 2 ^ 254)).elim
     CompConstant.hp_sumBits_254 (by decide) (by decide)
@@ -1838,7 +1833,7 @@ def circuitBN254 (n : ℕ) (hn : n ≤ 1488) :
 def circuitBLS12_381 (n : ℕ)
     (bases : Vector (F pBLS12_381 × F pBLS12_381) (pedersenNSegments (512 + n))) :
     GeneralFormalCircuit.WithHint (F pBLS12_381) (Inputs n) unit :=
-  circuit jubjub jubjubBase8 n 255 jubjubSubgroupOrder bases
+  circuit jubjub jubjubBase8 jubjubBase8_hasOddOrderGt n 255 jubjubSubgroupOrder bases
     (by decide) (by decide) (inferInstance : Fact (pBLS12_381 < 2 ^ 255)).elim
     CompConstant.hp_sumBits_255 (by decide) (by decide)
 
