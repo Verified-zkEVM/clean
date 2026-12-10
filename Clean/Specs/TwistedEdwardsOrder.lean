@@ -39,6 +39,16 @@ lemma CurveParams.HasOrderGt.mono {c : CurveParams F} {P : F × F} {N M : ℕ}
     (h : c.HasOrderGt P N) (hMN : M ≤ N) : c.HasOrderGt P M :=
   fun k hk hle => h k hk (le_trans hle hMN)
 
+/-- If `[m * r] P` has order `> N`, then `[m] P` also has order `> N`. -/
+lemma CompleteCurveParams.hasOrderGt_edSMul_of_mul (c : CompleteCurveParams F)
+    {P : F × F} (hP : c.onCurve P) {m r N : ℕ}
+    (hord : c.HasOrderGt (c.edSMul P (m * r)) N) :
+    c.HasOrderGt (c.edSMul P m) N := by
+  intro k hk hle hzero
+  apply hord k hk hle
+  rw [← c.edSMul_mul hP (m * r) k, show m * r * k = (m * k) * r by ring,
+    c.edSMul_mul hP (m * k) r, c.edSMul_mul hP m k, hzero, c.edSMul_edId]
+
 /-- `HasOddOrderGt c P N` holds when `P` lies on `c` and its additive order in `TEPoint c` is odd
 and strictly greater than `N`. Because `gcd(2^k, ord(P)) = 1`, every 2-power multiple `[2^k] P`
 automatically has the same order `> N`. -/

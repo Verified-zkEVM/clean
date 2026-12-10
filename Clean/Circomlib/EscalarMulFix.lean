@@ -1633,12 +1633,15 @@ attribute [irreducible] sliceBits sliceBitsVal
 /-- Window index `k = nWindows - 1` for the final segment of `EscalarMulFix(n)` when `n > 246`. -/
 def lastSegK (n : ℕ) : ℕ := (n - 247) / 3
 
-/-- Order condition for `EscalarMulFix`: `base` lies on `c` and has odd additive order `> 2^249`,
-so every 2-power segment base `[2^(246*s)] base` automatically has order `> 2^249`.
-Holds for every generator of the BabyJubjub (`l > 2^250`) and Jubjub (`l > 2^251`)
-prime-order subgroups. -/
-abbrev ValidBase (c : CompleteCurveParams (F p)) (base : F p × F p) : Prop :=
-  c.HasOddOrderGt base (2 ^ 249)
+/-- Order condition for `EscalarMulFix`: `base` lies on `c`, and both `base` and `[2^246] base`
+have order `> 2^249`. Holds for every generator of the BabyJubjub (`l > 2^250`) and Jubjub
+(`l > 2^251`) prime-order subgroups. -/
+def ValidBase (c : CompleteCurveParams (F p)) (base : F p × F p) : Prop :=
+  c.onCurve base ∧ c.HasOrderGt base (2 ^ 249) ∧ c.HasOrderGt (c.edSMul base (2 ^ 246)) (2 ^ 249)
+
+lemma ValidBase.ofHasOddOrderGt {c : CompleteCurveParams (F p)} {base : F p × F p}
+    (h : c.HasOddOrderGt base (2 ^ 249)) : ValidBase c base :=
+  ⟨h.onCurve, h.hasOrderGt, (h.two_pow_mul 246).hasOrderGt⟩
 
 def Assumptions (n : ℕ) (e : Vector (F p) n) : Prop :=
   ∀ i (_ : i < n), IsBool e[i]
@@ -1683,7 +1686,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec]
   have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
   have hord : c.HasOrderGt base (2 ^ (3 * (k + 1) + 3)) :=
-    hbase.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
+    hbase.2.1.mono (Nat.pow_le_pow_right (by decide) (by omega))
   have he_eval : eval env (sliceBits n 0 (3 * (k + 1)) input_var) =
       sliceBitsVal n 0 (3 * (k + 1)) input := by
     rw [eval_sliceBits, h_input]
@@ -1692,7 +1695,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
     intro j hj
     rw [congrArg (fun v => v[j]'hj) he_eval]
     exact sliceBitsVal_isBool n 0 (3 * (k + 1)) input hbool j hj
-  have hseg := (h_holds ⟨he_bool, hbase.onCurve, hord⟩).1
+  have hseg := (h_holds ⟨he_bool, hbase.1, hord⟩).1
   rw [he_eval, fromBits_slice_pad n (3 * (k + 1)) (by omega)] at hseg
   have hidx1 : i₀ + (31 * k + 45) = i₀ + 2 + (25 + 28 * k) + 4 + 3 + 3 * (k + 1) + 2 + 2 + 4 := by
     omega
@@ -1708,7 +1711,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
   circuit_proof_start [SegmentMulFix.circuit, SegmentMulFix.Assumptions, SegmentMulFix.Spec]
   have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
   have hord : c.HasOrderGt base (2 ^ (3 * (k + 1) + 3)) :=
-    hbase.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
+    hbase.2.1.mono (Nat.pow_le_pow_right (by decide) (by omega))
   have he_bool : ∀ j (_ : j < 3 * (k + 1)),
       IsBool (eval env.toEnvironment (sliceBits n 0 (3 * (k + 1)) input_var))[j] := by
     intro j hj
@@ -1717,7 +1720,7 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
         (congrArg (sliceBitsVal n 0 (3 * (k + 1))) h_input))
     rw [hw]
     exact sliceBitsVal_isBool n 0 (3 * (k + 1)) input hbool j hj
-  exact ⟨he_bool, hbase.onCurve, hord⟩
+  exact ⟨he_bool, hbase.1, hord⟩
 
 theorem computableWitnesses (c : CompleteCurveParams (F p)) (base : F p × F p) (n k : ℕ) :
     FormalCircuitBase.ComputableWitnesses (main c base n k) := by
@@ -1769,12 +1772,11 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
     BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
   have hord0' : c.HasOrderGt base (2 ^ (3 * (k0 + 1) + 3)) := by
-    rw [hk0]; exact hbase.hasOrderGt
+    rw [hk0]; exact hbase.2.1
   have h8_eq : 8 ^ (k0 + 1) = 2 ^ (3 * (k0 + 1)) := by rw [pow_mul]; norm_num
   have hord1' : c.HasOrderGt (c.edSMul base (8 ^ (k0 + 1))) (2 ^ (3 * (lastSegK n + 1) + 3)) := by
     rw [h8_eq, hk0]
-    exact (hbase.two_pow_mul 246).hasOrderGt.mono
-      (Nat.pow_le_pow_right (by decide) (by unfold lastSegK; omega))
+    exact hbase.2.2.mono (Nat.pow_le_pow_right (by decide) (by unfold lastSegK; omega))
   obtain ⟨hseg0, hm2e, hseg1, hadd⟩ := h_holds
   have he0_eval : eval env (sliceBits n 0 (3 * (k0 + 1)) input_var) =
       sliceBitsVal n 0 (3 * (k0 + 1)) input := by
@@ -1792,8 +1794,8 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
     intro j hj
     rw [congrArg (fun v => v[j]'hj) he1_eval]
     exact sliceBitsVal_isBool n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) input hbool j hj
-  have hseg0' := hseg0 ⟨he0_bool, hbase.onCurve, hord0'⟩
-  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase.onCurve hord1'
+  have hseg0' := hseg0 ⟨he0_bool, hbase.1, hord0'⟩
+  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase.1 hord1'
   have hdX := congrArg Prod.fst hseg0'.2; dsimp only at hdX
   have hdY := congrArg Prod.snd hseg0'.2; dsimp only at hdY
   have hm2e' := hm2e (by rw [hdX, hdY]; exact ⟨hmv, hmu⟩)
@@ -1802,13 +1804,13 @@ theorem soundness (c : CompleteCurveParams (F p)) (base : F p × F p)
   have hb1X := congrArg Prod.fst hbase1; dsimp only at hb1X
   have hb1Y := congrArg Prod.snd hbase1; dsimp only at hb1Y
   have hseg1' := (hseg1 ⟨he1_bool,
-    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.onCurve _,
+    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.1 _,
     by rw [hb1X, hb1Y, Prod.mk.eta]; exact hord1'⟩).1
   rw [hb1X, hb1Y, Prod.mk.eta] at hseg1'
-  have hadd' := (hadd ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase.onCurve _,
-    by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase.onCurve _) _⟩).1
+  have hadd' := (hadd ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase.1 _,
+    by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase.1 _) _⟩).1
   rw [hseg0'.1, hseg1', he0_eval, he1_eval, h8_eq] at hadd'
-  have hcomb := edAdd_edSMul_edSMul c hbase.onCurve (2 ^ (3 * (k0 + 1)))
+  have hcomb := edAdd_edSMul_edSMul c hbase.1 (2 ^ (3 * (k0 + 1)))
     (fromBits ((sliceBitsVal n 0 (3 * (k0 + 1)) input).map ZMod.val))
     (fromBits ((sliceBitsVal n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) input).map ZMod.val))
   have hfb := fromBits_split n (3 * (k0 + 1)) (by omega) input (3 * (lastSegK n + 1))
@@ -1833,12 +1835,11 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
     BabyAdd.circuit, BabyAdd.Assumptions, BabyAdd.Spec]
   have hbool : ∀ i (_ : i < n), IsBool input[i] := h_assumptions
   have hord0' : c.HasOrderGt base (2 ^ (3 * (k0 + 1) + 3)) := by
-    rw [hk0]; exact hbase.hasOrderGt
+    rw [hk0]; exact hbase.2.1
   have h8_eq : 8 ^ (k0 + 1) = 2 ^ (3 * (k0 + 1)) := by rw [pow_mul]; norm_num
   have hord1' : c.HasOrderGt (c.edSMul base (8 ^ (k0 + 1))) (2 ^ (3 * (lastSegK n + 1) + 3)) := by
     rw [h8_eq, hk0]
-    exact (hbase.two_pow_mul 246).hasOrderGt.mono
-      (Nat.pow_le_pow_right (by decide) (by unfold lastSegK; omega))
+    exact hbase.2.2.mono (Nat.pow_le_pow_right (by decide) (by unfold lastSegK; omega))
   obtain ⟨hseg0, hm2e, hseg1, _⟩ := h_env
   have he0_bool : ∀ j (_ : j < 3 * (k0 + 1)),
       IsBool (eval env.toEnvironment (sliceBits n 0 (3 * (k0 + 1)) input_var))[j] := by
@@ -1856,8 +1857,8 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
         (congrArg (sliceBitsVal n (3 * (k0 + 1)) (3 * (lastSegK n + 1))) h_input))
     rw [hw]
     exact sliceBitsVal_isBool n (3 * (k0 + 1)) (3 * (lastSegK n + 1)) input hbool j hj
-  have hseg0' := hseg0 ⟨he0_bool, hbase.onCurve, hord0'⟩
-  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase.onCurve hord1'
+  have hseg0' := hseg0 ⟨he0_bool, hbase.1, hord0'⟩
+  obtain ⟨hmv, hmu, hm2e_id⟩ := bridge_math c hbase.1 hord1'
   have hdX := congrArg Prod.fst hseg0'.2; dsimp only at hdX
   have hdY := congrArg Prod.snd hseg0'.2; dsimp only at hdY
   have hm2e' := hm2e (by rw [hdX, hdY]; exact ⟨hmv, hmu⟩)
@@ -1866,16 +1867,16 @@ theorem completeness (c : CompleteCurveParams (F p)) (base : F p × F p)
   have hb1X := congrArg Prod.fst hbase1; dsimp only at hb1X
   have hb1Y := congrArg Prod.snd hbase1; dsimp only at hb1Y
   have hseg1' := (hseg1 ⟨he1_bool,
-    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.onCurve _,
+    by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.1 _,
     by rw [hb1X, hb1Y, Prod.mk.eta]; exact hord1'⟩).1
   rw [hb1X, hb1Y, Prod.mk.eta] at hseg1'
-  exact ⟨⟨he0_bool, hbase.onCurve, hord0'⟩,
+  exact ⟨⟨he0_bool, hbase.1, hord0'⟩,
     by rw [hdX, hdY]; exact ⟨hmv, hmu⟩,
     ⟨he1_bool,
-      by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.onCurve _,
+      by rw [hb1X, hb1Y, Prod.mk.eta]; exact c.edSMul_onCurve hbase.1 _,
       by rw [hb1X, hb1Y, Prod.mk.eta]; exact hord1'⟩,
-    ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase.onCurve _,
-     by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase.onCurve _) _⟩⟩
+    ⟨by rw [hseg0'.1]; exact c.edSMul_onCurve hbase.1 _,
+     by rw [hseg1']; exact c.edSMul_onCurve (c.edSMul_onCurve hbase.1 _) _⟩⟩
 
 theorem computableWitnesses (c : CompleteCurveParams (F p)) (base : F p × F p) (n k0 : ℕ) :
     FormalCircuitBase.ComputableWitnesses (main c base n k0) := by
@@ -2144,12 +2145,14 @@ def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
 
 /-- BN254 BabyJubjub public-key derivation (`BabyPbk()`, 253-bit scalar × `BASE8`). -/
 def circuitBN254 : GeneralFormalCircuit (F pBN254) field fieldPair :=
-  circuit babyJubjub babyJubjubBase8 babyJubjubBase8_hasOddOrderGt 253
+  circuit babyJubjub babyJubjubBase8
+    (EscalarMulFix.ValidBase.ofHasOddOrderGt babyJubjubBase8_hasOddOrderGt) 253
     (inferInstance : Fact (pBN254 > 2 ^ 253)).elim (by decide) (by decide)
 
 /-- BLS12-381 Jubjub public-key derivation (`BabyPbk()`, 254-bit scalar × `jubjubBase8`). -/
 def circuitBLS12_381 : GeneralFormalCircuit (F pBLS12_381) field fieldPair :=
-  circuit jubjub jubjubBase8 jubjubBase8_hasOddOrderGt 254
+  circuit jubjub jubjubBase8
+    (EscalarMulFix.ValidBase.ofHasOddOrderGt jubjubBase8_hasOddOrderGt) 254
     (inferInstance : Fact (pBLS12_381 > 2 ^ 254)).elim (by decide) (by decide)
 
 end BabyPbk

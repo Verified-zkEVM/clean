@@ -845,11 +845,15 @@ private lemma fromBits_split (n k : ℕ) (hk : k ≤ n) (e : Vector (F p) n)
 
 attribute [irreducible] sliceBits sliceBitsVal
 
-/-- Order condition for `EscalarMulAny`: `P` lies on `c` and has odd additive order `> 2^149`,
-so every 2-power segment base `[2^(148*s)] P` automatically has order `> 2^149`.
-Holds for every non-identity point in the BabyJubjub or Jubjub prime-order subgroup. -/
-abbrev ValidBase (c : CompleteCurveParams (F p)) (P : F p × F p) : Prop :=
-  c.HasOddOrderGt P (2 ^ 149)
+/-- Order condition for `EscalarMulAny`: `P` lies on `c`, and both `P` and `[2^148] P` have
+order `> 2^149`. Holds for every non-identity point in the BabyJubjub or Jubjub prime-order
+subgroup. -/
+def ValidBase (c : CompleteCurveParams (F p)) (P : F p × F p) : Prop :=
+  c.onCurve P ∧ c.HasOrderGt P (2 ^ 149) ∧ c.HasOrderGt (c.edSMul P (2 ^ 148)) (2 ^ 149)
+
+lemma ValidBase.ofHasOddOrderGt {c : CompleteCurveParams (F p)} {P : F p × F p}
+    (h : c.HasOddOrderGt P (2 ^ 149)) : ValidBase c P :=
+  ⟨h.onCurve, h.hasOrderGt, (h.two_pow_mul 148).hasOrderGt⟩
 
 def Assumptions (c : CompleteCurveParams (F p)) (n : ℕ)
     (input : Inputs n (F p)) : Prop :=
@@ -939,9 +943,9 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     split_ifs with hz
     · exact hbase8
     · exact hnz_valid hz
-  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.onCurve
+  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.1
   have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (n + 1)) :=
-    hP0_valid.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
+    hP0_valid.2.1.mono (Nat.pow_le_pow_right (by decide) (by omega))
   have hseg0' := hseg0 ⟨hbool, hP0_curve, hP0_ord⟩
   have hidx1 : i₀ + 4 + (2 + 9 * (n - 1) + 10) =
       i₀ + 2 + 1 + 1 + (2 + 9 * (n - 1) + 10) := by omega
@@ -985,8 +989,8 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     · exact hbase8
     · exact hnz_valid hz
   have hP0_ord : c.HasOrderGt (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ (n + 1)) :=
-    hP0_valid.hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))
-  exact ⟨hp0x, hp0y, ⟨hbool, hP0_valid.onCurve, hP0_ord⟩, houtx, houty⟩
+    hP0_valid.2.1.mono (Nat.pow_le_pow_right (by decide) (by omega))
+  exact ⟨hp0x, hp0y, ⟨hbool, hP0_valid.1, hP0_ord⟩, houtx, houty⟩
 
 theorem computableWitnesses (c : CompleteCurveParams (F p)) (base8 : F p × F p) (n : ℕ)
     (hn : 2 ≤ n) :
@@ -1051,7 +1055,7 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
     split_ifs with hz
     · exact hbase8
     · exact hnz_valid hz
-  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.onCurve
+  have hP0_curve : c.onCurve (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) := hP0_valid.1
   have hlast_le : lastSegLen n ≤ 148 := by
     unfold lastSegLen
     have hdiv : (n - 1) / 148 = 1 := by omega
@@ -1060,8 +1064,8 @@ theorem soundness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       c.HasOrderGt (c.edSMul (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ seg0Len))
         (2 ^ (lastSegLen n + 1)) := by
     rw [hk]
-    exact ⟨hP0_valid.hasOrderGt,
-      (hP0_valid.two_pow_mul 148).hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))⟩
+    exact ⟨hP0_valid.2.1,
+      hP0_valid.2.2.mono (Nat.pow_le_pow_right (by decide) (by omega))⟩
   have he0_eval : eval env (sliceBits n 0 seg0Len input_var_e) = sliceBitsVal n 0 seg0Len input_e := by
     rw [eval_sliceBits, h_input.1]
   have he1_eval : eval env (sliceBits n seg0Len (lastSegLen n) input_var_e) =
@@ -1169,8 +1173,8 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
       c.HasOrderGt (c.edSMul (env.get (i₀ + 2), env.get (i₀ + 2 + 1)) (2 ^ seg0Len))
         (2 ^ (lastSegLen n + 1)) := by
     rw [hk]
-    exact ⟨hP0_valid.hasOrderGt,
-      (hP0_valid.two_pow_mul 148).hasOrderGt.mono (Nat.pow_le_pow_right (by decide) (by omega))⟩
+    exact ⟨hP0_valid.2.1,
+      hP0_valid.2.2.mono (Nat.pow_le_pow_right (by decide) (by omega))⟩
   have he0_bool : ∀ j (_ : j < seg0Len),
       IsBool (eval env.toEnvironment (sliceBits n 0 seg0Len input_var_e))[j] := by
     intro j hj
@@ -1187,13 +1191,13 @@ theorem completeness (c : CompleteCurveParams (F p)) (base8 : F p × F p)
         (congrArg (sliceBitsVal n seg0Len (lastSegLen n)) h_input.1))
     rw [hw]
     exact sliceBitsVal_isBool n seg0Len (lastSegLen n) input_e hbool j hj
-  have hseg0' := hseg0_h ⟨he0_bool, hP0_valid.onCurve, hP0_ord.1⟩
+  have hseg0' := hseg0_h ⟨he0_bool, hP0_valid.1, hP0_ord.1⟩
   obtain ⟨hd0_nz, hd1_v, hd1_u, _, hm2e_c, hm2e_o⟩ :=
-    seg1_bridge c hP0_valid.onCurve hseg0 hP0_ord.1 hP0_ord.2
+    seg1_bridge c hP0_valid.1 hseg0 hP0_ord.1 hP0_ord.2
   have hdbl0X := congrArg Prod.fst hseg0'.2; dsimp only at hdbl0X
   have hdbl0Y := congrArg Prod.snd hseg0'.2; dsimp only at hdbl0Y
-  exact ⟨hp0x, hp0y, ⟨he0_bool, hP0_valid.onCurve, hP0_ord.1⟩,
-    ⟨he1_bool, by rw [hseg0'.1]; exact c.edSMul_onCurve hP0_valid.onCurve _,
+  exact ⟨hp0x, hp0y, ⟨he0_bool, hP0_valid.1, hP0_ord.1⟩,
+    ⟨he1_bool, by rw [hseg0'.1]; exact c.edSMul_onCurve hP0_valid.1 _,
       by rw [hdbl0Y]; exact hd0_nz,
       by rw [hdbl0X, hdbl0Y, Prod.mk.eta]; exact hd1_v,
       by rw [hdbl0X, hdbl0Y, Prod.mk.eta]; exact hd1_u,
@@ -1348,12 +1352,14 @@ def circuit (c : CompleteCurveParams (F p)) (base8 : F p × F p)
 /-- BN254 BabyJubjub variable-base scalar multiplication (`EscalarMulAny(n)`). -/
 def circuitBN254 (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
     FormalCircuit (F pBN254) (Inputs n) fieldPair :=
-  circuit babyJubjub babyJubjubBase8 (babyJubjubBase8_hasOddOrderGt.mono (by norm_num)) n hn hn296
+  circuit babyJubjub babyJubjubBase8
+    (ValidBase.ofHasOddOrderGt (babyJubjubBase8_hasOddOrderGt.mono (by norm_num))) n hn hn296
 
 /-- BLS12-381 Jubjub variable-base scalar multiplication (`EscalarMulAny(n)`). -/
 def circuitBLS12_381 (n : ℕ) (hn : 2 ≤ n) (hn296 : n ≤ 296) :
     FormalCircuit (F pBLS12_381) (Inputs n) fieldPair :=
-  circuit jubjub jubjubBase8 (jubjubBase8_hasOddOrderGt.mono (by norm_num)) n hn hn296
+  circuit jubjub jubjubBase8
+    (ValidBase.ofHasOddOrderGt (jubjubBase8_hasOddOrderGt.mono (by norm_num))) n hn hn296
 
 end EscalarMulAny
 
