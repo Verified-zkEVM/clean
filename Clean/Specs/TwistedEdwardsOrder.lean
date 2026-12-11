@@ -9,19 +9,9 @@ meta import Lean
 @[expose] public section
 
 /-!
-# Twisted Edwards Curve Order Theory & Montgomery Compatibility
-
-Built on `CompElliptic.CurveOrder` and the `AddCommGroup (TEPoint c)` structure from
-`Clean.Specs.TwistedEdwards`:
-
-1. **Fibre bound and prime-order witnesses** (mirroring `CompElliptic.CurveOrder` for
-   `ShortWeierstrass`): `#(TEPoint c) ≤ 2 · #F` (`card_le_two_mul_card`), prime-order
-   divisibility (`dvd_natCard_of_prime_witness`), and lower-bound witnesses
-   (`hasOrderGt_of_prime_witness`).
-2. **Signed integer scalar multiplication (`edZSMul`)**: derived directly from `z • P` on
-   `TEPoint c` (`AddCommGroup`).
-3. **Montgomery arithmetic compatibility**: non-degeneracy and homomorphism lemmas under
-   `HasOrderGt`, used by `EscalarMulAny`, `EscalarMulFix`, `BabyPbk`, and `Pedersen`.
+Order theory and Montgomery compatibility for Twisted Edwards curves (`TEPoint c`):
+curve-size bounds, prime-order witnesses (`HasOrderGt`), signed scalar multiplication
+(`edZSMul`), and non-degeneracy / homomorphism lemmas for Montgomery arithmetic.
 -/
 
 namespace Specs.TwistedEdwards

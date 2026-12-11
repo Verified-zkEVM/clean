@@ -14,24 +14,10 @@ import Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Point
 @[expose] public section
 
 /-!
-# Twisted Edwards & Montgomery Elliptic Curve Specifications
-
-Computable Twisted Edwards curve specifications built on `CompElliptic` in the same layered
-style as `CompElliptic.CurveForms.ShortWeierstrass`:
-
-1. **Raw computable kernel** on `F × F`: `CurveParams`, `CompleteCurveParams`, `onCurve`, `edId`,
-   `edNeg`, `edAdd`, `edDbl`, `edSMul`, and the birational equivalence with Montgomery curves
-   `B * v² = u³ + A * u² + u` (`A = 2(a + d)/(a - d)`, `B = 4/(a - d)`).
-2. **Transport foundation**: injective group-law embedding `CompleteCurveParams.toWeierstrass`
-   into Mathlib's `WeierstrassCurve.Affine.Point`.
-3. **Rich bundled group & coordinate system**: `TEPoint c` (the Twisted Edwards counterpart to
-   `CompElliptic.CurveForms.ShortWeierstrass.SWPoint`) with computable `AddCommGroup` powered by
-   `CompElliptic.binNsmul` (`O(log n)` scalar multiplication), `DecidableEq`, `Fintype`, and
-   `affineCoordinateSystem c : CompElliptic.CoordinateSystem (F × F)`.
-4. **Concrete complete curves**:
-   - **BN254 BabyJubjub** (`a = 168700`, `d = 168696`, matching `iden3/circomlib`)
-   - **BLS12-381 Jubjub** (`a = -1`, `d = -10240/10241`, Zcash Sapling / ZIP 216, reusing
-     `CompElliptic.Fields.Jubjub.JUBJUB_SCALAR_CARD` and `JUBJUB_SCALAR_is_prime`)
+Computable Twisted Edwards and Montgomery elliptic curve specifications built on
+`CompElliptic`: raw affine arithmetic and birational equivalence, injective embedding
+into Mathlib's `WeierstrassCurve`, the bundled `AddCommGroup` `TEPoint c`, and
+concrete complete curve instances for BN254 BabyJubjub and BLS12-381 Jubjub.
 -/
 
 namespace Specs.TwistedEdwards

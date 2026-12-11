@@ -8,20 +8,9 @@ meta import Clean.Specs.TwistedEdwards
 @[expose] public section
 
 /-!
-# EdDSA Signature Verification Specifications
-
-Pure mathematical specifications for `iden3/circomlib` EdDSA signature verifiers over Twisted
-Edwards curves (`eddsaposeidon.circom`, `eddsamimc.circom`, `eddsamimcsponge.circom`, and
-`eddsa.circom`):
-
-- `verifyEquation`: cofactor-cleared Twisted Edwards verification equation
-  `[8] A ≠ edId ∧ [s] base8 = R8 + [h] ([8] A)`.
-- `verifyFieldSpec`: semantic contract for field-hash EdDSA verifiers (`EdDSAPoseidonVerifier`,
-  `EdDSAMiMCVerifier`, `EdDSAMiMCSpongeVerifier`), parameterized by the 5-input field hash `H`
-  and `gateChecks` (`true` for Poseidon, `false` for MiMC/MiMCSponge).
-- `concatHashInput`: canonical `(512 + n)`-bit challenge input `R8 ++ A ++ msg`.
-- `verifyBitsSpec`: semantic contract for bit-encoded EdDSA verification (`EdDSAVerifier`),
-  parameterized by point bit-encoding `encodePt` and bit-vector-to-point hash `H`.
+Pure mathematical specifications for `iden3/circomlib` EdDSA signature verifiers
+over Twisted Edwards curves (`verifyEquation`, field-hash `verifyFieldSpec`, and
+bit-encoded `verifyBitsSpec`).
 -/
 
 namespace Specs.EdDSA

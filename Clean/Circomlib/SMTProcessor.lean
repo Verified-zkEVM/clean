@@ -3,16 +3,9 @@ module
 public import Clean.Circomlib.SMT
 
 /-!
-# Sparse Merkle Tree Processor (`smtprocessor*.circom`)
-
-Formal specification, circuits, soundness/completeness proofs, and structured witness IR
-(`computableWitnesses`) for the remaining `iden3/circomlib` SMT processor circuits:
-- `SMTProcessorSM` (`smtprocessorsm.circom`)
-- `SMTProcessorLevel` (`smtprocessorlevel.circom`)
-- `SMTProcessor` (`smtprocessor.circom`)
-
-Parameterized over arbitrary `SMTHashPair` (Poseidon for BN254 and BLS12-381, MiMC7 for any
-prime field `F p`) and tree depth `2 ≤ nLevels ≤ nBits`.
+Verified ports of `iden3/circomlib` Sparse Merkle Tree processor circuits
+(`SMTProcessorSM`, `SMTProcessorLevel`, `SMTProcessor`), parameterized by an
+arbitrary `SMTHashPair` and tree depth `2 ≤ nLevels ≤ nBits`.
 -/
 
 @[expose] public section

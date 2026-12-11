@@ -15,18 +15,8 @@ variable {p : ℕ} [Fact p.Prime] [Fact (p > 2^33)]
 namespace Gadgets.SHA256
 
 /-!
-# SHA-256 Message Schedule
-
-Expands a 16-word block into a 64-word message schedule.
-
-For i in 16..63:
-  w[i] = σ₁(w[i−2]) + w[i−7] + σ₀(w[i−15]) + w[i−16]  (mod 2^32)
-
-Per step, `scheduleStep` creates:
-  - lowerSigma1: 2 × xor32 = 2 × 32 = 64 witness variables
-  - lowerSigma0: 2 × xor32 = 64 witness variables
-  - 3 × add32    = 3 × 33  = 99 witness variables
-  Total: 64 + 64 + 99 = 227 variables per step.
+Bit-level R1CS SHA-256 message schedule gadget expanding a 16-word input block into
+64 words via `w[i] = σ₁(w[i-2]) + w[i-7] + σ₀(w[i-15]) + w[i-16] (mod 2^32)`.
 -/
 
 /-- One step of the message schedule: compute w[j] for j = i.val + 16. -/

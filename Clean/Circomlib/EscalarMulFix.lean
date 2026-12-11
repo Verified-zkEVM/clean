@@ -21,19 +21,9 @@ open Circuit
 variable {p : ℕ} [Fact p.Prime]
 
 /-!
-# Fixed-Base Scalar Multiplication & BabyJubjub Public Key
-
-Formally verified ports of `escalarmulfix.circom` and `BabyPbk` from `babyjub.circom`:
-- `WindowMulFix`: 3-bit Montgomery window selecting `[(1 + a)] P` and outputting `[8] P`
-- `SegmentMulFix`: fixed-base segment of `k + 1` 3-bit windows (`3 * (k + 1)` bits)
-- `EscalarMulFix`: multi-segment fixed-base scalar multiplication (`1 ≤ n ≤ 492`, supporting
-  BN254 253-bit, BLS12-381 254-bit, and EdDSA 256-bit scalars)
-- `BabyPbk`: derives public key `[sk] base8` from a private key scalar via `Num2Bits` +
-  `EscalarMulFix`
-
-Original source code:
-- https://github.com/iden3/circomlib/blob/master/circuits/escalarmulfix.circom
-- https://github.com/iden3/circomlib/blob/master/circuits/babyjub.circom
+Verified ports of `iden3/circomlib` fixed-base scalar multiplication
+(`WindowMulFix`, `SegmentMulFix`, `EscalarMulFix` from `escalarmulfix.circom`) and
+`BabyPbk` (`babyjub.circom`) over Twisted Edwards / Montgomery curves.
 -/
 
 /-! ## WindowMulFix (`escalarmulfix.circom`) -/
