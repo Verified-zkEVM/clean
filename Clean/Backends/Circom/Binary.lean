@@ -4,6 +4,7 @@ WASM binary emitter. Encodes the AST to binary WASM format using ByteArray.
 module
 
 public import Clean.Backends.Circom.Ast
+import Std.Data.HashMap
 
 public section
 
@@ -62,7 +63,11 @@ private def opI64Store    : UInt8 := 0x37
 private def opI32Const    : UInt8 := 0x41
 private def opI64Const    : UInt8 := 0x42
 private def opI32Eq       : UInt8 := 0x46
+private def opI32Ne       : UInt8 := 0x47
 private def opI32LtU      : UInt8 := 0x49
+private def opI32GtU      : UInt8 := 0x4B
+private def opI32LeU      : UInt8 := 0x4D
+private def opI32GeU      : UInt8 := 0x4F
 private def opI64Eq       : UInt8 := 0x51
 private def opI32Eqz      : UInt8 := 0x45
 private def opI64Eqz      : UInt8 := 0x50
@@ -75,7 +80,6 @@ private def opI64LeS      : UInt8 := 0x57
 private def opI64LeU      : UInt8 := 0x58
 private def opI64GeS      : UInt8 := 0x59
 private def opI64GeU      : UInt8 := 0x5A
-private def opI32Ne       : UInt8 := 0x47
 private def opI32WrapI64  : UInt8 := 0xA7
 private def opI64ExtI32U  : UInt8 := 0xAD
 private def opDrop        : UInt8 := 0x1A
@@ -149,15 +153,21 @@ def binopOffset : BinOp → ℕ
   | .shl => 10 | .shr_s => 11 | .shr_u => 12
   | .rotl => 13 | .rotr => 14
 
-/-- Label stack entry: (label name, nesting depth from current position). -/
-abbrev LabelStack := List (String × ℕ)
+/-- Stack of enclosing block/loop/if labels (innermost first). -/
+abbrev LabelStack := List String
 
 /-- Look up a label in the stack and return its relative depth (0-indexed from innermost).
     Unknown labels are an error (never silently branch to depth 0). -/
 def resolveLabel (stack : LabelStack) (label : String) : Except String ℕ :=
-  match stack.findIdx? fun (l, _) => l = label with
+  match stack.findIdx? (· = label) with
   | some idx => pure idx
   | none => .error s!"encodeInstr: unknown label '${label}'"
+
+/-- Encode an `i32.const` instruction, converting unsigned values in `[2^31, 2^32)`
+    to their signed 32-bit two's-complement representation for SLEB128. -/
+def putI32Const (arr : ByteArray) (n : ℕ) : ByteArray :=
+  putSLEB128 (arr.push opI32Const)
+    (if n < i32ConstSignBase then (n : ℤ) else ((n : ℤ) - (i32ConstModulus : ℤ)))
 
 /-- Encode a block type (empty or single value). -/
 def encodeBlockType (arr : ByteArray) : Option ValType → ByteArray
@@ -175,7 +185,7 @@ mutual
     silently-wrong WASM. -/
 partial def encodeInstr (arr : ByteArray) (resolveCall : String → Except String ℕ) (labels : LabelStack) :
     Instr → Except String ByteArray
-  | .const .i32 n => pure (putSLEB128 (arr.push opI32Const) (if n < i32ConstSignBase then (n : ℤ) else ((n : ℤ) - (i32ConstModulus : ℤ))))
+  | .const .i32 n => pure (putI32Const arr n)
   | .const .i64 n => pure (putSLEB128 (arr.push opI64Const) (if n < i64ConstSignBase then (n : ℤ) else ((n : ℤ) - (i64ConstModulus : ℤ))))
   | .binop .i32 op => pure (arr.push (UInt8.ofNat (opI32BinopBase.toNat + binopOffset op)))
   | .binop .i64 op => pure (arr.push (UInt8.ofNat (opI64BinopBase.toNat + binopOffset op)))
@@ -183,8 +193,12 @@ partial def encodeInstr (arr : ByteArray) (resolveCall : String → Except Strin
   | .unop .i64 .extend_i32_u => pure (arr.push opI64ExtI32U)
   | .unop t op => .error s!"encodeInstr: unsupported unop {repr op} on {repr t}"
   | .relop .i32 .eq => pure (arr.push opI32Eq)
-  | .relop .i64 .eq => pure (arr.push opI64Eq)
+  | .relop .i32 .ne => pure (arr.push opI32Ne)
   | .relop .i32 .lt_u => pure (arr.push opI32LtU)
+  | .relop .i32 .gt_u => pure (arr.push opI32GtU)
+  | .relop .i32 .le_u => pure (arr.push opI32LeU)
+  | .relop .i32 .ge_u => pure (arr.push opI32GeU)
+  | .relop .i64 .eq => pure (arr.push opI64Eq)
   | .relop .i64 .lt_u => pure (arr.push opI64LtU)
   | .relop .i32 .eqz => pure (arr.push opI32Eqz)
   | .relop .i64 .eqz => pure (arr.push opI64Eqz)
@@ -193,7 +207,6 @@ partial def encodeInstr (arr : ByteArray) (resolveCall : String → Except Strin
   | .relop .i64 .le_u => pure (arr.push opI64LeU)
   | .relop .i64 .ge_u => pure (arr.push opI64GeU)
   | .relop .i64 .gt_u => pure (arr.push opI64GtU)
-  | .relop .i32 .ne => pure (arr.push opI32Ne)
   | .relop t op => .error s!"encodeInstr: unsupported relop {repr op} on {repr t}"
   | .localGet idx => pure (putULEB128 (arr.push opLocalGet) idx)
   | .localSet idx => pure (putULEB128 (arr.push opLocalSet) idx)
@@ -212,7 +225,7 @@ partial def encodeInstr (arr : ByteArray) (resolveCall : String → Except Strin
   | .ifElse label result thenBody elseBody => do
     let arr := arr.push opIf
     let arr := encodeBlockType arr result
-    let innerLabels := (label, 0) :: labels
+    let innerLabels := label :: labels
     let arr ← thenBody.foldlM (fun a i => encodeInstr a resolveCall innerLabels i) arr
     if elseBody.isEmpty then pure (arr.push opEnd)
     else do
@@ -233,7 +246,7 @@ partial def encodeBlock (arr : ByteArray) (resolveCall : String → Except Strin
     (opcode : UInt8) (label : String) (result : Option ValType) (body : List Instr) : Except String ByteArray := do
   let arr := arr.push opcode
   let arr := encodeBlockType arr result
-  let innerLabels := (label, 0) :: labels.map fun (l, d) => (l, d + 1)
+  let innerLabels := label :: labels
   let arr ← body.foldlM (fun a i => encodeInstr a resolveCall innerLabels i) arr
   pure (arr.push opEnd)
 end
@@ -250,12 +263,27 @@ def encodeString (arr : ByteArray) (s : String) : ByteArray :=
   let arr := putULEB128 arr utf8.size
   utf8.foldl (fun a b => a.push b) arr
 
+/-- Run-length encode a list of local types as `(count, ValType)` groups. -/
+private def rleLocals (locals : List ValType) : List (ℕ × ValType) :=
+  let rec go (acc : List (ℕ × ValType)) : List ValType → List (ℕ × ValType)
+    | [] => acc.reverse
+    | t :: ts =>
+      match acc with
+      | (n, t') :: rest =>
+        if t == t' then go ((n + 1, t') :: rest) ts
+        else go ((1, t) :: acc) ts
+      | [] => go [(1, t)] ts
+  go [] locals
+
 /-- Encode a WASM module to binary. Unknown function names are errors, so a
     broken call cannot silently target function 0. -/
 def Module.toBinary (m : Module) : Except String ByteArray := do
   let funcs := m.funcs
+  let funcIndexMap : Std.HashMap String ℕ :=
+    (funcs.zipIdx).foldl (fun mp (f, idx) =>
+      if mp.contains f.name then mp else mp.insert f.name idx) {}
   let nameToIdx (name : String) : Except String ℕ :=
-    match funcs.findIdx? (fun f => f.name == name) with
+    match funcIndexMap.get? name with
     | some idx => pure idx
     | none => .error s!"toBinary: unknown function '{name}'"
 
@@ -305,10 +333,10 @@ def Module.toBinary (m : Module) : Except String ByteArray := do
   -- Code section
   let codeCount := funcs.length
   let codeSec ← funcs.foldlM (fun (arr : ByteArray) f => do
-    let locals := f.locals.map Prod.snd
-    let localSec := putULEB128 ByteArray.empty locals.length
-    let localSec := locals.foldl (fun a t =>
-      (putULEB128 a 1).push (vtOpc t)
+    let groups := rleLocals (f.locals.map Prod.snd)
+    let localSec := putULEB128 ByteArray.empty groups.length
+    let localSec := groups.foldl (fun a (count, t) =>
+      (putULEB128 a count).push (vtOpc t)
     ) localSec
     let bodyArr ← f.body.foldlM (fun a i => encodeInstr a nameToIdx [] i) localSec
     let funcBytes := bodyArr.push opEnd
@@ -330,7 +358,7 @@ def Module.toBinary (m : Module) : Except String ByteArray := do
   let dataSec := m.dataSegments.foldl (fun arr seg =>
     let (offset, bytes) := seg
     let arr := putULEB128 arr 0  -- memidx 0 (the single memory)
-    let arr := arr.push opI32Const |> fun a => putSLEB128 a (offset : ℤ)
+    let arr := putI32Const arr offset
     let arr := arr.push opEnd
     let arr := putULEB128 arr bytes.length
     bytes.foldl (fun a b => a.push (UInt8.ofNat b)) arr

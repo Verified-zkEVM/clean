@@ -2,6 +2,7 @@ module
 
 public import Clean.Backends.Circom.Compile
 public import Clean.Backends.Circom.R1CS
+public import Clean.Backends.Circom.TopLevel
 public import Clean.Circuit.Basic
 public import Clean.Circuit.Provable
 public import Clean.Gadgets.Equality
@@ -14,6 +15,7 @@ public import Clean.Specs.PoseidonOptimized
 
 public meta import Clean.Backends.Circom.Compile
 public meta import Clean.Backends.Circom.R1CS
+public meta import Clean.Backends.Circom.TopLevel
 public meta import Clean.Circuit.Basic
 public meta import Clean.Circuit.Provable
 public meta import Clean.Gadgets.Equality
@@ -109,30 +111,39 @@ def r1csBin : Except String ByteArray := compileR1CSBin p1009 2 ["a", "b"] [2] o
 end Examples.WasmDemo
 
 /-!
-# The real user flow: a packaged `FormalCircuit`
+# The real user flow: defining a `TopLevelCircuit`
 
-`mulAdd` above was deliberately small. A production circuit — like the
-generic Poseidon hash gadget in `Clean.Circomlib.Poseidon` — is packaged as
-a `FormalCircuit` with proofs. Compiling it is still just glue:
+`mulAdd` above used the low-level unchecked `compileModule` / `compileR1CSBin`
+escape hatch directly. For a deployable verified circuit, define a
+`TopLevelCircuit` in `Clean.Backends.Circom.TopLevel` with an explicit
+`(PubInput, PrvInput)` boundary:
 
-1. Get its operations from `Circomlib.Poseidon.circuit params_t2`, passing
-   `#v[varFromOffset field 0]`, and elaborate them at offset 1.
-   The circuit's `main` takes a length-one vector (1 public input); no
-   hand-written witness IR anywhere.
-2. Compile: `compileModule BN254_PRIME 1 ["in"] [401] ops 4` — one call
-   produces the whole witness-generation module (Montgomery multi-word
-   arithmetic, all ABI functions, ~200 KB of WASM), with strict input-name
-   checking and the output witness (circuit variable 401, signal 402 in the default layout) moved to signal 1
-   (outputs-first layout).
-3. Run snarkjs — exactly as with `circom`'s output:
+- `PublicAssumptions` states verifier-checked preconditions on `PubInput` only.
+- `ProverAssumptions` states honest-prover preconditions (completeness only; may
+  constrain `PrvInput`).
+- `soundness` proves `Spec` assuming ONLY `PublicAssumptions` (never `PrvInput`).
+
+Compilation uses dot notation (`top.compile`, `top.toWasm`, `top.toR1CS`,
+`top.toR1CSBin`, `top.toR1CSJson`), automatically deriving the prime, limb count
+(`defaultNumWords p`), input count, `nPrvInputs = size PrvInput`, and output
+variable indices from the Lean types and `ElaboratedCircuit`:
+
+1. Define `poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field`
+   (1 public input + 1 private input) and call
+   `poseidon2Private.compile { inputNames := ["pub", "priv"] }`.
+   Or wrap an existing all-public gadget with `TopLevelCircuit.ofPublic`.
+   One call produces the binary `.wasm` witness module, binary `.r1cs`, and
+   extracted `CompiledConstraints` (with lazy `.toR1CSJson` if JSON is also
+   wanted), with strict input-name checking and outputs-first signal layout.
+2. Run snarkjs — exactly as with `circom`'s output:
    `snarkjs wtns calculate /tmp/poseidon_demo.wasm input.json witness.wtns`,
    with `input.json` = `{"in": "0"}`.
 
-The `#eval!` below writes the module and prints the Lean ground truth
+The `#eval!` below writes the artifacts and prints the Lean ground truth
 (`Specs.PoseidonOptimized.poseidon params_t2 #v[0]`) so the snarkjs witness can be checked
-against it. Because the output is declared via `outputVarIdx`, the Poseidon
-output is signal 1, and the groth16 `public.json` correctly contains
-`[output, input]`.
+against it. Because outputs are extracted automatically, the Poseidon output is signal 1,
+and the groth16 `public.json` contains `[output, ...publicInputs]` (excluding any
+private inputs).
 
 With the binary `.r1cs` the circuit can run through the full proving flow:
 
@@ -150,30 +161,44 @@ snarkjs groth16 verify vkey.json public.json proof.json
 
 namespace Examples.WasmDemo.Poseidon
 
-/-- Operations of the generic Poseidon gadget at state width 2 (BN254, 1 public input). -/
-def poseidonOps : List (Operation Specs.Poseidon.F) :=
-  ((Circomlib.Poseidon.circuit Specs.PoseidonOptimized.params_t2).main
-    #v[varFromOffset field 0]).operations 1
+/-- Idiomatic `TopLevelCircuit` definition: BN254 Poseidon2 with 1 public input
+    and 1 private input (`nPubInputs = 1`, `nPrvInputs = 1`).
+    `public.json` includes `[hash, pub]` and hides `priv`. -/
+def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
+  main := fun (pub, prv) =>
+    Circomlib.Poseidon.Poseidon2.circuit #v[pub, prv]
+  Spec := fun pub prv out =>
+    out = Specs.PoseidonOptimized.poseidon Specs.PoseidonOptimized.params_t3 #v[pub, prv]
+  soundness := by
+    circuit_proof_start [Circomlib.Poseidon.Poseidon2.circuit, Circomlib.Poseidon.circuit,
+      Circomlib.Poseidon.Spec]
+    subst h_input
+    exact h_holds
+  completeness := by
+    circuit_proof_start [Circomlib.Poseidon.Poseidon2.circuit, Circomlib.Poseidon.circuit]
 
-/-- Compile the whole gadget: 4 limbs of Montgomery arithmetic, all ABI
-    functions; input name `"in"`, output witness at variable 401. -/
-def poseidonWasm : Except String ByteArray := compileModule Specs.Poseidon.BN254_PRIME 1 ["in"] [401] poseidonOps 4
+/-- Compile `poseidon2Private` via dot notation: automatically derives
+    `BN254_PRIME`, `numWords = 4`, `nPubInputs = 1`, `nPrvInputs = 1`, and the
+    output variable index. -/
+def poseidon2PrivateCompiled : Except String (CompiledCircuit Specs.Poseidon.F) :=
+  poseidon2Private.compile { inputNames := ["pub", "priv"] }
 
-/-- The gadget's constraints as a binary `.r1cs` (for `groth16 setup`). -/
-def poseidonR1CSBin : Except String ByteArray := compileR1CSBin Specs.Poseidon.BN254_PRIME 1 ["in"] [401] poseidonOps 4
+/-- Convenience wrapper for an existing all-public gadget (`TopLevelCircuit.ofPublic`):
+    automatically derives `BN254_PRIME`, `numWords = 4`, `numInputs = 1`, and
+    `outputVarIdx = [401]`. -/
+def poseidonCompiled : Except String (CompiledCircuit Specs.Poseidon.F) :=
+  (TopLevelCircuit.ofPublic (Circomlib.Poseidon.circuit Specs.PoseidonOptimized.params_t2)).compile
+    { inputNames := ["in"] }
 
 #eval! do
-  let binary ← match poseidonWasm with
-    | .ok b => pure b
-    | .error e => throw <| IO.userError s!"compileModule: {e}"
-  IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_demo.wasm") binary
-  let r1cs ← match poseidonR1CSBin with
-    | .ok b => pure b
-    | .error e => throw <| IO.userError s!"compileR1CSBin: {e}"
-  IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_demo.r1cs") r1cs
+  let compiled ← match poseidonCompiled with
+    | .ok c => pure c
+    | .error e => throw <| IO.userError s!"TopLevelCircuit.compile: {e}"
+  IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_demo.wasm") compiled.wasm
+  IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_demo.r1cs") compiled.r1csBin
   let expected := Specs.PoseidonOptimized.poseidon Specs.PoseidonOptimized.params_t2
     #v[(0 : Specs.Poseidon.F)]
-  IO.println s!"wrote /tmp/poseidon_demo.wasm ({binary.size} bytes) and /tmp/poseidon_demo.r1cs ({r1cs.size} bytes)"
+  IO.println s!"wrote /tmp/poseidon_demo.wasm ({compiled.wasm.size} bytes) and /tmp/poseidon_demo.r1cs ({compiled.r1csBin.size} bytes)"
   IO.println s!"Lean ground truth: poseidon1(0) = {ZMod.val expected}"
 
 end Examples.WasmDemo.Poseidon
@@ -195,28 +220,27 @@ with `input.json` = `{"in0": "1", "in1": "2"}`.
 
 namespace Examples.WasmDemo.PoseidonBLS12_381
 
-/-- Operations of the verified 2-input BLS12-381 Poseidon gadget (`t = 3`, 2 public inputs). -/
-def poseidonOps : List (Operation (F pBLS12_381)) :=
-  (Circomlib.Poseidon.BLS12_381.Poseidon2.circuit.main
-    #v[varFromOffset field 0, varFromOffset field 1]).operations 2
+/-- All-public top-level BLS12-381 Poseidon2 circuit (`t = 3`, 2 public inputs). -/
+def poseidonTop : TopLevelCircuit (F pBLS12_381) (fields 2) unit field :=
+  TopLevelCircuit.ofPublic Circomlib.Poseidon.BLS12_381.Poseidon2.circuit
 
 /-- Compile to binary WASM (4 limbs of Montgomery arithmetic for the 255-bit BLS12-381 prime;
-    input names `["in0", "in1"]`, output witness at circuit variable 490). -/
+    input names `["in0", "in1"]`, output witness automatically resolved to variable 490). -/
 def poseidonWasm : Except String ByteArray :=
-  compileModule pBLS12_381 2 ["in0", "in1"] [490] poseidonOps 4
+  poseidonTop.toWasm { inputNames := ["in0", "in1"] }
 
 /-- The gadget's constraints as a binary `.r1cs` targeting BLS12-381. -/
 def poseidonR1CSBin : Except String ByteArray :=
-  compileR1CSBin pBLS12_381 2 ["in0", "in1"] [490] poseidonOps 4
+  poseidonTop.toR1CSBin { inputNames := ["in0", "in1"] }
 
 #eval! do
   let binary ← match poseidonWasm with
     | .ok b => pure b
-    | .error e => throw <| IO.userError s!"compileModule: {e}"
+    | .error e => throw <| IO.userError s!"TopLevelCircuit.toWasm: {e}"
   IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_bls12_381_demo.wasm") binary
   let r1cs ← match poseidonR1CSBin with
     | .ok b => pure b
-    | .error e => throw <| IO.userError s!"compileR1CSBin: {e}"
+    | .error e => throw <| IO.userError s!"TopLevelCircuit.toR1CSBin: {e}"
   IO.FS.writeBinFile (System.FilePath.mk "/tmp/poseidon_bls12_381_demo.r1cs") r1cs
   let expected := Specs.PoseidonOptimized.poseidon Specs.PoseidonOptimized.BLS12_381.params_t3
     #v[(1 : F pBLS12_381), 2]
