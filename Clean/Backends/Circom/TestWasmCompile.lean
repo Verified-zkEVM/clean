@@ -507,12 +507,23 @@ def compileAndWitness (fieldPrime numInputs : ℕ) [Fact fieldPrime.Prime]
   let r1cs ← match compileR1CS p1009 3 [] [] ops 1 with
     | .ok s => pure s
     | .error e => throw <| IO.userError e
-  -- 1 const + 3 inputs + 1 intermediate for a·b.
-  if !hasSubstr r1cs "\"nVars\": 5" then throw <| IO.userError "FAIL: C1: expected nVars=5"
-  if !hasSubstr r1cs "\"nConstraints\": 2" then throw <| IO.userError "FAIL: C1: expected 2 constraints"
+  -- 1 const + 3 inputs; symbolic product absorption keeps `a·b === z` to 1 row and 0 intermediates.
+  if !hasSubstr r1cs "\"nVars\": 4" then throw <| IO.userError s!"FAIL: C1: expected nVars=4, got:\n{r1cs}"
+  if !hasSubstr r1cs "\"nConstraints\": 1" then throw <| IO.userError s!"FAIL: C1: expected 1 constraint, got:\n{r1cs}"
   let wit ← compileAndWitness p1009 3 [] [] ops 1 "{\"in\": [\"3\", \"4\", \"12\"]}"
-  if wit.length ≠ 5 then throw <| IO.userError s!"FAIL: C1: witness length {wit.length} ≠ nVars 5"
-  IO.println "OK: C1 a*b === z keeps R1CS numbering in sync"
+  if wit.length ≠ 4 then throw <| IO.userError s!"FAIL: C1: witness length {wit.length} ≠ nVars 4"
+  -- Multi-product assert `a·b + c·d === z` allocates 1 intermediate wire and stays in sync.
+  let ops2 : List (Operation (F p1009)) :=
+    [.assert (.add (.add (.mul (.var ⟨0⟩) (.var ⟨1⟩)) (.mul (.var ⟨2⟩) (.var ⟨3⟩)))
+                   (.mul (.const (-1)) (.var ⟨4⟩)))]
+  let r1cs2 ← match compileR1CS p1009 5 [] [] ops2 1 with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e
+  if !hasSubstr r1cs2 "\"nVars\": 7" then throw <| IO.userError s!"FAIL: C1b: expected nVars=7, got:\n{r1cs2}"
+  if !hasSubstr r1cs2 "\"nConstraints\": 2" then throw <| IO.userError s!"FAIL: C1b: expected 2 constraints, got:\n{r1cs2}"
+  let wit2 ← compileAndWitness p1009 5 [] [] ops2 1 "{\"in\": [\"3\", \"4\", \"5\", \"6\", \"42\"]}"
+  if wit2.length ≠ 7 then throw <| IO.userError s!"FAIL: C1b: witness length {wit2.length} ≠ nVars 7"
+  IO.println "OK: C1 single- & multi-product asserts keep R1CS numbering in sync"
 
 /-! ### H1: let-step locals sized by the TOTAL step count (not the max) -/
 
@@ -1029,8 +1040,8 @@ instance : Fact (p1009 > 2) := ⟨by unfold p1009; decide⟩
     let wit ← witnessFor wasmPath "{\"pub\": \"3\", \"priv\": \"4\"}" (some wtnsPath)
     let wchk ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csPath, wtnsPath] }
     if wchk.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv wtns check: {wchk.stderr}"
-    -- Layout: [1, out=17, pub=3, priv=4, intermediate=12]
-    if wit ≠ [1, 17, 3, 4, 12] then throw <| IO.userError s!"FAIL prv tail witness: {wit}"
+    -- Layout: [1, out=17, pub=3, priv=4] (product `a * b` is absorbed with no intermediate)
+    if wit ≠ [1, 17, 3, 4] then throw <| IO.userError s!"FAIL prv tail witness: {wit}"
     -- 2. Reordered private input: var 0 is private, var 1 is public (both strict & lenient).
     let r1csReord ← match compileR1CSBin p 2 [] [2] ops 4 (privateInputIdx := [0]) with
       | .ok b => pure b | .error e => throw <| IO.userError s!"FAIL prv reord r1csBin: {e}"
@@ -1049,9 +1060,9 @@ instance : Fact (p1009 > 2) := ⟨by unfold p1009; decide⟩
     if v2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv reord lenient validate: {v2.stderr}"
     -- var 0 = 4 (private -> signal 3), var 1 = 3 (public -> signal 2), out = 17 (signal 1)
     let witLen ← witnessFor wasmLenPath "{\"in\": [\"4\", \"3\"]}"
-    if witLen ≠ [1, 17, 3, 4, 12] then throw <| IO.userError s!"FAIL prv reord lenient witness: {witLen}"
+    if witLen ≠ [1, 17, 3, 4] then throw <| IO.userError s!"FAIL prv reord lenient witness: {witLen}"
     let witStr ← witnessFor wasmStrPath "{\"priv\": \"4\", \"pub\": \"3\"}" (some wtnsReordPath)
-    if witStr ≠ [1, 17, 3, 4, 12] then throw <| IO.userError s!"FAIL prv reord strict witness: {witStr}"
+    if witStr ≠ [1, 17, 3, 4] then throw <| IO.userError s!"FAIL prv reord strict witness: {witStr}"
     let wchk2 ← IO.Process.output { cmd := "snarkjs", args := #["wtns", "check", r1csReordPath, wtnsReordPath] }
     if wchk2.exitCode ≠ 0 then throw <| IO.userError s!"FAIL prv reord wtns check: {wchk2.stderr}"
     IO.println "OK: private inputs (tail & reordered, strict & lenient) pass r1cs info + wtns check"
@@ -1498,8 +1509,8 @@ def quadOutputFormal (p : ℕ) [Fact p.Prime] : FormalCircuit (F p) field (field
     if !hasSubstr infoFa.stdout "# of Outputs: 0" || !hasSubstr infoFa.stdout "# of Public Inputs: 2" || !hasSubstr infoFa.stdout "# of Private Inputs: 1" then
       throw <| IO.userError s!"FAIL typed FormalAssertion info mismatch: {infoFa.stdout}"
     let witFa ← witnessFor faWasm "{\"a\": \"3\", \"c\": \"21\", \"b\": \"7\"}"
-    -- Layout: [1, a=3, c=21, b=7, intermediate=21]
-    if witFa ≠ [1, 3, 21, 7, 21] then
+    -- Layout: [1, a=3, c=21, b=7] (product `a * b` is absorbed with no intermediate)
+    if witFa ≠ [1, 3, 21, 7] then
       throw <| IO.userError s!"FAIL typed FormalAssertion witness: {witFa}"
     -- Non-witness-var outputs: returns #v[x, x + 1, w, w]
     let nvo ← match (TopLevelCircuit.ofPublic (nonVarOutputFormal p1009)).compile { inputNames := ["x"] } with

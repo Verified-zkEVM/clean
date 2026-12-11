@@ -59,12 +59,12 @@ compiled end-to-end to the snarkjs toolchain:
    {"a": "3", "b": "4"}
    ```
 
-   For `a = 3, b = 4` the witness is `[1, 17, 3, 4, 12]`: signal 0 is the
-   constant signal, signal 1 is the output `w = 3·4 + 5 = 17` (outputs-first
-   layout), then the two inputs, then an intermediate (signal 4 = `a·b` = 12)
-   induced by the `===` assert: the compiler witnesses the product as its own
-   signal so the constraints stay quadratic — `a·b = v4` and `w = v4 + 5`
-   (visible in the R1CS JSON).
+   For `a = 3, b = 4` the witness is `[1, 17, 3, 4]`: signal 0 is the constant
+   signal, signal 1 is the output `w = 3·4 + 5 = 17` (outputs-first layout),
+   and signals 2 and 3 are the two inputs `a = 3` and `b = 4`. Symbolic product
+   absorption folds the affine part directly into the single quadratic R1CS
+   constraint `a·b = w - 5` with no intermediate wire (4 wires, 1 constraint,
+   visible in the R1CS JSON).
 -/
 
 open Backends.Circom
@@ -152,7 +152,8 @@ snarkjs r1cs info /tmp/poseidon_demo.r1cs
 snarkjs powersoftau new bn128 12 pot12_0000.ptau
 snarkjs powersoftau contribute pot12_0000.ptau pot12_0001.ptau --name=clean -e=demo
 snarkjs powersoftau prepare phase2 pot12_0001.ptau pot12_final.ptau
-snarkjs groth16 setup /tmp/poseidon_demo.r1cs pot12_final.ptau poseidon.zkey
+snarkjs groth16 setup /tmp/poseidon_demo.r1cs pot12_final.ptau poseidon_0.zkey
+snarkjs zkey contribute poseidon_0.zkey poseidon.zkey --name=clean -e=demo
 snarkjs zkey export verificationkey poseidon.zkey vkey.json
 snarkjs groth16 prove poseidon.zkey /tmp/poseidon_demo_witness.wtns proof.json public.json
 snarkjs groth16 verify vkey.json public.json proof.json

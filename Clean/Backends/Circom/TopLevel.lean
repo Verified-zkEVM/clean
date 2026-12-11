@@ -23,7 +23,7 @@ module
 public import Clean.Circuit.Formal
 public import Clean.Backends.Circom.Compile
 public import Clean.Backends.Circom.R1CS
-import Std.Data.HashMap
+public import Std.Data.HashMap
 
 open Clean
 
@@ -39,6 +39,8 @@ structure TopLevelOptions where
       followed by `PrvInput`). Empty enables lenient mode (single JSON key
       holding all inputs); non-empty enables strict Circom 2 FNV-1a key matching. -/
   inputNames : List String := []
+  /-- Certified R1CS constraint optimization level (`O0` / `O1` / `O2`). Default `O0`. -/
+  optLevel : OptLevel := .O0
 deriving Repr, Inhabited
 
 /-- Bundled snarkjs-ready artifacts produced from a `TopLevelCircuit` via a
@@ -86,6 +88,29 @@ namespace TopLevelCircuit
 
 /-! ## Output resolution and compilation -/
 
+/-- Auxiliary recursion for `resolveOutputVars`, exposed for formal soundness proofs. -/
+@[expose] def resolveOutputVarsAux {p : ℕ} [Fact p.Prime]
+    (flatOps : List (FlatOperation (F p))) (numInputs totalVars : ℕ)
+    (nextVar : ℕ) (used : Std.HashMap ℕ Unit)
+    (extraRev : List (FlatOperation (F p))) (outRev : List ℕ) :
+    List (Expression (F p)) → List (FlatOperation (F p)) × List ℕ
+  | [] =>
+    let finalOps := if extraRev.isEmpty then flatOps else flatOps ++ extraRev.reverse
+    (finalOps, outRev.reverse)
+  | e :: rest =>
+    match e with
+    | .var ⟨v⟩ =>
+      if v ≥ numInputs ∧ v < totalVars ∧ !used.contains v then
+        resolveOutputVarsAux flatOps numInputs totalVars nextVar (used.insert v ()) extraRev (v :: outRev) rest
+      else
+        let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
+        let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
+        resolveOutputVarsAux flatOps numInputs totalVars (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
+    | _ =>
+      let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
+      let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
+      resolveOutputVarsAux flatOps numInputs totalVars (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
+
 /-- Inspect a circuit's output expressions against already-flattened operations
     and return `(flatOps', outputVarIdx)`:
     - Distinct witness variables (`v ∈ [numInputs, numInputs + witnessTotal)`)
@@ -93,7 +118,7 @@ namespace TopLevelCircuit
     - Constants, compound expressions, pass-through inputs (`v < numInputs`),
       or duplicate output variables are materialized into fresh equality-constrained
       output witnesses (`w ← witness e; w === e`) appended to `flatOps`. -/
-private def resolveOutputVars {p : ℕ} [Fact p.Prime]
+@[expose] def resolveOutputVars {p : ℕ} [Fact p.Prime]
     (flatOps : List (FlatOperation (F p))) (numInputs : ℕ)
     (outExprs : List (Expression (F p))) :
     List (FlatOperation (F p)) × List ℕ :=
@@ -103,26 +128,7 @@ private def resolveOutputVars {p : ℕ} [Fact p.Prime]
       | .witness m _ => w + m
       | _ => w) 0
   let totalVars := numInputs + witnessTotal
-  let rec go (nextVar : ℕ) (used : Std.HashMap ℕ Unit)
-      (extraRev : List (FlatOperation (F p))) (outRev : List ℕ) :
-      List (Expression (F p)) → List (FlatOperation (F p)) × List ℕ
-    | [] =>
-      let finalOps := if extraRev.isEmpty then flatOps else flatOps ++ extraRev.reverse
-      (finalOps, outRev.reverse)
-    | e :: rest =>
-      match e with
-      | .var ⟨v⟩ =>
-        if v ≥ numInputs ∧ v < totalVars ∧ !used.contains v then
-          go nextVar (used.insert v ()) extraRev (v :: outRev) rest
-        else
-          let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
-          let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
-          go (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
-      | _ =>
-        let wOp : FlatOperation (F p) := .witness 1 (.ir [] (.lit #v[.expr e]))
-        let aOp : FlatOperation (F p) := .assert (.add (.var ⟨nextVar⟩) (.mul (.const (-1)) e))
-        go (nextVar + 1) used (aOp :: wOp :: extraRev) (nextVar :: outRev) rest
-  go totalVars {} [] [] outExprs
+  resolveOutputVarsAux flatOps numInputs totalVars totalVars {} [] [] outExprs
 
 section Compile
 
@@ -130,7 +136,7 @@ variable {p : ℕ} [Fact p.Prime]
   {PubInput PrvInput Output : TypeMap}
   [ProvableType PubInput] [ProvableType PrvInput] [ProvableType Output]
 
-private def preparePlan (caller : String)
+@[expose] def preparePlan
     (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CircuitPlan (F p)) :=
   let numInputs := size (ProvablePair PubInput PrvInput)
@@ -142,31 +148,67 @@ private def preparePlan (caller : String)
   let outExprs := (toElements outVar).toList
   let (flatOps, outputVarIdx) := resolveOutputVars rawFlatOps numInputs outExprs
   let numWords := defaultNumWords p
-  prepareCircuitPlanFromFlat caller p numInputs opts.inputNames outputVarIdx flatOps numWords
-    numPrvInputs
+  prepareCircuitPlanFromFlat "TopLevelCircuit" p numInputs opts.inputNames outputVarIdx flatOps
+    numWords numPrvInputs
 
 /-- Compile a `TopLevelCircuit` to WASM, binary `.r1cs`, and `CompiledConstraints`
-    in a single shared flattening pass (with lazy `toR1CSJson` on demand). -/
-def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+    in a single shared flattening pass (with lazy `toR1CSJson` on demand).
+    At `--O1`/`--O2`, the compacted wire table produced alongside the R1CS is
+    embedded in the WASM so `$getWitnessSize` and `$getWitness` match the
+    compacted `.r1cs` wire numbering exactly. -/
+@[expose] def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledCircuit (F p)) := do
-  let plan ← top.preparePlan "TopLevelCircuit.compile" opts
-  let wasm ← compileModuleFromPlan opts.inputNames plan
-  let constraints ← compileConstraintsFromPlan plan
+  let plan ← top.preparePlan opts
+  let constraints ← compileConstraintsFromPlan plan opts.optLevel
+  let wasm ← compileModuleFromPlan opts.inputNames plan constraints.wireToLabel
   let r1csBin := constraints.toBin
   let r1csJsonThunk := Thunk.mk fun _ => constraints.toJson
   pure { wasm, r1csBin, constraints, r1csJsonThunk }
 
-/-- Compile a `TopLevelCircuit` to a Circom 2 binary `.wasm` witness generator. -/
+/-- Compile a `TopLevelCircuit` to a Circom 2 binary `.wasm` witness generator.
+    When `opts.optLevel` is `.O1` or `.O2`, computes the compacted `wireToLabel`
+    table so the standalone WASM witness layout matches the compacted `.r1cs`. -/
 def toWasm (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String ByteArray := do
-  let plan ← top.preparePlan "TopLevelCircuit.toWasm" opts
-  compileModuleFromPlan opts.inputNames plan
+  let plan ← top.preparePlan opts
+  let wireTable ← match opts.optLevel with
+    | .O0 => pure none
+    | .O1 | .O2 =>
+      let cc ← compileConstraintsFromPlan plan opts.optLevel
+      pure cc.wireToLabel
+  compileModuleFromPlan opts.inputNames plan wireTable
 
 /-- Extract R1CS constraints and metadata from a `TopLevelCircuit`. -/
-def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+@[expose] def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledConstraints (F p)) := do
-  let plan ← top.preparePlan "TopLevelCircuit.toR1CS" opts
-  compileConstraintsFromPlan plan
+  let plan ← top.preparePlan opts
+  compileConstraintsFromPlan plan opts.optLevel
+
+/-- Link `TopLevelCircuit.compile` directly to `TopLevelCircuit.toR1CS`: the
+    `constraints` field of a compiled bundle is identical to `top.toR1CS opts`,
+    so `TopLevelCircuit.soundness_r1cs` and `soundness_r1cs_opt` apply directly
+    to `c.constraints`. -/
+theorem toR1CS_of_compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+    {opts : TopLevelOptions} {c : CompiledCircuit (F p)}
+    (h : top.compile opts = .ok c) :
+    top.toR1CS opts = .ok c.constraints := by
+  unfold compile at h
+  unfold toR1CS
+  simp only [bind, Except.bind] at h ⊢
+  cases hp : top.preparePlan opts with
+  | error e => simp [hp] at h
+  | ok plan =>
+    simp only [hp] at h ⊢
+    cases hc : compileConstraintsFromPlan plan opts.optLevel with
+    | error e => simp [hc] at h
+    | ok cc =>
+      simp only [hc] at h ⊢
+      cases hw : compileModuleFromPlan opts.inputNames plan cc.wireToLabel with
+      | error e => simp [hw] at h
+      | ok wasm =>
+        simp only [hw, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rfl
 
 /-- Compile a `TopLevelCircuit` to the binary `.r1cs` format consumed by `snarkjs`. -/
 def toR1CSBin (top : TopLevelCircuit (F p) PubInput PrvInput Output)

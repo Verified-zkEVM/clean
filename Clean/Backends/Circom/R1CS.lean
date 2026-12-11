@@ -15,6 +15,7 @@ module
 public import Clean.Circuit.Expression
 public import Clean.Circuit.Operations
 public import Clean.Backends.Circom.Compile
+public import Clean.Backends.Circom.Optimize
 
 open Clean
 
@@ -28,56 +29,19 @@ open Expression (const add mul)
 
 variable {F : Type} [FiniteField F]
 
-private def bitsPerByte : ℕ := 8
+@[expose] def bitsPerByte : ℕ := 8
 
-def processOps (vm : VarMap) (ops : List (FlatOperation F)) (st : FlattenState F) :
+/-- Lower a list of flat operations to constraints, accumulated (most recent first) in the
+    state using the shared symbolic absorbing `lowerAssert` from `Compile.lean`.
+    Lookups and interactions cannot be represented in R1CS and are rejected. -/
+@[expose] def processOps (vm : VarMap) (ops : List (FlatOperation F)) (st : FlattenState F) :
     Except String (List (Constraint F) × ℕ) :=
   match ops with
   | [] => pure (st.constraints, st.nextSignal)
   | .witness _ _ :: rest => processOps vm rest st
-  | .assert e@(.add (.mul a b) (.mul (.const c) z)) :: rest => do
-    if c = -1 ∨ c = 1 then
-      let (la, st1) ← flattenExpr vm a st
-      let (lb, st2) ← flattenExpr vm b st1
-      -- Linearize a·b exactly like the WASM witness module does (it flattens
-      -- the whole assert in order: the product first, then z), so intermediate
-      -- numbering stays in sync: k = a·b, then k ± z = 0. A constant factor
-      -- collapses into a scalar, no intermediate.
-      if isConstant la ∨ isConstant lb then
-        let (lz, st3) ← flattenExpr vm z st2
-        let lz' := if c = -1 then lz else scaleLinComb (-1 : F) lz
-        processOps vm rest { st3 with constraints := (la, lb, lz') :: st3.constraints }
-      else
-        let k := st2.nextSignal
-        let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-        let (lz, st4) ← flattenExpr vm z st3
-        let lz' := if c = -1 then scaleLinComb (-1 : F) lz else lz
-        let lc := addLinCombs [(k, (1 : F))] lz'
-        processOps vm rest { st4 with constraints := (lc, [(0, (1 : F))], []) :: st4.constraints }
-    else
-      let (lc, st1) ← flattenExpr vm e st
-      processOps vm rest { st1 with constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
-  | .assert e@(.add (.mul (.const c) z) (.mul a b)) :: rest => do
-    if c = -1 ∨ c = 1 then
-      -- Match the original expression order used by WASM: z before a*b.
-      let (lz, stZ) ← flattenExpr vm z st
-      let (la, st1) ← flattenExpr vm a stZ
-      let (lb, st2) ← flattenExpr vm b st1
-      if isConstant la ∨ isConstant lb then
-        let lz' := if c = -1 then lz else scaleLinComb (-1 : F) lz
-        processOps vm rest { st2 with constraints := (la, lb, lz') :: st2.constraints }
-      else
-        let k := st2.nextSignal
-        let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-        let lz' := if c = -1 then scaleLinComb (-1 : F) lz else lz
-        let lc := addLinCombs [(k, (1 : F))] lz'
-        processOps vm rest { st3 with constraints := (lc, [(0, (1 : F))], []) :: st3.constraints }
-    else
-      let (lc, st1) ← flattenExpr vm e st
-      processOps vm rest { st1 with constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
   | .assert e :: rest => do
-      let (lc, st1) ← flattenExpr vm e st
-      processOps vm rest { st1 with constraints := (lc, [(0, (1 : F))], []) :: st1.constraints }
+    let st' ← lowerAssert vm e st
+    processOps vm rest st'
   | .lookup _ :: _ => .error "processOps: lookup constraints cannot be represented in R1CS"
   | .interact _ :: _ => .error "processOps: interactions cannot be represented in R1CS"
 
@@ -92,7 +56,11 @@ def constraintToJson (c : Constraint F) : Json :=
   Json.arr #[linCombToJson a, linCombToJson b, linCombToJson c']
 
 /-- Extracted R1CS constraints and header metadata ready for binary `.r1cs`
-    or JSON serialization. -/
+    or JSON serialization.
+    When wire compaction is enabled (`optLevel` is `.O1` or `.O2`), `nVars` is the
+    compacted wire count, `nLabels` is the original signal count, and
+    `wireToLabel = some tbl` stores `tbl[newWire] = origSignal` for both `.r1cs`
+    Section 3 (`wire2label`) and the WASM witness indirection table. -/
 structure CompiledConstraints (F : Type) where
   fieldPrime : ℕ
   constraints : List (Constraint F)
@@ -101,30 +69,60 @@ structure CompiledConstraints (F : Type) where
   n8 : ℕ
   nPubInputs : ℕ
   nPrvInputs : ℕ
+  nLabels : ℕ := nVars
+  wireToLabel : Option (Array ℕ) := none
 
 /-- Extract R1CS constraints from a validated `CircuitPlan` (shared with `TopLevel.lean`
-    so operation flattening and layout validation only run once). -/
-def compileConstraintsFromPlan (plan : CircuitPlan F) :
+    so operation flattening and layout validation only run once), optionally applying
+    certified `--O1`/`--O2` optimization (preserving public signals `0 .. nOutputs + nPubInputs`)
+    followed by certified wire compaction (fixing `0 .. nOutputs + nPubInputs + nPrvInputs`
+    and renumbering surviving witnesses contiguously). -/
+@[expose] def compileConstraintsFromPlan (plan : CircuitPlan F)
+    (optLevel : OptLevel := .O0) :
     Except String (CompiledConstraints F) := do
   let totalSignals := 1 + plan.vm.numInputs + plan.witnessCount  -- +1 for constant signal
   let st : FlattenState F := { nextSignal := totalSignals }
-  let (allConstraints, nVars) ← processOps plan.vm plan.flatOps st
+  let (allConstraints, nOrig) ← processOps plan.vm plan.flatOps st
   let fieldPrime := plan.vm.prime
   let primeBits := Nat.log2 fieldPrime + 1
   let n8 : ℕ := (primeBits + bitsPerByte - 1) / bitsPerByte
-  pure {
-    fieldPrime
-    constraints := allConstraints.reverse
-    nVars
-    nOutputs := plan.vm.numOutputs
-    n8
-    nPubInputs := plan.numPubInputs
-    nPrvInputs := plan.numPrvInputs
-  }
+  let raw := dedupConstraints allConstraints.reverse
+  match optLevel with
+  | .O0 =>
+    pure {
+      fieldPrime
+      constraints := raw
+      nVars := nOrig
+      nOutputs := plan.vm.numOutputs
+      n8
+      nPubInputs := plan.numPubInputs
+      nPrvInputs := plan.numPrvInputs
+      nLabels := nOrig
+      wireToLabel := none
+    }
+  | .O1 | .O2 =>
+    let nFixed := plan.vm.numOutputs + plan.numPubInputs + plan.numPrvInputs
+    let optimized := optimizeConstraints optLevel (plan.vm.numOutputs + plan.numPubInputs) raw nFixed
+    let compacted := compactWires nFixed optimized
+    pure {
+      fieldPrime
+      constraints := compacted.constraints
+      nVars := compacted.nVars
+      nOutputs := plan.vm.numOutputs
+      n8
+      nPubInputs := plan.numPubInputs
+      nPrvInputs := plan.numPrvInputs
+      nLabels := nOrig
+      wireToLabel := some compacted.wireToOrig
+    }
 
-/-- Serialize extracted constraints to pretty-printed snarkjs-compatible R1CS JSON. -/
+/-- Serialize extracted constraints to pretty-printed snarkjs-compatible R1CS JSON,
+including the `map` (`wire2label`) array matching binary `.r1cs` Section 3. -/
 def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
   let constraintsArr := Json.arr (cc.constraints.map constraintToJson |>.toArray)
+  let mapArr := match cc.wireToLabel with
+    | some tbl => Json.arr (tbl.map fun (n : ℕ) => Json.num n)
+    | none => Json.arr ((Array.range cc.nVars).map fun (n : ℕ) => Json.num n)
   let json := Json.mkObj [
     ("n8", Json.num cc.n8),
     ("prime", Json.str (toString cc.fieldPrime)),
@@ -132,9 +130,10 @@ def CompiledConstraints.toJson (cc : CompiledConstraints F) : String :=
     ("nOutputs", Json.num cc.nOutputs),
     ("nPubInputs", Json.num cc.nPubInputs),
     ("nPrvInputs", Json.num cc.nPrvInputs),
-    ("nLabels", Json.num cc.nVars),
+    ("nLabels", Json.num cc.nLabels),
     ("nConstraints", Json.num cc.constraints.length),
-    ("constraints", constraintsArr)
+    ("constraints", constraintsArr),
+    ("map", mapArr)
   ]
   json.pretty
 
@@ -167,7 +166,8 @@ section 1 (header):      n8 u32, prime (n8 bytes), nVars u32, nOutputs u32,
                          nPubInputs u32, nPrvInputs u32, nLabels u64, nConstraints u32
 section 2 (constraints): per constraint, three linear combinations A B C;
                          each is a count u32, then (signalIdx u32, coeff n8 bytes)
-section 3 (wire2label):  one u64 label per wire (identity here)
+section 3 (wire2label):  one u64 original signal label per wire (identity at --O0,
+                         compacted `wireToLabel` table at --O1 and --O2)
 ```
 -/
 
@@ -211,12 +211,14 @@ def CompiledConstraints.toBin (cc : CompiledConstraints F) : ByteArray :=
   let header := putUInt32LE header cc.nOutputs
   let header := putUInt32LE header cc.nPubInputs
   let header := putUInt32LE header cc.nPrvInputs
-  let header := putUInt64LE header cc.nVars  -- nLabels
+  let header := putUInt64LE header cc.nLabels  -- nLabels
   let header := putUInt32LE header cc.constraints.length
   -- Constraints section payload
   let conSec := cc.constraints.foldl (fun arr c => constraintToBin arr n8Bin c) ByteArray.empty
-  -- Wire-to-label section payload: identity map, one u64 label per wire
-  let mapSec := (List.range cc.nVars).foldl (fun arr i => putUInt64LE arr i) ByteArray.empty
+  -- Wire-to-label section payload: one u64 original signal label per wire
+  let mapSec := match cc.wireToLabel with
+    | some tbl => tbl.foldl (fun arr lbl => putUInt64LE arr lbl) ByteArray.empty
+    | none => (List.range cc.nVars).foldl (fun arr i => putUInt64LE arr i) ByteArray.empty
   -- Assemble: magic, version, nSections, then each section id u32 + size u64 + payload
   let arr := "r1cs".toUTF8
   let arr := putUInt32LE arr 1

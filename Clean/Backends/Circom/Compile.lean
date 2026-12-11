@@ -34,6 +34,7 @@ public import Clean.Circuit.Operations
 public import Clean.Backends.Circom.Ast
 public import Clean.Backends.Circom.Binary
 import Std.Data.HashMap
+public import Std.Data.HashSet
 
 open Clean
 
@@ -48,9 +49,9 @@ variable {F : Type} [FiniteField F]
 /-! ## Named constants -/
 
 -- Memory / signal layout
-private def srwmBaseAddress  : ℕ := 4   -- offset past 4-byte computed flag
-private def bytesPerI32      : ℕ := 4   -- 32-bit word width in bytes
-private def bytesPerI64      : ℕ := 8   -- 64-bit word width in bytes
+@[expose] def srwmBaseAddress  : ℕ := 4   -- offset past 4-byte computed flag
+@[expose] def bytesPerI32      : ℕ := 4   -- 32-bit word width in bytes
+@[expose] def bytesPerI64      : ℕ := 8   -- 64-bit word width in bytes
 private def alignmentI32     : ℕ := 2   -- i32 alignment exponent (2^2 = 4)
 private def alignmentI64     : ℕ := 3   -- i64 alignment exponent (2^3 = 8)
 private def wasmPageSize     : ℕ := 65536
@@ -61,18 +62,18 @@ private def computedFlagSet  : ℕ := 1
 private def constSignalValue : ℕ := 1   -- signal 0 (the constant 1)
 
 -- Multi-word arithmetic layout
-private def i32PerLimb        : ℕ := 2  -- 32-bit words per 64-bit limb
+@[expose] def i32PerLimb        : ℕ := 2  -- 32-bit words per 64-bit limb
 private def accumScratchSlots : ℕ := 4  -- lo, hi, carry, sum in genSchoolbookAccum
-private def minMultiWordWords : ℕ := 2  -- numWords minimum when the prime needs multi-word
+@[expose] def minMultiWordWords : ℕ := 2  -- numWords minimum when the prime needs multi-word
 
 -- Limb / word arithmetic
-private def limbBits         : ℕ := 64
+@[expose] def limbBits         : ℕ := 64
 private def limbModulus      : ℕ := 2^64
 private def low32Mask        : ℕ := 0xFFFFFFFF
 private def hiWordShift      : ℕ := 32
 
 -- Validation
-private def singleWordPrimeMax : ℕ := 2^32
+@[expose] def singleWordPrimeMax : ℕ := 2^32
 
 -- snarkjs ABI
 private def snarkjsProtocolVersion : ℕ := 2
@@ -531,20 +532,26 @@ private def genFromMontAt (nw : ℕ) : Func :=
 /-! ## Signal layout and validation (shared by WASM and R1CS backends) -/
 
 /-- Check in O(n) that every element in `xs` lies in `[lo, hi)` and is distinct. -/
-private def checkDistinctInRange (label : String) (xs : List ℕ) (lo hi : ℕ) : Except String Unit := do
-  let mut seen := Array.replicate (hi - lo) false
-  for v in xs do
+@[expose] def checkDistinctInRangeAux (label : String) (lo hi : ℕ) (seen : Array Bool) :
+    List ℕ → Except String Unit
+  | [] => pure ()
+  | v :: rest =>
     if v < lo then
-      throw s!"{label}: index {v} is below minimum {lo}"
-    if v ≥ hi then
-      throw s!"{label}: index {v} is outside valid range [{lo}, {hi})"
-    let idx := v - lo
-    if seen[idx]! then
-      throw s!"{label}: duplicate variable index {v}"
-    seen := seen.set! idx true
+      .error s!"{label}: index {v} is below minimum {lo}"
+    else if v ≥ hi then
+      .error s!"{label}: index {v} is outside valid range [{lo}, {hi})"
+    else
+      let idx := v - lo
+      if seen.getD idx false then
+        .error s!"{label}: duplicate variable index {v}"
+      else
+        checkDistinctInRangeAux label lo hi (seen.setIfInBounds idx true) rest
+
+@[expose] def checkDistinctInRange (label : String) (xs : List ℕ) (lo hi : ℕ) : Except String Unit :=
+  checkDistinctInRangeAux label lo hi (Array.replicate (hi - lo) false) xs
 
 /-- Check in O(n) whether a list of strings contains duplicates. -/
-private def hasDuplicateStrings (xs : List String) : Bool :=
+def hasDuplicateStrings (xs : List String) : Bool :=
   let rec go (seen : Std.HashMap String Unit) : List String → Bool
     | [] => false
     | x :: rest => if seen.contains x then true else go (seen.insert x ()) rest
@@ -555,7 +562,7 @@ private def hasDuplicateStrings (xs : List String) : Bool :=
       (`[numInputs - numPrvInputs .. numInputs - 1]`) are private.
     - When `privateInputIdx` is non-empty, those explicit input indices are
       private (if `numPrvInputs ≠ 0`, it must equal `privateInputIdx.length`). -/
-def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
+@[expose] def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
     (privateInputIdx : List ℕ) : Except String (List ℕ) := do
   if privateInputIdx.isEmpty then
     if numPrvInputs > numInputs then
@@ -568,6 +575,26 @@ def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
     checkDistinctInRange s!"{caller}: privateInputIdx" privateInputIdx 0 numInputs
     pure privateInputIdx
 
+/-- Mark each index in `vs` as `true` in `flags` (in-place when `flags` is unshared). -/
+@[expose] def markFlags (flags : Array Bool) : List ℕ → Array Bool
+  | [] => flags
+  | v :: vs => markFlags (flags.setIfInBounds v true) vs
+
+/-- Assign consecutive signal indices starting at `nextSig` to circuit variables `vs`. -/
+@[expose] def fillSignals (tbl : Array ℕ) (nextSig : ℕ) : List ℕ → Array ℕ
+  | [] => tbl
+  | v :: vs => fillSignals (tbl.setIfInBounds v nextSig) (nextSig + 1) vs
+
+/-- Circuit variables ordered by their Circom 2 / snarkjs R1CS signal index
+    (`1 .. totalVars`): outputs, public inputs, private inputs, remaining witnesses. -/
+@[expose] def signalOrder (totalVars numInputs : ℕ) (outputVars prvInputVars : List ℕ) : List ℕ :=
+  let isPrv := markFlags (Array.replicate numInputs false) prvInputVars
+  let pubInputVars := (List.range numInputs).filter fun v => !isPrv.getD v false
+  let isOut := markFlags (Array.replicate totalVars false) outputVars
+  let otherWitnessVars :=
+    (List.range (totalVars - numInputs)).map (numInputs + ·) |>.filter fun v => !isOut.getD v false
+  outputVars ++ pubInputVars ++ prvInputVars ++ otherWitnessVars
+
 /-- Build an O(1) lookup table mapping circuit variable `v ∈ [0, totalVars)` to
     its Circom 2 / snarkjs R1CS signal index in `[1, totalVars]`:
     - signal `0`: constant `1` (not in table)
@@ -578,36 +605,8 @@ def resolvePrivateInputs (caller : String) (numInputs numPrvInputs : ℕ)
       inputs (`prvInputVars`, in order)
     - remaining signals: remaining witness vars (`numInputs .. totalVars - 1`
       not in `outputVars`, ascending) -/
-def buildVarToSignal (totalVars numInputs : ℕ) (outputVars prvInputVars : List ℕ) : Array ℕ := Id.run do
-  let mut tbl := Array.replicate totalVars 0
-  let mut assigned := Array.replicate totalVars false
-  let mut nextSig := 1
-  for o in outputVars do
-    if o < totalVars then
-      tbl := tbl.set! o nextSig
-      assigned := assigned.set! o true
-      nextSig := nextSig + 1
-  let mut isPrv := Array.replicate numInputs false
-  for v in prvInputVars do
-    if v < numInputs then
-      isPrv := isPrv.set! v true
-  for v in List.range numInputs do
-    if !isPrv[v]! then
-      tbl := tbl.set! v nextSig
-      assigned := assigned.set! v true
-      nextSig := nextSig + 1
-  for v in prvInputVars do
-    if v < numInputs then
-      tbl := tbl.set! v nextSig
-      assigned := assigned.set! v true
-      nextSig := nextSig + 1
-  for i in List.range (totalVars - numInputs) do
-    let v := numInputs + i
-    if !assigned[v]! then
-      tbl := tbl.set! v nextSig
-      assigned := assigned.set! v true
-      nextSig := nextSig + 1
-  return tbl
+@[expose] def buildVarToSignal (totalVars numInputs : ℕ) (outputVars prvInputVars : List ℕ) : Array ℕ :=
+  fillSignals (Array.replicate totalVars 0) 1 (signalOrder totalVars numInputs outputVars prvInputVars)
 
 /-- Representation of `U64Expr.idx` inside a `mapRange` body. -/
 inductive LoopIdx where
@@ -657,7 +656,7 @@ deriving Inhabited
 /-- Checked O(1) R1CS signal index of circuit variable `v`.
     Returns an error if `v` is outside `[0, totalVars)` rather than silently
     falling back to an unchecked offset. -/
-def signalOfVar (vm : VarMap) (v : ℕ) : Except String ℕ :=
+@[expose] def signalOfVar (vm : VarMap) (v : ℕ) : Except String ℕ :=
   match vm.varToSignal[v]? with
   | some sig => pure sig
   | none => .error s!"variable index {v} is out of range (circuit has {vm.varToSignal.size} variables)"
@@ -685,10 +684,20 @@ structure CircuitPlan (F : Type) where
   numPrvInputs : ℕ
   prvInputVars : List ℕ
 
+/-- Count total witnesses, max let-steps per witness op, and detect any `native` witness. -/
+@[expose] def scanWitnessStats (flatOps : List (FlatOperation F)) : ℕ × ℕ × Bool :=
+  flatOps.foldl
+    (fun ((w, ms, nat) : ℕ × ℕ × Bool) (op : FlatOperation F) =>
+      match op with
+      | .witness m (.ir steps _) => (w + m, max ms steps.length, nat)
+      | .witness m (.native _) => (w + m, ms, true)
+      | _ => (w, ms, nat))
+    (0, 0, false)
+
 /-- Validate prime, limb width, inputs, outputs, and `native` witnesses on an
     already-flattened operation list, and build the shared signal layout.
     Used by `compileModule`, `R1CS`, and `TopLevel`. -/
-def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
+@[expose] def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
     (inputNames : List String) (outputVarIdx : List ℕ)
     (flatOps : List (FlatOperation F)) (numWords : ℕ)
     (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
@@ -712,13 +721,7 @@ def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
   let prvInputVars ← resolvePrivateInputs caller numInputs numPrvInputs privateInputIdx
   let resolvedPrv := prvInputVars.length
   let resolvedPub := numInputs - resolvedPrv
-  let (witnessTotal, maxSteps, hasNative) := flatOps.foldl
-    (fun ((w, ms, nat) : ℕ × ℕ × Bool) (op : FlatOperation F) =>
-      match op with
-      | .witness m (.ir steps _) => (w + m, max ms steps.length, nat)
-      | .witness m (.native _) => (w + m, ms, true)
-      | _ => (w, ms, nat))
-    (0, 0, false)
+  let (witnessTotal, maxSteps, hasNative) := scanWitnessStats flatOps
   if hasNative then
     throw s!"{caller}: cannot compile a `native` witness (arbitrary Lean closure); rewrite it as structured witness IR"
   let totalVars := numInputs + witnessTotal
@@ -754,7 +757,7 @@ def prepareCircuitPlanFromFlat (caller : String) (fieldPrime numInputs : ℕ)
 
 /-- Validate inputs, flatten operations, check for `native` witnesses, and build
     the shared signal layout. Used by both `compileModule` and `compileConstraints`. -/
-def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
+@[expose] def prepareCircuitPlan (caller : String) (fieldPrime numInputs : ℕ)
     (inputNames : List String) (outputVarIdx : List ℕ)
     (ops : List (Operation F)) (numWords : ℕ)
     (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
@@ -1062,23 +1065,25 @@ def compileBExpr (vm : VarMap) : BExpr F → CodeBuilder → Except String CodeB
     pure (cb.push i32.and)
 end
 
-/-! ## Expression flattening (shared by WASM and R1CS compilers) -/
+/-! ## R1CS lowering with symbolic product absorption (shared by WASM and R1CS compilers) -/
 
 -- sparse (signalIndex × fieldCoefficient) pairs
-@[expose] def LinComb (F : Type) := List (ℕ × F)
-@[expose] def Constraint (F : Type) := List (ℕ × F) × List (ℕ × F) × List (ℕ × F)
+abbrev LinComb (F : Type) := List (ℕ × F)
+abbrev Constraint (F : Type) := List (ℕ × F) × List (ℕ × F) × List (ℕ × F)
 
 structure FlattenState (F : Type) where
   nextSignal : ℕ := 1
   constraints : List (Constraint F) := []
 
-def isConstant (lc : List (ℕ × F)) : Bool :=
-  match lc with | [(0, _)] => true | _ => false
+/-- Drop zero coefficients from a linear combination. -/
+@[expose] def normLinComb (lc : LinComb F) : LinComb F :=
+  lc.filter fun (_, c) => c ≠ 0
 
-def scaleLinComb (c : F) (lc : List (ℕ × F)) : List (ℕ × F) :=
-  lc.map fun (i, coeff) => (i, c * coeff)
+/-- Scale a linear combination by `c`, dropping zero coefficients (so `scaleLinComb 0 lc = []`). -/
+@[expose] def scaleLinComb (c : F) (lc : List (ℕ × F)) : List (ℕ × F) :=
+  if c = 0 then [] else normLinComb (lc.map fun (i, coeff) => (i, c * coeff))
 
-def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
+@[expose] def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
   match a, b with
   | [], _ => b
   | _, [] => a
@@ -1089,27 +1094,202 @@ def addLinCombs (a b : List (ℕ × F)) : List (ℕ × F) :=
       if s = 0 then addLinCombs xs ys else (i1, s) :: addLinCombs xs ys
     else (i2, c2) :: addLinCombs ((i1, c1) :: xs) ys
 
-open Expression (var const add mul) in
-def flattenExpr (vm : VarMap) : (e : Expression F) → FlattenState F → Except String (List (ℕ × F) × FlattenState F)
-  | .var i, st => do
+/-- Symbolic value of an expression: `lin + Σ cᵢ · (Aᵢ · Bᵢ)`, where `lin` is affine
+    and each product term has affine factors. -/
+structure SymResult (F : Type) where
+  lin : LinComb F
+  prods : List (F × LinComb F × LinComb F)
+
+/-- Constant a linear combination stands for, or `none` if it references any signal > 0.
+    `[]` is the constant `0`. -/
+@[expose] def constOf? (lc : LinComb F) : Option F :=
+  match lc with
+  | [] => some 0
+  | [(0, c)] => some c
+  | _ => none
+
+/-- Constant a `SymResult` stands for: `some c` when product-free and touching only signal `0`. -/
+@[expose] def symConst? (s : SymResult F) : Option F :=
+  if s.prods.isEmpty then constOf? s.lin else none
+
+/-- Constraint row stating `lin + c·A·B = 0`. Keeps ±1 explicit to avoid `p - 1` factors. -/
+@[expose] def prodRow (c : F) (a b : LinComb F) (lin : LinComb F) : Constraint F :=
+  if c = 1 then (a, b, scaleLinComb (-1 : F) lin)
+  else if c = -1 then (a, b, lin)
+  else (scaleLinComb c a, b, scaleLinComb (-1 : F) lin)
+
+/-- Defining row `c·A·B = k` for a fresh intermediate signal `k`. -/
+@[expose] def defRow (c : F) (a b : LinComb F) (k : ℕ) : Constraint F :=
+  (scaleLinComb c a, b, [(k, (1 : F))])
+
+/-- Absorbing defining row `(c·A)·B = k - lin` for a fresh intermediate signal `k`,
+    i.e. `k = c·A·B + lin`. -/
+@[expose] def absorbingDefRow (c : F) (a b : LinComb F) (lin : LinComb F) (k : ℕ) : Constraint F :=
+  (scaleLinComb c a, b, addLinCombs [(k, (1 : F))] (scaleLinComb (-1 : F) lin))
+
+/-- Total split of a nonempty list `x :: xs` into `(init, last)` with `x :: xs = init ++ [last]`. -/
+@[expose] def splitLastCons {α : Type} : α → List α → List α × α
+  | x, [] => ([], x)
+  | x, y :: rest =>
+    let (init, last) := splitLastCons y rest
+    (x :: init, last)
+
+/-- Emit defining rows for a list of product terms in order: one fresh signal `kᵢ = cᵢ·Aᵢ·Bᵢ`
+    per term. Returns the accumulated `[(kᵢ, 1)]` sum and updated state. -/
+@[expose] def prodDefRows :
+    List (F × LinComb F × LinComb F) → FlattenState F → List (ℕ × F) × FlattenState F
+  | [], st => ([], st)
+  | (c, a, b) :: ps, st =>
+    let k := st.nextSignal
+    let st' : FlattenState F :=
+      { nextSignal := k + 1, constraints := defRow c a b k :: st.constraints }
+    let (acc, st'') := prodDefRows ps st'
+    ((k, (1 : F)) :: acc, st'')
+
+/-- Materialize a `SymResult` used as a product operand into a single affine linear
+    combination. Product-free operands allocate no wire; operands with products allocate
+    defining rows for all but the last product and absorb the affine part plus earlier
+    products into the final defining row. -/
+@[expose] def symOperand (s : SymResult F) (st : FlattenState F) :
+    LinComb F × FlattenState F :=
+  match s.prods with
+  | [] => (s.lin, st)
+  | p :: ps =>
+    let (init, (c, a, b)) := splitLastCons p ps
+    let (acc, st1) := prodDefRows init st
+    let k := st1.nextSignal
+    let row := absorbingDefRow c a b (addLinCombs s.lin acc) k
+    ([(k, (1 : F))], { nextSignal := k + 1, constraints := row :: st1.constraints })
+
+/-- Tail-recursive linear coalescing of a signal-sorted `(sig, coeff)` list,
+    summing duplicate signal indices and dropping zero coefficients. -/
+@[expose] def coalesceSortedAux (curSig : ℕ) (curCoeff : F) (acc : LinComb F) :
+    LinComb F → LinComb F
+  | [] => (if curCoeff = 0 then acc else (curSig, curCoeff) :: acc).reverse
+  | (i, c) :: rest =>
+    if i = curSig then coalesceSortedAux curSig (curCoeff + c) acc rest
+    else if curCoeff = 0 then coalesceSortedAux i c acc rest
+    else coalesceSortedAux i c ((curSig, curCoeff) :: acc) rest
+
+/-- Normalize a raw `(sig, coeff)` accumulator into a canonical strictly ascending,
+    duplicate-free, nonzero `LinComb F` in O(N log N). -/
+@[expose] def normalizeLinComb (raw : LinComb F) : LinComb F :=
+  match raw.mergeSort fun a b => a.1 ≤ b.1 with
+  | [] => []
+  | (i, c) :: rest => coalesceSortedAux i c [] rest
+
+/-- Accumulate scaled non-zero affine terms onto `acc` in O(|lc|). -/
+@[expose] def pushScaledLin (k : F) (lc : LinComb F) (acc : LinComb F) : LinComb F :=
+  lc.foldl (fun acc (i, c) =>
+    let c' := k * c
+    if c' = 0 then acc else (i, c') :: acc) acc
+
+/-- Accumulate scaled non-zero product terms onto `acc` in O(|ps|). -/
+@[expose] def pushScaledProds (k : F) (ps : List (F × LinComb F × LinComb F))
+    (acc : List (F × LinComb F × LinComb F)) : List (F × LinComb F × LinComb F) :=
+  ps.foldl (fun acc (c, x, y) =>
+    let c' := k * c
+    if c' = 0 then acc else (c', x, y) :: acc) acc
+
+/-- Accumulator-passing symbolic lowering: accumulates raw `(sig, coeff)` affine terms onto
+    `accLin` and product terms onto `accProds` with O(1) consing per leaf and `.add`,
+    normalizing affine lists once via `normalizeLinComb` at `.mul` boundaries and `symExpr`. -/
+@[expose] def symExprAcc (vm : VarMap) : Expression F →
+    LinComb F → List (F × LinComb F × LinComb F) → FlattenState F →
+    Except String (LinComb F × List (F × LinComb F × LinComb F) × FlattenState F)
+  | .var i, accLin, accProds, st => do
     let sig ← signalOfVar vm i.index
-    pure ([(sig, (1 : F))], st)
-  | .const c, st => pure ([(0, c)], st)
-  | .add a b, st => do
-    let (la, st1) ← flattenExpr vm a st
-    let (lb, st2) ← flattenExpr vm b st1
-    pure (addLinCombs la lb, st2)
-  | .mul a b, st => do
-    let (la, st1) ← flattenExpr vm a st
-    let (lb, st2) ← flattenExpr vm b st1
-    if isConstant la then
-      pure (scaleLinComb ((la.head?.getD (0,0)).2) lb, st2)
-    else if isConstant lb then
-      pure (scaleLinComb ((lb.head?.getD (0,0)).2) la, st2)
+    pure ((sig, (1 : F)) :: accLin, accProds, st)
+  | .const c, accLin, accProds, st =>
+    pure (if c = 0 then accLin else (0, c) :: accLin, accProds, st)
+  | .add a b, accLin, accProds, st => do
+    let (lin1, prods1, st1) ← symExprAcc vm a accLin accProds st
+    symExprAcc vm b lin1 prods1 st1
+  | .mul a b, accLin, accProds, st => do
+    let (linA, prodsA, st1) ← symExprAcc vm a [] [] st
+    let (linB, prodsB, st2) ← symExprAcc vm b [] [] st1
+    let ra : SymResult F := ⟨normalizeLinComb linA, prodsA.reverse⟩
+    let rb : SymResult F := ⟨normalizeLinComb linB, prodsB.reverse⟩
+    match symConst? ra, symConst? rb with
+    | some ca, _ =>
+      if ca = 0 then pure (accLin, accProds, st2)
+      else pure (pushScaledLin ca rb.lin accLin,
+        pushScaledProds ca rb.prods accProds, st2)
+    | none, some cb =>
+      if cb = 0 then pure (accLin, accProds, st2)
+      else pure (pushScaledLin cb ra.lin accLin,
+        pushScaledProds cb ra.prods accProds, st2)
+    | none, none =>
+      let (la, st3) := symOperand ra st2
+      let (lb, st4) := symOperand rb st3
+      pure (accLin, ((1 : F), la, lb) :: accProds, st4)
+
+/-- Symbolically lower an expression to `lin + Σ cᵢ·(Aᵢ·Bᵢ)`. Constant product factors fold
+    into coefficients (zero annihilates the product); non-constant products materialize their
+    operands via `symOperand`. Uses `symExprAcc` + `normalizeLinComb` so arbitrary-shape wide
+    sums and nested sums of products lower in O(N log N) / linear time. -/
+@[expose] def symExpr (vm : VarMap) (e : Expression F) (st : FlattenState F) :
+    Except String (SymResult F × FlattenState F) := do
+  let (lin, prods, st') ← symExprAcc vm e [] [] st
+  pure (⟨normalizeLinComb lin, prods.reverse⟩, st')
+
+/-- Canonical unsatisfiable R1CS row (`0 · 0 = 1`), preserving unsatisfiability
+    (such as `iden3/circom#425`) universally under `Sat` / `Equisat`. -/
+@[expose] def unsatRow : Constraint F := ([], [], [(0, (1 : F))])
+
+/-- Add a constraint row, folding fully-constant rows:
+    - tautologies (`va * vb = vc`) are dropped,
+    - contradictions (`va * vb ≠ vc`) emit `unsatRow` (`0 · 0 = 1`) so
+      `Sat` / `Equisat` hold universally. -/
+@[expose] def addRow (row : Constraint F) (st : FlattenState F) : FlattenState F :=
+  let (a, b, c) := row
+  match constOf? a, constOf? b, constOf? c with
+  | some va, some vb, some vc =>
+    if va * vb = vc then st
+    else { st with constraints := unsatRow :: st.constraints }
+  | _, _, _ => { st with constraints := row :: st.constraints }
+
+/-- Lower one assert `e = 0` to R1CS rows with symbolic product absorption.
+    Single-product asserts (`lin + c·A·B = 0`) absorb the affine part into one
+    quadratic row with no intermediate wire and no copy row. -/
+@[expose] def lowerAssert (vm : VarMap) (e : Expression F) (st : FlattenState F) :
+    Except String (FlattenState F) := do
+  let (s, st1) ← symExpr vm e st
+  match s.prods with
+  | [] => pure (addRow (s.lin, [(0, (1 : F))], []) st1)
+  | [p] =>
+    let (c, a, b) := p
+    pure (addRow (prodRow c a b s.lin) st1)
+  | p :: ps =>
+    let (init, (c, a, b)) := splitLastCons p ps
+    let (acc, st2) := prodDefRows init st1
+    pure (addRow (prodRow c a b (addLinCombs s.lin acc)) st2)
+
+/-- Canonical hashable key for a linear combination (using `FiniteField.val`, injective). -/
+@[expose] def lcKey (lc : LinComb F) : List (ℕ × ℕ) :=
+  lc.map fun (i, c) => (i, FiniteField.val c)
+
+/-- Canonical hashable key for a constraint row. -/
+@[expose] def constraintKey (con : Constraint F) :
+    List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ) :=
+  (lcKey con.1, lcKey con.2.1, lcKey con.2.2)
+
+/-- Auxiliary O(M) hash-set deduplication preserving first occurrence in program order. -/
+@[expose] def dedupConstraintsAux
+    (seen : Std.HashSet (List (ℕ × ℕ) × List (ℕ × ℕ) × List (ℕ × ℕ)))
+    (acc : List (Constraint F)) : List (Constraint F) → List (Constraint F)
+  | [] => acc.reverse
+  | c :: rest =>
+    let key := constraintKey c
+    if seen.contains key then
+      dedupConstraintsAux seen acc rest
     else
-      let k := st2.nextSignal
-      let st3 : FlattenState F := { nextSignal := k + 1, constraints := (la, lb, [(k, (1 : F))]) :: st2.constraints }
-      pure ([(k, (1 : F))], st3)
+      dedupConstraintsAux (seen.insert key) (c :: acc) rest
+
+/-- Drop duplicate constraint rows in O(M) time using `Std.HashSet`, keeping the first
+    occurrence in program order. -/
+@[expose] def dedupConstraints (cs : List (Constraint F)) : List (Constraint F) :=
+  dedupConstraintsAux {} [] cs
 
 /-! ## AST-based witness and intermediate computation (memory-backed & chunked) -/
 
@@ -1148,35 +1328,54 @@ def compileLinComb (lc : List (ℕ × F)) (signalBase signalBytes numWords prime
     let restInstrs : List Instr := rest >>= fun (i, c) => term i c ++ [call "$fadd"]
     first ++ restInstrs
 
-/-- Discover intermediate signals induced by assertions (count and constraints). -/
+/-- Discover intermediate signals induced by assertions (count and lowered rows).
+    Uses the exact same `lowerAssert` as the R1CS exporter so intermediate signal
+    numbering stays in sync by construction. -/
 def discoverIntermediates (vm : VarMap) (flatOps : List (FlatOperation F)) (startSignal : ℕ) :
     Except String (ℕ × List (Constraint F)) := do
   let st ← flatOps.foldlM (fun (acc : FlattenState F) (op : FlatOperation F) =>
     match op with
-    | .assert e => do
-      let (_, acc') ← flattenExpr vm e acc
-      pure acc'
+    | .assert e => lowerAssert vm e acc
     | _ => pure acc
   ) ({ nextSignal := startSignal, constraints := [] } : FlattenState F)
   pure (st.nextSignal - startSignal, st.constraints.reverse)
 
 /-- Compile discovered intermediate constraints into chunked WASM functions.
+    Uses an O(1) monotonic watermark `nextDefined` (starting at `startSignal`) to
+    identify each defining row's fresh intermediate signal `k`, supporting both
+    plain defining rows (`la·lb = k`) and absorbing defining rows
+    (`la·lb = k + restLc`, computed as `k = la·lb - restLc`).
     Each chunk uses only `nw` fixed scratch locals (0 .. nw-1), storing each
-    computed intermediate `k` directly into signal memory (in Montgomery form
-    when `nw > 1`). -/
-def compileIntermediateChunks (vm : VarMap) (intConstraints : List (Constraint F)) :
-    List (List Instr) :=
+    computed intermediate directly into signal memory (in Montgomery form when `nw > 1`). -/
+def compileIntermediateChunks (vm : VarMap) (startSignal : ℕ)
+    (intConstraints : List (Constraint F)) : Except String (List (List Instr)) := do
   let nw := vm.numWords
-  let cb := intConstraints.foldl (fun (b : ChunkBuilder) (con : Constraint F) =>
-    match con with
-    | (la, lb, [(k, _)]) =>
-      let laInstrs := compileLinComb la vm.signalBase vm.signalBytes nw vm.prime
-      let lbInstrs := compileLinComb lb vm.signalBase vm.signalBytes nw vm.prime
-      let storeInstrs := storeMemLimbs (vm.signalAddr k) nw
-      b.addBlock (laInstrs ++ lbInstrs ++ [call "$fmul"] ++ storeInstrs)
-    | _ => b
-  ) {}
-  cb.finish
+  let (_, cb) ← intConstraints.foldlM (fun ((nextDefined, b) : ℕ × ChunkBuilder) (con : Constraint F) => do
+    let (la, lb, cside) := con
+    let fresh := cside.filter fun (i, _) => i ≥ nextDefined
+    match fresh with
+    | [] => pure (nextDefined, b)
+    | [(k, coeff)] =>
+      if coeff ≠ 1 then
+        .error s!"compileIntermediateChunks: intermediate {k} defined with coefficient {FiniteField.val coeff} ≠ 1"
+      else if k ≠ nextDefined then
+        .error s!"compileIntermediateChunks: non-contiguous intermediate {k} (expected {nextDefined})"
+      else
+        let laInstrs := compileLinComb la vm.signalBase vm.signalBytes nw vm.prime
+        let lbInstrs := compileLinComb lb vm.signalBase vm.signalBytes nw vm.prime
+        let restLc := cside.filter fun (i, _) => i ≠ k
+        let storeInstrs := storeMemLimbs (vm.signalAddr k) nw
+        let computeInstrs : List Instr :=
+          if restLc.isEmpty then
+            laInstrs ++ lbInstrs ++ [call "$fmul"] ++ storeInstrs
+          else
+            let restInstrs :=
+              compileLinComb (scaleLinComb (-1 : F) restLc) vm.signalBase vm.signalBytes nw vm.prime
+            laInstrs ++ lbInstrs ++ [call "$fmul"] ++ restInstrs ++ [call "$fadd"] ++ storeInstrs
+        pure (nextDefined + 1, b.addBlock computeInstrs)
+    | _ => .error "compileIntermediateChunks: a constraint row defines multiple fresh intermediates"
+  ) (startSignal, {})
+  pure cb.finish
 
 /-- Compile let-steps (`letF`/`letU`) of one witness op into the reusable
     linear-memory step frame at `vm.stepBase`, returning the updated `VarMap`
@@ -1344,8 +1543,13 @@ private def u32BytesLE (n : ℕ) : List ℕ :=
   (List.range 4).map fun i => (n >>> (8 * i)) % 256
 
 /-- Compile a validated `CircuitPlan` to a WASM binary module (LEB128-encoded WASM).
-    Shared by `compileModule` and `TopLevel.lean` so `prepareCircuitPlan` only runs once. -/
-def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
+    Shared by `compileModule` and `TopLevel.lean` so `prepareCircuitPlan` only runs once.
+    When `wireToOrigSig = some tbl` is supplied (from wire compaction after `--O1`/`--O2`),
+    `$getWitnessSize` returns `tbl.size` and `$getWitness(i)` checks `i < witnessSize`
+    before looking up `tbl[i]` in a static `u32` data-segment table to read the original
+    signal slot. -/
+def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F)
+    (wireToOrigSig : Option (Array ℕ) := none) :
     Except String ByteArray := do
   let fieldPrime := plan.vm.prime
   let numInputs := plan.vm.numInputs
@@ -1359,12 +1563,33 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   let startSignal := 1 + numInputs + plan.witnessCount
   let (numInt, intConstraints) ← discoverIntermediates plan.vm plan.flatOps startSignal
   let totalSignals := startSignal + numInt
+  let nFixed := numOutputs + numInputs
+  let wireTable : Option (Array ℕ) ←
+    match wireToOrigSig with
+    | none => pure none
+    | some tbl =>
+      if tbl.size < nFixed + 1 then
+        throw s!"compileModule: wire compaction table size ({tbl.size}) smaller than fixed prefix ({nFixed + 1})"
+      else if !(List.range (nFixed + 1)).all (fun i => tbl[i]? == some i) then
+        throw s!"compileModule: wire compaction table does not preserve identity on fixed prefix 0..{nFixed}"
+      else if tbl.any (fun origSig => origSig ≥ totalSignals) then
+        throw s!"compileModule: wire compaction table references out-of-range signal (totalSignals={totalSignals})"
+      else if !(List.range (tbl.size - 1)).all (fun i =>
+          match tbl[i]?, tbl[i + 1]? with
+          | some a, some b => a < b
+          | _, _ => false) then
+        throw "compileModule: wire compaction table entries must be strictly ascending and unique"
+      else pure (some tbl)
+  let witnessSize := match wireTable with
+    | some tbl => tbl.size
+    | none => totalSignals
   -- Linear memory layout:
   --   [0..3]                                    : computedFlag
   --   [srwmBase .. srwmBase + abiN32 * 4)       : SRWM (`abiN32` 32-bit words)
   --   [signalBase .. stepBase)                  : signal array (`totalSignals` × `nw` limbs)
   --   [stepBase .. inputTableBase)              : reusable let-step frame (`maxSteps` × `nw` limbs)
-  --   [inputTableBase .. memNeeded)             : optional lenient-mode input address table
+  --   [inputTableBase .. wireTableBase)         : optional lenient-mode input address table
+  --   [wireTableBase .. memNeeded)              : optional compacted wire→origSignal table (`u32` each)
   let stepBase := signalBase + totalSignals * signalBytes
   let vm := { plan.vm with stepBase }
   let inputsContiguous ← (List.range numInputs).foldlM (fun ok j => do
@@ -1373,18 +1598,23 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
   let needsInputTable := inputNames.isEmpty ∧ !inputsContiguous
   let inputTableBase := stepBase + plan.maxSteps * signalBytes
   let inputTableBytes := if needsInputTable then numInputs * bytesPerI32 else 0
-  let memNeeded := inputTableBase + inputTableBytes
+  let wireTableBase := inputTableBase + inputTableBytes
+  let wireTableBytes := match wireTable with
+    | some tbl => tbl.size * bytesPerI32
+    | none => 0
+  let memNeeded := wireTableBase + wireTableBytes
   if memNeeded + signalBytes ≥ wasmMaxMemBytes then
     throw "compileModule: required linear memory exceeds 32-bit WASM address space"
   let memPages := max 1 ((memNeeded + wasmPageMask) / wasmPageSize)
   -- Compile witness ops and intermediates into bounded chunks
   let (_, witnessChunksBuilder) ← processFlatOps plan.flatOps vm numInputs {}
   let computeFuncs := buildChunkedFuncs "$compute" (computeChunkLocals nw) witnessChunksBuilder.finish
-  let intFuncs :=
-    if numInt = 0 then []
-    else
+  let intFuncs ←
+    if numInt = 0 then pure []
+    else do
       let intLocals := (List.range nw).map fun w => (s!"$t{w}", ValType.i64)
-      buildChunkedFuncs "$computeIntermediates" intLocals (compileIntermediateChunks vm intConstraints)
+      let chunks ← compileIntermediateChunks vm startSignal intConstraints
+      pure (buildChunkedFuncs "$computeIntermediates" intLocals chunks)
   -- Build $runWitness: converts inputs to Montgomery, computes witnesses and
   -- intermediates, converts all signals back to normal form, sets computedFlag.
   let setSig0Mont : List Instr :=
@@ -1436,6 +1666,12 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     body := setSig0Mont ++ convertInputsLoop ++ runCalls ++ convertOutputsLoop
       ++ [ i32.const computedFlagAddr, i32.const computedFlagSet, i32.store 0 ]
   }
+  -- Optional compacted wire→origSignal indirection before reading the signal slot.
+  let gwRemap : List Instr := match wireTable with
+    | some _ =>
+      [ local.get 0, i32.const bytesPerI32, .binop .i32 .mul,
+        .memLoad .i32 wireTableBase alignmentI32, local.set 0 ]
+    | none => []
   -- Tail of getWitness: copy the low `abiN32` 32-bit words of signal $i to SRWM
   -- (normal-form values fit in `abiNw` 64-bit limbs, so upper internal limbs are 0).
   let gwTail : List Instr := (List.range abiN32) >>= fun w =>
@@ -1499,7 +1735,7 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
     { name := "$getWitnessSize"
       exportName := some "getWitnessSize"
       results := [.i32]
-      body := [i32.const totalSignals] },
+      body := [i32.const witnessSize] },
     { name := "$setInputSignal"
       exportName := some "setInputSignal"
       params := [("$hMSB", .i32), ("$hLSB", .i32), ("$idx", .i32)]
@@ -1553,9 +1789,9 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
       exportName := some "getWitness"
       params := [("$i", .i32)]
       body :=
-        [ local.get 0, i32.const totalSignals, i32.ge_u,
+        [ local.get 0, i32.const witnessSize, i32.ge_u,
           if_ none [.unreachable] [] ]
-        ++ ensureComputed ++ gwTail },
+        ++ ensureComputed ++ gwRemap ++ gwTail },
     { name := "$getMessageChar"
       exportName := some "getMessageChar"
       results := [.i32]
@@ -1599,9 +1835,18 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F) :
         pure ((u32BytesLE addr).reverse ++ acc)) []
       pure [(inputTableBase, bytesRev.reverse)]
     else pure []
+  let wireTableSegment : List (ℕ × List ℕ) :=
+    match wireTable with
+    | some tbl =>
+      if tbl.isEmpty then []
+      else
+        let bytesRev := tbl.foldl (fun (acc : List ℕ) origSig =>
+          (u32BytesLE origSig).reverse ++ acc) []
+        [(wireTableBase, bytesRev.reverse)]
+    | none => []
   let module : Ast.Module := {
     memoryPages := memPages
-    dataSegments := (signalBase, signalInit) :: inputTableSegment
+    dataSegments := (signalBase, signalInit) :: inputTableSegment ++ wireTableSegment
     funcs := arithFuncs ++ computeFuncs ++ intFuncs ++ [runWitnessFunc, witnessFunc] ++ abiFuncs
   }
   Binary.Module.toBinary module

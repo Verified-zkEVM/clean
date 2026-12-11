@@ -1,10 +1,13 @@
 module
 
 public import Clean.Circuit
+public import Clean.Circuit.Simplify
+public import Clean.Circuit.SimplifyFormal
 public import Clean.Circuit.WitnessIRLimbs
 public import Clean.Circuit.WitnessReads
 public import Clean.Examples.WitnessExport
 public import Clean.Utils.FiniteField
+public import Clean.Utils.LinearElim
 public import Clean.Utils.BinaryField
 public import Clean.Utils.PairingPrimes
 public import Clean.Utils.SourceSinkPath
@@ -78,4 +81,7 @@ public import Clean.Gadgets.SHA256.SHA256Compress
 public import Clean.Backends.Circom.Ast
 public import Clean.Backends.Circom.Compile
 public import Clean.Backends.Circom.R1CS
+public import Clean.Backends.Circom.R1CSSemantics
+public import Clean.Backends.Circom.Optimize
 public import Clean.Backends.Circom.TopLevel
+public import Clean.Backends.Circom.R1CSSoundness
