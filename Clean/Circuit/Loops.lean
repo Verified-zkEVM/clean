@@ -1,7 +1,14 @@
 /-
-`Circuit` loop combinators (`mapFinRange`, `map`, `forEach`, `foldl`, `foldlRange`,
-and `foldlDynamic` / `foldlRangeDynamic`) with `ConstantLength` / `ConstantOutput`
-`circuit_norm` simplification lemmas.
+This file proves some properties about `forM`, `mapM`, and `foldlM` monad loops when used in a `Circuit`,
+typically leveraging a `ConstantLength` assumption on the loop body.
+
+The end result are loop methods `Circuit.{mapFinRange, map, forEach, foldl, foldlRange}` that simplify
+under `circuit_norm` in every way we need them to.
+
+`foldl` and `foldlRange` require `ConstantOutput`: the body's output must not depend on the loop state.
+`foldlDynamic` and `foldlRangeDynamic` drop that requirement, at the price of weaker simplification:
+their output stays a `Fin.foldl`, and the loop state in each step is a `FoldlM.foldlAcc` instead of
+the previous step's output.
 -/
 module
 

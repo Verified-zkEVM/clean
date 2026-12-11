@@ -11,9 +11,15 @@ variable {F : Type} [FiniteField F]
 variable {Message : TypeMap} [ProvableType Message]
 
 /-
-Abstract channel-balance theory (`BalancedInteractions`, `Balance`): proves what
-guarantee/requirement propagation properties follow when every pulled message on a
-channel is matched by a pushed message.
+## Channel balance
+
+This module treats channel interactions as multisets of pushed and pulled messages and asks what
+properties can be deduced from the condition of _balance_: that every pulled message is matched
+by a pushed one.
+
+What balance means depends on the proof system. `BalancedInteractions` collects the facts that the
+soundness theory uses, and a `Balance` is a check that a verifier performs on the interactions
+with a channel, together with the proof that the check implies these facts.
 -/
 
 namespace Interaction

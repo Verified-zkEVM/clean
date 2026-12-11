@@ -1,7 +1,16 @@
 /-
-Foundational justification for `FormalCircuit` and `FormalAssertion`: proves that
-the compositional `ConstraintsHold.Soundness` / `Completeness` definitions imply
-unfolded flat-operation soundness and existential completeness (via `computableWitnesses`).
+This file provides a justification for our definitions of `FormalCircuit` and `FormalAssertion`.
+
+In those definitions, we use modified statements for `ConstraintsHold` and `UsesLocalWitnesses`,
+where subcircuits replace the original statement with a new one that is easier to reason about during proofs.
+
+Here, we prove soundness and completeness using the _original_ statements.
+
+This ensures that the `FormalCircuit` and `FormalAssertion` definitions are not accidentally weaker than they should be.
+
+Completeness ends in an existence statement: for every input that satisfies the assumptions, the
+honest prover environment, built by running the circuit's witness generators, satisfies the
+constraints. It exists because witness generators only read earlier cells (`computableWitnesses`).
 -/
 module
 
