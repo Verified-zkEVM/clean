@@ -160,6 +160,35 @@ def absorbBlock (state : Vector ℕ 25) (block : Vector ℕ RATE) : Vector ℕ 2
 def absorbBlocks (blocks : List (Vector ℕ RATE)) : Vector ℕ 25 :=
   blocks.foldl absorbBlock initialState
 
+/-- Original/Ethereum Keccak-256 over a byte array (`0x01` domain separator, rate 136 bytes =
+17 little-endian 64-bit lanes), built directly on `keccakPermutation`.
+Note that `keccakPermutation` indexes the 5×5 state in column-major order `5 * x + y`,
+whereas the Keccak byte stream orders lanes in row-major order `k ↦ (k % 5, k / 5)`. -/
+def keccak256Bytes (msg : Array UInt8) : Vector UInt8 32 := Id.run do
+  let rate := 136
+  let padZeros := (rate - (msg.size + 1) % rate) % rate
+  let mut padded := msg.push 0x01
+  for _ in [0:padZeros] do
+    padded := padded.push 0x00
+  let lastIdx := padded.size - 1
+  padded := padded.set! lastIdx (padded[lastIdx]! ||| 0x80)
+  let mut state : Vector ℕ 25 := initialState
+  let nBlocks := padded.size / rate
+  for b in [0:nBlocks] do
+    let off := b * rate
+    for k in [0:17] do
+      let mut lane : ℕ := 0
+      for j in [0:8] do
+        lane := lane + (padded[off + 8 * k + j]!.toNat <<< (8 * j))
+      let idx := 5 * (k % 5) + k / 5
+      state := state.set! idx (state[idx]! ^^^ lane)
+    state := keccakPermutation state
+  return Vector.mapFinRange 32 fun i =>
+    let k := i.val / 8
+    let j := i.val % 8
+    let idx := 5 * (k % 5) + k / 5
+    UInt8.ofNat ((state[idx]! >>> (8 * j)) &&& 0xff)
+
 end Specs.Keccak256
 
 namespace Specs.Keccak256.Tests

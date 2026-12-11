@@ -951,6 +951,7 @@ instance : Fact (p1009 > 2) := ⟨by unfold p1009; decide⟩
     let wtnsPath := s!"{dir}/witness.wtns"
     let ptau0 := s!"{dir}/pot5_0.ptau"
     let ptauF := s!"{dir}/pot5_final.ptau"
+    let zkey0Path := s!"{dir}/circuit_0.zkey"
     let zkeyPath := s!"{dir}/circuit.zkey"
     let vkeyPath := s!"{dir}/vkey.json"
     let proofPath := s!"{dir}/proof.json"
@@ -975,7 +976,8 @@ instance : Fact (p1009 > 2) := ⟨by unfold p1009; decide⟩
     runSnark #["wtns", "check", r1csPath, wtnsPath]
     runSnark #["powersoftau", "new", "bls12381", "5", ptau0]
     runSnark #["powersoftau", "prepare", "phase2", ptau0, ptauF]
-    runSnark #["groth16", "setup", r1csPath, ptauF, zkeyPath]
+    runSnark #["groth16", "setup", r1csPath, ptauF, zkey0Path]
+    runSnark #["zkey", "contribute", zkey0Path, zkeyPath, "-e=clean-ci-test"]
     runSnark #["zkey", "export", "verificationkey", zkeyPath, vkeyPath]
     runSnark #["groth16", "prove", zkeyPath, wtnsPath, proofPath, pubPath]
     runSnark #["groth16", "verify", vkeyPath, pubPath, proofPath]
@@ -1216,6 +1218,7 @@ def quadOutputFormal (p : ℕ) [Fact p.Prime] : FormalCircuit (F p) field (field
     let pot0 := s!"{dir}/pot6_0000.ptau"
     let pot1 := s!"{dir}/pot6_0001.ptau"
     let potFinal := s!"{dir}/pot6_final.ptau"
+    let zkey0Path := s!"{dir}/circuit_0.zkey"
     let zkeyPath := s!"{dir}/circuit.zkey"
     let vkeyPath := s!"{dir}/vkey.json"
     let proofPath := s!"{dir}/proof.json"
@@ -1238,7 +1241,8 @@ def quadOutputFormal (p : ℕ) [Fact p.Prime] : FormalCircuit (F p) field (field
     let _ ← runSnark "pot new" #["powersoftau", "new", "bn128", "6", pot0]
     let _ ← runSnark "pot contribute" #["powersoftau", "contribute", pot0, pot1, "--name=test", "-e=clean_test"]
     let _ ← runSnark "pot prepare" #["powersoftau", "prepare", "phase2", pot1, potFinal]
-    let _ ← runSnark "groth16 setup" #["groth16", "setup", r1csPath, potFinal, zkeyPath]
+    let _ ← runSnark "groth16 setup" #["groth16", "setup", r1csPath, potFinal, zkey0Path]
+    let _ ← runSnark "zkey contribute" #["zkey", "contribute", zkey0Path, zkeyPath, "-e=clean-ci-test"]
     let _ ← runSnark "export vkey" #["zkey", "export", "verificationkey", zkeyPath, vkeyPath]
     let _ ← runSnark "groth16 prove" #["groth16", "prove", zkeyPath, wtnsPath, proofPath, pubPath]
     let verifyOut ← runSnark "groth16 verify" #["groth16", "verify", vkeyPath, pubPath, proofPath]
