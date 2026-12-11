@@ -557,6 +557,57 @@ def evalSym (w : ℕ → F) (s : SymResult F) : F :=
     simp only [List.reverse_cons, evalProds_append, evalProds_cons, evalProds_nil, add_zero, ih]
     ring
 
+theorem evalLC_coalesceSortedAux (w : ℕ → F) :
+    ∀ (rest : LinComb F) (curSig : ℕ) (curCoeff : F) (acc : LinComb F),
+      evalLC w (coalesceSortedAux curSig curCoeff acc rest) =
+        evalLC w acc + curCoeff * w curSig + evalLC w rest
+  | [], curSig, curCoeff, acc => by
+    unfold coalesceSortedAux
+    split_ifs with h
+    · have hrev : evalLC w acc.reverse = evalLC w acc := ((List.reverse_perm acc).map _).sum_eq
+      rw [hrev, h]; simp
+    · have hrev : evalLC w ((curSig, curCoeff) :: acc).reverse = evalLC w ((curSig, curCoeff) :: acc) :=
+        ((List.reverse_perm _).map _).sum_eq
+      rw [hrev, evalLC_cons, evalLC_nil]
+      ring
+  | (i, c) :: rest, curSig, curCoeff, acc => by
+    unfold coalesceSortedAux
+    split_ifs with hij hc
+    · subst hij
+      rw [evalLC_coalesceSortedAux, evalLC_cons]
+      ring
+    · rw [evalLC_coalesceSortedAux, evalLC_cons, hc]
+      ring
+    · rw [evalLC_coalesceSortedAux, evalLC_cons, evalLC_cons]
+      ring
+
+@[simp] theorem evalLC_normalizeLinComb (w : ℕ → F) (raw : LinComb F) :
+    evalLC w (normalizeLinComb raw) = evalLC w raw := by
+  unfold normalizeLinComb
+  have hperm : (raw.mergeSort fun a b => a.1 ≤ b.1).Perm raw := List.mergeSort_perm raw _
+  have hev : evalLC w (raw.mergeSort fun a b => a.1 ≤ b.1) = evalLC w raw :=
+    (hperm.map _).sum_eq
+  cases hs : raw.mergeSort (fun a b => a.1 ≤ b.1) with
+  | nil => rw [← hev, hs]
+  | cons hd tl =>
+    obtain ⟨i, c⟩ := hd
+    rw [evalLC_coalesceSortedAux, evalLC_nil, zero_add, ← evalLC_cons, ← hs, hev]
+
+theorem evalLC_pushScaledLin (w : ℕ → F) (k : F) (lc acc : LinComb F) :
+    evalLC w (pushScaledLin k lc acc) = evalLC w acc + k * evalLC w lc := by
+  induction lc generalizing acc with
+  | nil => simp [pushScaledLin]
+  | cons hd tl ih =>
+    obtain ⟨i, c⟩ := hd
+    unfold pushScaledLin at ih ⊢
+    simp only [List.foldl_cons]
+    rw [ih]
+    split_ifs with hkc
+    · simp only [evalLC_cons]
+      linear_combination -(w i) * hkc
+    · simp only [evalLC_cons]
+      ring
+
 theorem evalProds_pushScaledProds (w : ℕ → F) (k : F)
     (ps acc : List (F × LinComb F × LinComb F)) :
     evalProds w (pushScaledProds k ps acc) = evalProds w acc + k * evalProds w ps := by
@@ -804,8 +855,8 @@ theorem symExprAcc_mono (vm : VarMap) :
         simp only [hb] at h
         have h1 := symExprAcc_mono vm a [] [] st st1 linA prodsA ha
         have h2 := symExprAcc_mono vm b [] [] st1 st2 linB prodsB hb
-        set sa : SymResult F := ⟨linA, prodsA.reverse⟩
-        set sb : SymResult F := ⟨linB, prodsB.reverse⟩
+        set sa : SymResult F := ⟨normalizeLinComb linA, prodsA.reverse⟩
+        set sb : SymResult F := ⟨normalizeLinComb linB, prodsB.reverse⟩
         cases hca : symConst? sa with
         | some ca =>
           simp only [hca] at h
@@ -857,16 +908,14 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
     | ok sig =>
       simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, _⟩ := h
-      simp only [evalLC_addLinCombs, evalLC_cons, evalLC_nil, one_mul, add_zero, Expression.eval,
-        ← envOfWitness_get_of_signalOfVar hs]
+      simp only [evalLC_cons, one_mul, Expression.eval, ← envOfWitness_get_of_signalOfVar hs]
       ring
   | Expression.const k, accLin, accProds, st, st', lin', prods', h, _ => by
     simp only [symExprAcc, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl, _⟩ := h
     split_ifs with hk
     · subst hk; simp [Expression.eval]
-    · simp only [evalLC_addLinCombs, evalLC_cons, evalLC_nil, h0, mul_one, add_zero,
-        Expression.eval]
+    · simp only [evalLC_cons, h0, mul_one, Expression.eval]
       ring
   | add a b, accLin, accProds, st, st', lin', prods', h, hh => by
     unfold symExprAcc at h
@@ -897,8 +946,8 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
         obtain ⟨linB, prodsB, st2⟩ := rb
         simp only [hb] at h
         have hmonoB := (symExprAcc_mono vm b [] [] st1 st2 linB prodsB hb).2
-        set sa : SymResult F := ⟨linA, prodsA.reverse⟩
-        set sb : SymResult F := ⟨linB, prodsB.reverse⟩
+        set sa : SymResult F := ⟨normalizeLinComb linA, prodsA.reverse⟩
+        set sb : SymResult F := ⟨normalizeLinComb linB, prodsB.reverse⟩
         cases hca : symConst? sa with
         | some ca =>
           simp only [hca] at h
@@ -908,7 +957,7 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
             have eva := symExprAcc_eval vm h0 a [] [] st st1 linA prodsA ha
               (fun c hc => hh c (hmonoB c hc))
             have hka := symConst?_eq_some h0 hca
-            simp only [evalSym, sa, evalProds_reverse, eva, evalLC_nil, evalProds_nil,
+            simp only [evalSym, sa, evalLC_normalizeLinComb, evalProds_reverse, eva, evalLC_nil, evalProds_nil,
               zero_add] at hka
             rw [h0a] at hka
             simp only [Expression.eval, hka, zero_mul, add_zero]
@@ -918,10 +967,10 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
               (fun c hc => hh c (hmonoB c hc))
             have evb := symExprAcc_eval vm h0 b [] [] st1 st2 linB prodsB hb hh
             have hka := symConst?_eq_some h0 hca
-            simp only [evalSym, sa, evalProds_reverse, eva, evalLC_nil, evalProds_nil,
+            simp only [evalSym, sa, evalLC_normalizeLinComb, evalProds_reverse, eva, evalLC_nil, evalProds_nil,
               zero_add] at hka
             simp only [evalLC_nil, evalProds_nil, zero_add] at evb
-            simp only [evalLC_addLinCombs, evalLC_scaleLinComb, evalProds_pushScaledProds,
+            simp only [evalLC_pushScaledLin, evalLC_normalizeLinComb, evalProds_pushScaledProds,
               evalProds_reverse, Expression.eval, hka, ← evb]
             ring
         | none =>
@@ -933,7 +982,7 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
               obtain ⟨rfl, rfl, rfl⟩ := h
               have evb := symExprAcc_eval vm h0 b [] [] st1 st2 linB prodsB hb hh
               have hkb := symConst?_eq_some h0 hcb
-              simp only [evalSym, sb, evalProds_reverse, evb, evalLC_nil, evalProds_nil,
+              simp only [evalSym, sb, evalLC_normalizeLinComb, evalProds_reverse, evb, evalLC_nil, evalProds_nil,
                 zero_add] at hkb
               rw [h0b] at hkb
               simp only [Expression.eval, hkb, mul_zero, add_zero]
@@ -943,10 +992,10 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
                 (fun c hc => hh c (hmonoB c hc))
               have evb := symExprAcc_eval vm h0 b [] [] st1 st2 linB prodsB hb hh
               have hkb := symConst?_eq_some h0 hcb
-              simp only [evalSym, sb, evalProds_reverse, evb, evalLC_nil, evalProds_nil,
+              simp only [evalSym, sb, evalLC_normalizeLinComb, evalProds_reverse, evb, evalLC_nil, evalProds_nil,
                 zero_add] at hkb
               simp only [evalLC_nil, evalProds_nil, zero_add] at eva
-              simp only [evalLC_addLinCombs, evalLC_scaleLinComb, evalProds_pushScaledProds,
+              simp only [evalLC_pushScaledLin, evalLC_normalizeLinComb, evalProds_pushScaledProds,
                 evalProds_reverse, Expression.eval, hkb, ← eva]
               ring
           | none =>
@@ -965,8 +1014,8 @@ theorem symExprAcc_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1) :
             have evb := symExprAcc_eval vm h0 b [] [] st1 st2 linB prodsB hb hh2
             have evOpA := symOperand_eval sa st2 hhA
             have evOpB := symOperand_eval sb opA.2 hh
-            simp only [evalSym, sa, sb, evalProds_reverse, eva, evb, evalLC_nil, evalProds_nil,
-              zero_add] at evOpA evOpB
+            simp only [evalSym, sa, sb, evalLC_normalizeLinComb, evalProds_reverse, eva, evb,
+              evalLC_nil, evalProds_nil, zero_add] at evOpA evOpB
             simp only [evalProds_cons, one_mul, Expression.eval, opA, opB, sa, sb, evOpA, evOpB]
             ring
 
@@ -984,7 +1033,8 @@ theorem symExpr_eval (vm : VarMap) {w : ℕ → F} (h0 : w 0 = 1)
     simp only [ha, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     have hev := symExprAcc_eval vm h0 e [] [] st st1 lin prods ha hh
-    simp only [evalSym, evalProds_reverse, hev, evalLC_nil, evalProds_nil, zero_add]
+    simp only [evalSym, evalLC_normalizeLinComb, evalProds_reverse, hev, evalLC_nil, evalProds_nil,
+      zero_add]
 
 theorem lowerAssert_mono (vm : VarMap) (e : Expression F) (st st' : FlattenState F)
     (h : lowerAssert vm e st = .ok st') :
@@ -1207,6 +1257,63 @@ omit [FiniteField F] in
 theorem prodsBelow_reverse {bound : ℕ} {ps : List (F × LinComb F × LinComb F)}
     (h : ProdsBelow bound ps) : ProdsBelow bound ps.reverse :=
   fun c a b hab => h c a b (List.mem_reverse.mp hab)
+
+theorem lcBelow_coalesceSortedAux {bound : ℕ} :
+    ∀ (rest : LinComb F) (curSig : ℕ) (curCoeff : F) (acc : LinComb F),
+      curSig < bound → LCBelow bound acc → LCBelow bound rest →
+      LCBelow bound (coalesceSortedAux curSig curCoeff acc rest)
+  | [], curSig, curCoeff, acc, hcur, hacc, _ => by
+    unfold coalesceSortedAux
+    split_ifs
+    · intro j d hj; exact hacc j d (List.mem_reverse.mp hj)
+    · intro j d hj
+      rcases List.mem_cons.mp (List.mem_reverse.mp hj) with heq | hmem
+      · obtain ⟨rfl, _⟩ := Prod.mk.inj heq; exact hcur
+      · exact hacc j d hmem
+  | (i, c) :: rest, curSig, curCoeff, acc, hcur, hacc, hrest => by
+    have hi : i < bound := hrest i c (List.mem_cons_self ..)
+    have htl : LCBelow bound rest := fun j d hj => hrest j d (List.mem_cons_of_mem _ hj)
+    unfold coalesceSortedAux
+    split_ifs
+    · exact lcBelow_coalesceSortedAux rest curSig (curCoeff + c) acc hcur hacc htl
+    · exact lcBelow_coalesceSortedAux rest i c acc hi hacc htl
+    · refine lcBelow_coalesceSortedAux rest i c ((curSig, curCoeff) :: acc) hi ?_ htl
+      intro j d hj
+      rcases List.mem_cons.mp hj with heq | hmem
+      · obtain ⟨rfl, _⟩ := Prod.mk.inj heq; exact hcur
+      · exact hacc j d hmem
+
+theorem lcBelow_normalizeLinComb {bound : ℕ} {raw : LinComb F} (h : LCBelow bound raw) :
+    LCBelow bound (normalizeLinComb raw) := by
+  unfold normalizeLinComb
+  have hmem : ∀ p ∈ raw.mergeSort (fun a b => a.1 ≤ b.1), p ∈ raw :=
+    fun p hp => (List.mem_mergeSort (l := raw)).mp hp
+  cases hs : raw.mergeSort (fun a b => a.1 ≤ b.1) with
+  | nil => intro _ _ hm; simp at hm
+  | cons hd tl =>
+    obtain ⟨i, c⟩ := hd
+    apply lcBelow_coalesceSortedAux tl i c []
+    · exact h i c (hmem (i, c) (hs ▸ List.mem_cons_self ..))
+    · intro _ _ hm; simp at hm
+    · intro j d hj; exact h j d (hmem (j, d) (hs ▸ List.mem_cons_of_mem _ hj))
+
+theorem lcBelow_pushScaledLin {bound : ℕ} {k : F} {lc acc : LinComb F}
+    (hlc : LCBelow bound lc) (hacc : LCBelow bound acc) :
+    LCBelow bound (pushScaledLin k lc acc) := by
+  induction lc generalizing acc with
+  | nil => exact hacc
+  | cons hd tl ih =>
+    obtain ⟨i, c⟩ := hd
+    unfold pushScaledLin at ih ⊢
+    simp only [List.foldl_cons]
+    apply ih (fun j d hj => hlc j d (List.mem_cons_of_mem _ hj))
+    split_ifs
+    · exact hacc
+    · intro j d hj
+      rcases List.mem_cons.mp hj with hEq | htl
+      · obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
+        exact hlc j c (List.mem_cons_self ..)
+      · exact hacc j d htl
 
 theorem prodsBelow_pushScaledProds {bound : ℕ} {k : F}
     {ps acc : List (F × LinComb F × LinComb F)}
@@ -1432,13 +1539,13 @@ theorem symExprAcc_complete (vm : VarMap) (env : Environment F) (base : ℕ)
     | ok sig =>
       simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
-      refine ⟨lcBelow_addLinCombs hlinB ?_, hprodsB, hcb, w, fun _ _ => rfl, hhold, ?_⟩
+      refine ⟨?_, hprodsB, hcb, w, fun _ _ => rfl, hhold, ?_⟩
       · intro j c hj
-        simp only [List.mem_singleton, Prod.ext_iff] at hj
-        obtain ⟨rfl, _⟩ := hj
-        exact Nat.lt_of_lt_of_le (hsigLt i.index j hs) hbaseSt
-      · simp only [evalLC_addLinCombs, evalLC_cons, evalLC_nil, one_mul, add_zero,
-          Expression.eval, hvar i.index sig hs]
+        rcases List.mem_cons.mp hj with hEq | htl
+        · obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
+          exact Nat.lt_of_lt_of_le (hsigLt i.index j hs) hbaseSt
+        · exact hlinB j c htl
+      · simp only [evalLC_cons, one_mul, Expression.eval, hvar i.index sig hs]
         ring
   | Expression.const k, accLin, accProds, st, st', lin', prods', h, hbaseSt, hlinB, hprodsB, hcb, w, h0, _, hhold => by
     simp only [symExprAcc, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -1446,13 +1553,13 @@ theorem symExprAcc_complete (vm : VarMap) (env : Environment F) (base : ℕ)
     split_ifs with hk
     · subst hk
       exact ⟨hlinB, hprodsB, hcb, w, fun _ _ => rfl, hhold, by simp [Expression.eval]⟩
-    · refine ⟨lcBelow_addLinCombs hlinB ?_, hprodsB, hcb, w, fun _ _ => rfl, hhold, ?_⟩
+    · refine ⟨?_, hprodsB, hcb, w, fun _ _ => rfl, hhold, ?_⟩
       · intro j c hj
-        simp only [List.mem_singleton, Prod.ext_iff] at hj
-        obtain ⟨rfl, _⟩ := hj
-        omega
-      · simp only [evalLC_addLinCombs, evalLC_cons, evalLC_nil, h0, mul_one, add_zero,
-          Expression.eval]
+        rcases List.mem_cons.mp hj with hEq | htl
+        · obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
+          omega
+        · exact hlinB j c htl
+      · simp only [evalLC_cons, h0, mul_one, Expression.eval]
         ring
   | add a b, accLin, accProds, st, st', lin', prods', h, hbaseSt, hlinB, hprodsB, hcb, w, h0, hvar, hhold => by
     unfold symExprAcc at h
@@ -1504,17 +1611,19 @@ theorem symExprAcc_complete (vm : VarMap) (env : Environment F) (base : ℕ)
           symExprAcc_complete vm env base hbase hsigLt b [] [] st1 st2 linB prodsB hb
             (Nat.le_trans hbaseSt hmonoA) (hnilL _) (hnilP _) hcba w1 h0_1 hvar1 hh1
         have h0_2 : w2 0 = 1 := (hag2 0 (by omega)).trans h0_1
-        set sa : SymResult F := ⟨linA, prodsA.reverse⟩
-        set sb : SymResult F := ⟨linB, prodsB.reverse⟩
-        have hsba : SymBelow st1.nextSignal sa := ⟨hlinA, prodsBelow_reverse hprodsA⟩
-        have hsbb : SymBelow st2.nextSignal sb := ⟨hlinB', prodsBelow_reverse hprodsB'⟩
+        set sa : SymResult F := ⟨normalizeLinComb linA, prodsA.reverse⟩
+        set sb : SymResult F := ⟨normalizeLinComb linB, prodsB.reverse⟩
+        have hsba : SymBelow st1.nextSignal sa := ⟨lcBelow_normalizeLinComb hlinA, prodsBelow_reverse hprodsA⟩
+        have hsbb : SymBelow st2.nextSignal sb := ⟨lcBelow_normalizeLinComb hlinB', prodsBelow_reverse hprodsB'⟩
         have hsba2 : SymBelow st2.nextSignal sa := symBelow_mono hmonoB hsba
         have evaSym : evalSym w1 sa = Expression.eval env a := by
-          simp only [evalSym, sa, evalProds_reverse, eva, evalLC_nil, evalProds_nil, zero_add]
+          simp only [evalSym, sa, evalLC_normalizeLinComb, evalProds_reverse, eva, evalLC_nil,
+            evalProds_nil, zero_add]
         have eva2 : evalSym w2 sa = Expression.eval env a :=
           (evalSym_congr_below hsba hag2).trans evaSym
         have evbSym : evalSym w2 sb = Expression.eval env b := by
-          simp only [evalSym, sb, evalProds_reverse, evb, evalLC_nil, evalProds_nil, zero_add]
+          simp only [evalSym, sb, evalLC_normalizeLinComb, evalProds_reverse, evb, evalLC_nil,
+            evalProds_nil, zero_add]
         have hag12 : ∀ i < st.nextSignal, w2 i = w i := fun i hi =>
           (hag2 i (Nat.lt_of_lt_of_le hi hmonoA)).trans (hag1 i hi)
         have haccLin2 : LCBelow st2.nextSignal accLin :=
@@ -1537,11 +1646,11 @@ theorem symExprAcc_complete (vm : VarMap) (env : Environment F) (base : ℕ)
             simp only [Expression.eval, ← eva2, hka, zero_mul, add_zero]
           · simp only [Except.ok.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
-            refine ⟨lcBelow_addLinCombs haccLin2 (lcBelow_scaleLinComb hsbb.1),
+            refine ⟨lcBelow_pushScaledLin hsbb.1 haccLin2,
               prodsBelow_pushScaledProds hsbb.2 haccProds2, hcbb, w2, hag12, hh2, ?_⟩
             simp only [Expression.eval]
             rw [← eva2, hka, ← evbSym]
-            simp only [evalLC_addLinCombs, evalLC_scaleLinComb, evalProds_pushScaledProds,
+            simp only [evalLC_pushScaledLin, evalProds_pushScaledProds,
               hevAccLin2, hevAccProds2, evalSym, sb]
             ring
         | none =>
@@ -1558,11 +1667,11 @@ theorem symExprAcc_complete (vm : VarMap) (env : Environment F) (base : ℕ)
               simp only [Expression.eval, ← evbSym, hkb, mul_zero, add_zero]
             · simp only [Except.ok.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, rfl, rfl⟩ := h
-              refine ⟨lcBelow_addLinCombs haccLin2 (lcBelow_scaleLinComb hsba2.1),
+              refine ⟨lcBelow_pushScaledLin hsba2.1 haccLin2,
                 prodsBelow_pushScaledProds hsba2.2 haccProds2, hcbb, w2, hag12, hh2, ?_⟩
               simp only [Expression.eval]
               rw [← evbSym, hkb, ← eva2]
-              simp only [evalLC_addLinCombs, evalLC_scaleLinComb, evalProds_pushScaledProds,
+              simp only [evalLC_pushScaledLin, evalProds_pushScaledProds,
                 hevAccLin2, hevAccProds2, evalSym, sa]
               ring
           | none =>
@@ -1623,8 +1732,8 @@ theorem symExpr_complete (vm : VarMap) (env : Environment F) (base : ℕ)
     obtain ⟨hlin, hprods, hcb', w', hag, hh', hev⟩ :=
       symExprAcc_complete vm env base hbase hsigLt e [] [] st st1 lin prods ha
         hbaseSt (fun _ _ hm => by simp at hm) (fun _ _ _ hm => by simp at hm) hcb w h0 hvar hhold
-    refine ⟨⟨hlin, prodsBelow_reverse hprods⟩, hcb', w', hag, hh', ?_⟩
-    simp only [evalSym, evalProds_reverse, hev, evalLC_nil, evalProds_nil, zero_add]
+    refine ⟨⟨lcBelow_normalizeLinComb hlin, prodsBelow_reverse hprods⟩, hcb', w', hag, hh', ?_⟩
+    simp only [evalSym, evalLC_normalizeLinComb, evalProds_reverse, hev, evalLC_nil, evalProds_nil, zero_add]
 
 theorem lowerAssert_complete (vm : VarMap) (env : Environment F) (base : ℕ)
     (hbase : 1 ≤ base)

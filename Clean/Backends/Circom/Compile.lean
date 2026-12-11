@@ -1161,6 +1161,29 @@ structure SymResult (F : Type) where
     let row := absorbingDefRow c a b (addLinCombs s.lin acc) k
     ([(k, (1 : F))], { nextSignal := k + 1, constraints := row :: st1.constraints })
 
+/-- Tail-recursive linear coalescing of a signal-sorted `(sig, coeff)` list,
+    summing duplicate signal indices and dropping zero coefficients. -/
+@[expose] def coalesceSortedAux (curSig : ℕ) (curCoeff : F) (acc : LinComb F) :
+    LinComb F → LinComb F
+  | [] => (if curCoeff = 0 then acc else (curSig, curCoeff) :: acc).reverse
+  | (i, c) :: rest =>
+    if i = curSig then coalesceSortedAux curSig (curCoeff + c) acc rest
+    else if curCoeff = 0 then coalesceSortedAux i c acc rest
+    else coalesceSortedAux i c ((curSig, curCoeff) :: acc) rest
+
+/-- Normalize a raw `(sig, coeff)` accumulator into a canonical strictly ascending,
+    duplicate-free, nonzero `LinComb F` in O(N log N). -/
+@[expose] def normalizeLinComb (raw : LinComb F) : LinComb F :=
+  match raw.mergeSort fun a b => a.1 ≤ b.1 with
+  | [] => []
+  | (i, c) :: rest => coalesceSortedAux i c [] rest
+
+/-- Accumulate scaled non-zero affine terms onto `acc` in O(|lc|). -/
+@[expose] def pushScaledLin (k : F) (lc : LinComb F) (acc : LinComb F) : LinComb F :=
+  lc.foldl (fun acc (i, c) =>
+    let c' := k * c
+    if c' = 0 then acc else (i, c') :: acc) acc
+
 /-- Accumulate scaled non-zero product terms onto `acc` in O(|ps|). -/
 @[expose] def pushScaledProds (k : F) (ps : List (F × LinComb F × LinComb F))
     (acc : List (F × LinComb F × LinComb F)) : List (F × LinComb F × LinComb F) :=
@@ -1168,33 +1191,33 @@ structure SymResult (F : Type) where
     let c' := k * c
     if c' = 0 then acc else (c', x, y) :: acc) acc
 
-/-- Linear-time accumulator-passing symbolic lowering: accumulates affine terms into
-    `accLin` and product terms in reverse order onto `accProds` with O(1) work per `.add`
-    (no list append or re-filtering on nested sums of products). -/
+/-- Accumulator-passing symbolic lowering: accumulates raw `(sig, coeff)` affine terms onto
+    `accLin` and product terms onto `accProds` with O(1) consing per leaf and `.add`,
+    normalizing affine lists once via `normalizeLinComb` at `.mul` boundaries and `symExpr`. -/
 @[expose] def symExprAcc (vm : VarMap) : Expression F →
     LinComb F → List (F × LinComb F × LinComb F) → FlattenState F →
     Except String (LinComb F × List (F × LinComb F × LinComb F) × FlattenState F)
   | .var i, accLin, accProds, st => do
     let sig ← signalOfVar vm i.index
-    pure (addLinCombs accLin [(sig, (1 : F))], accProds, st)
+    pure ((sig, (1 : F)) :: accLin, accProds, st)
   | .const c, accLin, accProds, st =>
-    pure (if c = 0 then accLin else addLinCombs accLin [(0, c)], accProds, st)
+    pure (if c = 0 then accLin else (0, c) :: accLin, accProds, st)
   | .add a b, accLin, accProds, st => do
     let (lin1, prods1, st1) ← symExprAcc vm a accLin accProds st
     symExprAcc vm b lin1 prods1 st1
   | .mul a b, accLin, accProds, st => do
     let (linA, prodsA, st1) ← symExprAcc vm a [] [] st
     let (linB, prodsB, st2) ← symExprAcc vm b [] [] st1
-    let ra : SymResult F := ⟨linA, prodsA.reverse⟩
-    let rb : SymResult F := ⟨linB, prodsB.reverse⟩
+    let ra : SymResult F := ⟨normalizeLinComb linA, prodsA.reverse⟩
+    let rb : SymResult F := ⟨normalizeLinComb linB, prodsB.reverse⟩
     match symConst? ra, symConst? rb with
     | some ca, _ =>
       if ca = 0 then pure (accLin, accProds, st2)
-      else pure (addLinCombs accLin (scaleLinComb ca rb.lin),
+      else pure (pushScaledLin ca rb.lin accLin,
         pushScaledProds ca rb.prods accProds, st2)
     | none, some cb =>
       if cb = 0 then pure (accLin, accProds, st2)
-      else pure (addLinCombs accLin (scaleLinComb cb ra.lin),
+      else pure (pushScaledLin cb ra.lin accLin,
         pushScaledProds cb ra.prods accProds, st2)
     | none, none =>
       let (la, st3) := symOperand ra st2
@@ -1203,11 +1226,12 @@ structure SymResult (F : Type) where
 
 /-- Symbolically lower an expression to `lin + Σ cᵢ·(Aᵢ·Bᵢ)`. Constant product factors fold
     into coefficients (zero annihilates the product); non-constant products materialize their
-    operands via `symOperand`. Uses `symExprAcc` so nested sums of products lower in linear time. -/
+    operands via `symOperand`. Uses `symExprAcc` + `normalizeLinComb` so arbitrary-shape wide
+    sums and nested sums of products lower in O(N log N) / linear time. -/
 @[expose] def symExpr (vm : VarMap) (e : Expression F) (st : FlattenState F) :
     Except String (SymResult F × FlattenState F) := do
   let (lin, prods, st') ← symExprAcc vm e [] [] st
-  pure (⟨lin, prods.reverse⟩, st')
+  pure (⟨normalizeLinComb lin, prods.reverse⟩, st')
 
 /-- Canonical unsatisfiable R1CS row (`0 · 0 = 1`), preserving unsatisfiability
     (such as `iden3/circom#425`) universally under `Sat` / `Equisat`. -/

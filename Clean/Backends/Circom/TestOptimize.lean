@@ -679,4 +679,46 @@ for (let i = 0; i < wSize; i++) {
   else
     IO.println "OK: Round-1 linear classification, lenient+privateInputIdx --O2 layout, FormalAssertion (0 pub/0 out) --O2 layout, and JSON map passed (snarkjs/wasm-validate skipped)" : IO Unit)
 
+/-! ### 7. `symExpr` scaling: wide right- and left-associated affine sums and sums of products -/
+
+#eval! (do
+  let nAff := 4000
+  let rightAff : Expression (F p1009) :=
+    ((List.range nAff).map fun i => Expression.var ⟨i⟩).foldr Expression.add (.const 0)
+  let leftAff : Expression (F p1009) :=
+    (List.range nAff).foldl (fun acc i => Expression.add acc (.var ⟨i⟩)) (.const 0)
+  let planRight ← match prepareCircuitPlanFromFlat "rightAff" p1009 nAff [] [] [.assert rightAff] 1 with
+    | .ok p => pure p | .error e => throw <| IO.userError s!"FAIL rightAff plan: {e}"
+  let t0 ← IO.monoMsNow
+  let ccRight ← match compileConstraintsFromPlan planRight .O0 with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL rightAff compile: {e}"
+  let t1 ← IO.monoMsNow
+  if ccRight.constraints.length ≠ 1 then
+    throw <| IO.userError s!"FAIL rightAff: expected 1 constraint, got {ccRight.constraints.length}"
+  let rowA := ccRight.constraints[0]!.1
+  if rowA.length ≠ nAff || !isStrictAscLC rowA then
+    throw <| IO.userError s!"FAIL rightAff: expected {nAff} strictly ascending terms, got {rowA.length}"
+  let planLeft ← match prepareCircuitPlanFromFlat "leftAff" p1009 nAff [] [] [.assert leftAff] 1 with
+    | .ok p => pure p | .error e => throw <| IO.userError s!"FAIL leftAff plan: {e}"
+  let t2 ← IO.monoMsNow
+  let ccLeft ← match compileConstraintsFromPlan planLeft .O0 with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL leftAff compile: {e}"
+  let t3 ← IO.monoMsNow
+  if ccLeft.constraints ≠ ccRight.constraints then
+    throw <| IO.userError "FAIL leftAff vs rightAff: normalized R1CS rows differ"
+  let nProd := 2000
+  let leftProds : Expression (F p1009) :=
+    (List.range nProd).foldl
+      (fun acc i => Expression.add acc (.mul (.var ⟨2 * i⟩) (.var ⟨2 * i + 1⟩)))
+      (.const 0)
+  let planProds ← match prepareCircuitPlanFromFlat "leftProds" p1009 (2 * nProd) [] [] [.assert leftProds] 1 with
+    | .ok p => pure p | .error e => throw <| IO.userError s!"FAIL leftProds plan: {e}"
+  let t4 ← IO.monoMsNow
+  let ccProds ← match compileConstraintsFromPlan planProds .O0 with
+    | .ok c => pure c | .error e => throw <| IO.userError s!"FAIL leftProds compile: {e}"
+  let t5 ← IO.monoMsNow
+  if ccProds.constraints.length ≠ nProd || !allLCsStrictAsc ccProds.constraints then
+    throw <| IO.userError s!"FAIL leftProds: expected {nProd} strictly ascending constraints, got {ccProds.constraints.length}"
+  IO.println s!"OK: symExpr scaling: rightAff({nAff})={t1 - t0} ms, leftAff({nAff})={t3 - t2} ms, leftProds({nProd})={t5 - t4} ms" : IO Unit)
+
 end TestOptimize
