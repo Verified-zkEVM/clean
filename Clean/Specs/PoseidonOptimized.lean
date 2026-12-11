@@ -1,12 +1,7 @@
 /-
-Optimized Poseidon Hash Function Specification
-
-This file contains the optimized version of Poseidon that matches circomlib's
-structure exactly, using P matrix for transition and S sparse matrix for partial rounds.
-Constants are in PoseidonConstants.lean.
-
-This is intended for circuit formalization where structure matching simplifies proofs.
-For mathematical reasoning, use the simpler Poseidon.lean spec.
+Optimized Poseidon specification matching `iden3/circomlib`'s sparse-matrix (`P`/`S`)
+schedule for circuit formalization (use `Clean.Specs.Poseidon` for algebraic
+reasoning; constants live in `PoseidonConstants*.lean`).
 -/
 module
 

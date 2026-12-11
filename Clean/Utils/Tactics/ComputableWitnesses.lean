@@ -10,26 +10,9 @@ public import Clean.Circuit.StructEvalSimprocs
 open Clean
 
 /-!
-# `computable_witnesses`
-
-Automation for `FormalCircuitBase.ComputableWitnesses`: every witness generator of a circuit, every
-subcircuit input and the circuit's output evaluate equally under two prover environments `env` and
-`env'` that agree below the respective offset (`ProverEnvironment.AgreesBelow`), given that the
-circuit input evaluates equally.
-
-Each of these obligations has the form `T env = T env'`. The tactic proves them all with one
-contextual `simp` pass over `circuit_norm` and the `@[computable_witnesses_law]` lemmas, which
-*transport* evaluation from `env` to `env'` atom by atom:
-
-* cells, hints and prover data (`ProverEnvironment.AgreesBelow.get_congr` and friends);
-* the circuit input, through the input-equality premise, which the contextual pass uses as a
-  rewrite rule;
-* child outputs, through the child's output congruence (children are never unfolded);
-* child obligations, through the subcircuit composition laws.
-
-Once every `env` atom on the left is transported, both sides of an obligation coincide and `simp`
-closes it. The laws' side conditions are agreement facts and offset arithmetic, closed by
-`discharge`.
+`computable_witnesses` tactic for discharging `FormalCircuitBase.ComputableWitnesses`
+goals by contextual `simp` over `circuit_norm` and `@[computable_witnesses_law]`
+congruence laws, discharging offset and agreement side conditions automatically.
 -/
 
 public meta section

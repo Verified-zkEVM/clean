@@ -9,57 +9,10 @@ public meta import Clean.Halo2.Tactics.AbstractOutputs
 public meta section
 
 /-!
-# `circuit_proof_start2` — the atomic-binds proof prefix (CPS v2)
-
-Implements `Clean/Halo2/atomic-binds-design.md`: the peel instantiates every used bind's
-continuation at a **do-binder-named atom**, so the proof state mirrors the do-block and
-concrete output terms never propagate. Distilled from the v2-manual exemplars
-(`Action/{SpendAuthority,AddressIntegrity,ValueCommit}.lean`, commits 378ec475 →
-59452517) — the tactic emits exactly those proofs' framework blocks:
-
-- **(a)** intro the config (destructured through products, binder names recovered from
-  the `synthesize` pattern-match), enter the `soundness_iff`/`completeness_iff` form
-  with the house binder names, split the placed env into `place`/`env`;
-- **(b)** `dsimp only [] at *` (iota-reduces the destructured-config matches), then land
-  `output_eq` on the raw do-block output via `ElaboratedCircuit.output_eq`;
-- **(c)** per bind, one block — THE IN-PEEL ENGINE (design doc, "The in-peel engine
-  (subcircuit rewriting v2)"): single `operations_bind` peel (`constraints_append` at
-  `constraints`, plus `extendsWitnesses_append` at `witnesses` and the goal's
-  constraints side in the completeness direction), `output_bind` at `output_eq`, split
-  off the chunk as `<name>_spec` (call binds) / `region_<k>` (raw binds), canonicalize
-  the output spelling (`output_call'`), mint the atom by
-  `generalize <name>_eq : <canonical output> = <name>` under a
-  `revert constraints output_eq` — BEFORE the continuation's occurrences diverge — and
-  fold the offsets (`nextRegionIndex_call` + the `foldCallRegionCount` simproc). Then
-  the bind's chunk CONVERTS in the same block, by direct term application of the
-  `SubcircuitRw` leaf lemmas at arguments in hand — no post-pass, no re-matching:
-  * a CALL chunk weakens in place to the child's `EnvA → A → Spec` (soundness), or
-    strengthens the goal's just-split conjunct to `EnvA ∧ A ∧ PA` and asserts the
-    derived `<name>_spec : EnvA → A → PA → Spec ∧ ProverSpec`, consuming the witness
-    chunk (completeness); the `wit_<name>` extract atoms mint from the contract;
-  * a RAW chunk splits STRUCTURALLY first (the `chunk_split` constructor set,
-    `Clean/Halo2/Attributes.lean` — leaves stay pristine), embedded and ∀-bound
-    `.call` chunks convert at ground truth (loop families under the binder, the
-    round-`i` witness CONSTRUCTED from the bind's own witness chunk, never located),
-    and the remainder opens with `circuit_norm`;
-  * failure semantics are HARD (maintainer ruling): a call the peel uncovered that
-    cannot convert is an error naming the bind — never a silently-raw chunk;
-- **(d)** terminal `pure`: close the op list, land `output_eq` on the final atom; a
-  terminal REAL step gets the same per-bind conversion block (`out_spec`);
-- **(f)** landing (maintainer model, AddressIntegrity 90912413): `provable_type_simp`
-  decomposes types into the components that actually occur; normalize ONLY the
-  rule-sources `input_eq`/`output_eq` (so their equations fire on normalized spellings);
-  then ONE pass over every other hypothesis and the goal that uses
-  `input_eq` and `output_eq` themselves AS REWRITE RULES — `output_eq` firing
-  left-to-right (circuit spelling → declared output) — together with the CALLER'S
-  LEMMA LIST (`circuit_proof_start2 [<child bridges, Spec/Assumptions unfolds>]`).
-  With a complete list, trivially-composing parents close by `simp_all`/`grind`;
-- **(g)** the no-call-left-behind scan: post-landing, any surviving call-keyed
-  constraint chunk (a shape the structural set does not cover) is a hard error.
-
-Known gaps: raw binds whose value IS used mint no atom yet (none in the sample); the
-atom mint hard-errors on the dependent-occurrence `generalize` failure (Merkle
-HashLayer, not yet on cps2) — its occurrence-filtered root fix is the one deferred item.
+`circuit_proof_start2` tactic for Halo2 bundle proofs. Peels each `do`-bind
+atomically, abstracting bound outputs to do-binder-named locals and converting
+child call chunks in place, then lands `input_eq`/`output_eq` and checks that no
+unconverted call chunks remain.
 -/
 
 open Lean Elab Tactic Meta
@@ -934,9 +887,11 @@ def run (sound region : Bool) (terms : Option (Array Term)) : TacticM Unit := do
 
 end CircuitProofStart2
 
-/-- `circuit_proof_start2` — the atomic-binds (CPS v2) proof prefix. See the module
-docstring and `Clean/Halo2/atomic-binds-design.md`. Direction auto-detected from the
-goal head. Adopted per proof; the v1 `circuit_proof_start` is untouched. -/
+/-- `circuit_proof_start2 [<lemmas>]` — atomic-binds Halo2 bundle-proof prefix.
+Auto-detects direction from the goal head, peels binds one by one while abstracting
+outputs and converting call chunks in place, then normalizes via `provable_type_simp`
+and rewrites with `input_eq`, `output_eq`, and the given lemmas. Errors if any
+unconverted call chunk survives. -/
 syntax (name := circuitProofStart2)
   "circuit_proof_start2" (" [" withoutPosition(term,*,?) "]")? : tactic
 

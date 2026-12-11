@@ -6,23 +6,9 @@ public import Clean.Halo2.Provable
 @[expose] public section
 
 /-!
-# `deriving CircuitType` for Halo2 circuit inputs
-
-Registers the shared record-`CircuitType` deriving generator
-(`Clean/Utils/Tactics/ProvableStructDeriving.lean`) at Halo2's environment profile, so
-structures mixing ordinary provable data with prover-only hints derive their halo2
-`CircuitType` per-field, exactly like main Clean's:
-
-```lean
-structure Inputs (F : Type) where
-  base : Point F
-  alpha : Unconstrained field F
-deriving CircuitType
-```
-
-Inside a `Halo2.*` namespace, `deriving CircuitType` resolves to `Halo2.CircuitType`
-and dispatches here; the generated `Inputs.Var`/`Inputs.Value`/`Inputs.ProverValue`
-companions are typed at the `Placed` cell environments.
+Registers `deriving CircuitType` for Halo2 structures mixing provable types with
+prover-only hints, using `Placed` cell environments, together with `circuit_norm`
+evaluation bridges for derived instances.
 -/
 
 namespace Halo2

@@ -7,109 +7,10 @@ public meta import Clean.Circuit.Provable
 open Clean
 
 /-!
-  # Deriving handlers for ProvableStruct and CircuitType
-
-  This file defines deriving handlers for record-shaped circuit data.
-
-  The `ProvableStruct` macro generates `ProvableStruct` instances for structures where all fields
-  are of the form `M F` where `M : TypeMap` (i.e., `M : Type → Type`), and each `M`
-  must have a `ProvableType M` instance.
-
-  The `CircuitType` macro generates companion `Var`, `Value`, and `ProverValue`
-  structures, plus a `CircuitType` instance, for structures whose fields implement
-  `CircuitType`. This allows circuit inputs to mix ordinary provable data with
-  prover-only hints such as `UnconstrainedNative`.
-
-  ## Basic usage
-
-  ```lean
-  structure MyState (F : Type) where
-    pc : F
-    ap : F
-    fp : F
-  deriving ProvableStruct
-  ```
-
-  Generates:
-  ```lean
-  instance : ProvableStruct MyState where
-    components := [field, field, field]
-    toComponents := fun ⟨pc, ap, fp⟩ => .cons pc (.cons ap (.cons fp .nil))
-    fromComponents := fun (.cons pc (.cons ap (.cons fp .nil))) => MyState.mk pc ap fp
-  ```
-
-  For `CircuitType`:
-
-  ```lean
-  structure Inputs (F : Type) where
-    someElement : U32 F
-    someHint : UnconstrainedNative Bool F
-  deriving CircuitType
-  ```
-
-  Generates companion views equivalent to:
-
-  ```lean
-  structure Inputs.Var (F : Type) where
-    someElement : Var U32 F
-    someHint : ProverEnvironment F → Bool
-
-  structure Inputs.Value (F : Type) where
-    someElement : Value U32 F
-    someHint : Unit
-
-  structure Inputs.ProverValue (F : Type) where
-    someElement : ProverValue U32 F
-    someHint : Bool
-  ```
-
-  ## Extra type parameters
-
-  Supports structures with additional parameters before `F`:
-
-  ```lean
-  structure Inputs (n : ℕ) (F : Type) where
-    data : Vector F n
-  deriving ProvableStruct
-  -- Generates: instance {n : ℕ} : ProvableStruct (Inputs n)
-  ```
-
-  For `TypeMap` parameters, automatically adds `ProvableType` constraints:
-
-  ```lean
-  structure Inputs (M : TypeMap) (F : Type) where
-    value : M F
-  deriving ProvableStruct
-  -- Generates: instance {M : TypeMap} [ProvableType M] : ProvableStruct (Inputs M)
-  ```
-
-  ## Vector field types
-
-  - `Vector F n` → mapped to `fields n` (eval expands to element-wise map)
-  - `Vector (M F) n` → mapped to `ProvableVector M n` (eval stays unexpanded)
-
-  ```lean
-  structure State (F : Type) where
-    data : Vector F 8           -- becomes: fields 8
-    words : Vector (U32 F) 16   -- becomes: ProvableVector U32 16
-  deriving ProvableStruct
-  ```
-
-  ## Controlling eval expansion with type aliases
-
-  For `Vector F n` fields, the derived instance uses `fields n`, which causes `eval`
-  to expand to `Vector.map (Expression.eval env)` under `circuit_norm`. If you need
-  `eval` to stay unexpanded (e.g., for certain proof patterns), define a type alias:
-
-  ```lean
-  @[reducible] def MyBuffer := ProvableVector field 64
-
-  structure Inputs (F : Type) where
-    buffer : MyBuffer F   -- eval stays unexpanded
-  deriving ProvableStruct
-  ```
-
-  This pattern is used in the codebase for types like `BLAKE3State`, `KeccakState`, etc.
+Deriving handlers for `ProvableStruct` (mapping record fields of shape `F`, `M F`,
+`Vector F n`, or `Vector (M F) n` to `ProvableType` components) and `CircuitType`
+(generating companion `Var`, `Value`, and `ProverValue` structures so inputs can mix
+provable data with prover-only hints). Supports extra parameters before `F`.
 -/
 
 public meta section
@@ -147,14 +48,11 @@ def mkAppliedInductiveWithoutFieldParam (indInfo : InductiveVal) (paramInfos : A
     Lean.Elab.Deriving.mkInductiveApp indInfo (paramInfos.map ParamInfo.name)
 
 /--
-  Analyze a field type to determine its TypeMap.
-  `numParams` is the total number of parameters (including F)
-  `fieldType` is the type of the field (may contain bvars referring to params)
-
-  The parameters are indexed as: param 0, param 1, ..., param (numParams-2), F (at numParams-1)
-  In bvar representation (when abstracted), F is bvar 0, param (numParams-2) is bvar 1, etc.
-
-  Actually, in forallTelescope the args are fvars, so we compare fvars directly by position.
+  Analyze a field type to determine its `TypeMap`: `F ↦ field`, `Vector F n ↦ fields n`
+  (use a `@[reducible]` `ProvableVector field n` alias if `eval` should stay unexpanded),
+  `Vector (M F) n ↦ ProvableVector M n`, and `M F ↦ M`.
+  `numParams` is the total number of parameters (including `F`), and `paramFVars`
+  are their `forallTelescope` fvars with `F` at index `numParams - 1`.
 -/
 def analyzeFieldType (numParams : Nat) (paramFVars : Array Expr) (fieldType : Expr) : MetaM (TSyntax `term) := do
   -- The type param F is at index (numParams - 1) in paramFVars

@@ -9,16 +9,12 @@ namespace Halo2
 
 variable {F : Type}
 
-/-! ## Execution-order provenance
-
-`RegionOperations.AssignedFrom consumption region available operations` walks a region's
-operations with an accumulator: the cells assigned so far in the region, plus the cells the
-caller supplies. Each operation consumes some list of cells, drawn from the language that
-`consumption` assigns to it, and every consumed cell must be in the accumulator; each
-assignment then extends the accumulator. The composition lemmas are stated for an arbitrary
-consumption relation, since none of them depends on which cells an operation consumes. Copy
-provenance is the instance at `RegionOperation.Copies` (`Operations/Copy.lean`), and witness-read
-provenance is the instance at `RegionOperation.Reads` (`Operations/Consumption.lean`). -/
+/-!
+Generic execution-order provenance (`RegionOperations.AssignedFrom`), tracking
+cells assigned so far in a region against an arbitrary per-operation `consumption`
+relation (instantiated for copy provenance in `Operations/Copy.lean` and
+witness-read provenance in `Operations/Consumption.lean`).
+-/
 
 /-- Cells created by assignments in one concrete region. -/
 def RegionOperation.assignedCells (region : RegionIndex) : RegionOperation F → List Cell

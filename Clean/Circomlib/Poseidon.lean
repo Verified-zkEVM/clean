@@ -7,16 +7,9 @@ public import Clean.Circomlib.Poseidon.Generic
 open Clean
 
 /-
-Poseidon Hash Circuit Implementation
-
-The generic implementation lives in `Clean.Circomlib.Poseidon.Generic` and
-follows circomlib's optimized six-phase schedule over any prime field `F p`.
-This module provides the BN254 arity-specific aliases for input arities 2
-through 16, as well as the BLS12-381 arity-specific aliases under
-`Circomlib.Poseidon.BLS12_381` for input arities 1 through 16.
-
-Original circomlib source:
-https://github.com/iden3/circomlib/blob/master/circuits/poseidon.circom
+Arity-specific Poseidon circuit aliases (`iden3/circomlib` `poseidon.circom`)
+specializing `Clean.Circomlib.Poseidon.Generic` to BN254 (arities 2–16) and
+BLS12-381 (arities 1–16).
 -/
 
 namespace Circomlib.Poseidon

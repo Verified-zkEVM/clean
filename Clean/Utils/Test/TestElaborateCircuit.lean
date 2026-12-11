@@ -7,26 +7,9 @@ public import Clean.Utils.Primes
 open Clean
 
 /-!
-# Regression tests for `elaborate_circuit`'s output quality
-
-`elaborate_circuit` must produce **fully reduced** `localLength` and `output` data:
-subcircuit metadata (`ElaboratedCircuit.localLength <sub>.main`,
-`FormalCircuitBase.elaborated`, ...) has to be computed away at instance-creation
-time, so that parent circuits and proofs never see stuck projections.
-
-This property is invisible to `rfl`/`simp`-style tests (everything is defeq);
-these tests inspect the *syntactic* result of elaboration instead:
-
-* `assert_reduced t` normalizes `t` (applied to fresh variables) and fails if any
-  circuit-metadata projection still occurs in the result.
-* `assert_nat_literal t n` additionally checks a closed `localLength` is the
-  expected `Nat` literal.
-
-Regression context (Lean 4.30 bump): simp no longer rewrites inside
-instance-implicit arguments, so the meta-level normalization inside
-`elaborate_circuit` must run with `+instances`; without it, subcircuit data
-stays stuck and blows up all downstream elaboration (e.g. the loop body of
-Keccak's Permutation).
+Regression tests checking that `elaborate_circuit` produces syntactically reduced
+`localLength` and `output` terms (with no residual `ElaboratedCircuit` or
+`FormalCircuitBase` metadata projections).
 -/
 
 @[expose] public section

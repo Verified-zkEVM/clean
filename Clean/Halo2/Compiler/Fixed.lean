@@ -7,14 +7,9 @@ public import Clean.Halo2.TopLevel
 @[expose] public section
 
 /-!
-# Fixed-data compilation and its semantics
-
-Fixed assignments and lookup-table loads are the circuit-fixed part of Clean's
-authoritative semantics.  This file extracts both forms into one list and proves that
-their satisfaction is exactly the fixed constraint family.
-
-The fixed-layout compiler uses this characterization to establish fixed constraints
-from its sparse assignments, including the default-fill rows of loaded tables.
+Extracts fixed assignments and lookup-table loads into a unified `FixedRequirement`
+list and proves that their satisfaction is equivalent to the `fixed` constraint
+family (including default-fill rows of loaded tables).
 -/
 
 variable {F : Type} [FiniteField F]

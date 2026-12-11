@@ -113,21 +113,9 @@ end ProvableType
 namespace Clean.CircuitType
 
 /-!
-For provable types, the preferred normal form is the concrete expression/value
-view:
-
-* variables: `M (Expression F)`, not `Var M F`;
-* verifier values: `M F`, not `Value M F`;
-* prover values: `M F`, not `ProverValue M F`.
-
-`Var M F`, `Value M F`, and `ProverValue M F` are defeq to these concrete
-forms for the default `CircuitType` instance, and are still useful at circuit
-boundaries and in APIs that work for arbitrary `CircuitType`s. Userland
-definitions and lemmas over provable data should usually use the concrete
-expression/value forms directly. This makes elaborated theorem statements line
-up with the `circuit_norm` simp normal form; in particular, lemmas about `eval`
-then elaborate as `@eval _ (M (Expression F)) (M F) ...` and can be applied by
-ordinary simplification.
+For provable types, `circuit_norm` normalizes `Var M F`, `Value M F`, and `ProverValue M F`
+to their concrete forms `M (Expression F)` and `M F`. User lemmas should prefer the concrete
+forms directly so `eval` terms line up with `circuit_norm`.
 -/
 
 @[circuit_norm] lemma var_of_provableType (F) :

@@ -10,42 +10,9 @@ public import Clean.Circuit.Provable
 public meta import Lean.Elab.Tactic.Omega.Frontend
 
 /-!
-# Witness-generation IR
-
-A deep-embedded IR for witness-generation callbacks
-
-## Design
-
-A witness program (`WitgenIR F m`) is either
-- `native f` — an arbitrary Lean closure, the migration escape hatch. Not serializable.
-  `eval (native f) = f` holds definitionally, which lets existing callbacks be wrapped
-  without touching any gadget or proof.
-- `ir steps out` — structured IR: a list of scalar `let`-steps, followed by a
-  vector-shaped output expression.
-
-Scalar expressions come in 3 sorts, reflecting the codebase's pervasive
-`field → ZMod.val → integer ops → cast → field` pattern:
-- `FExpr` — field-sorted: embedded circuit `Expression`s (which is how callbacks read
-  inputs and earlier witnesses), arithmetic, inverse (IsZeroField), conditionals,
-  bit extraction, constant-table reads, prover-data/hint reads.
-- `U64Expr` — u64-sorted: arithmetic, div/mod, bitwise ops, shifts, all wrapping modulo
-  `2^64` like Rust's `u64`. The bridges are `U64Expr.val : FExpr → U64Expr` (`ZMod.val`
-  truncated to 64 bits) and `FExpr.ofU64 : U64Expr → FExpr` (back via `UInt64.toNat`).
-- `BExpr` — conditions: field and u64 equality, field and u64 comparison (requirement B.7).
-
-The output is a `VExpr`: a literal list, a `mapRange n body` (body may reference the
-running index via `U64Expr.idx`) — kept as a *loop* rather than unrolled — an environment
-range, a field-element bit decomposition, or an append.
-
-## TOOD Potential open issues
-
-1. **One index binder.** `U64Expr.idx` refers to the innermost enclosing `VExpr.mapRange`;
-   nesting shadows. No surveyed gadget nests mapRanges inside a single callback. If that
-   changes, `idx` generalizes to de Bruijn levels.
-2. **Untyped locals.** `localVar i` is resolved in an `F ⊕ UInt64` array with a 0 default
-   on sort mismatch / out of range, keeping `eval` total without intrinsically-typed
-   syntax. A decidable well-sortedness check can be layered on top later (it will be
-   needed for serialization anyway).
+Deep-embedded witness-generation IR (`WitgenIR`) with field (`FExpr`), wrapping 64-bit
+unsigned (`U64Expr`), boolean (`BExpr`), and vector (`VExpr`) expressions, plus a
+`.native` closure escape hatch and evaluation semantics/simprocs.
 -/
 
 @[expose] public section

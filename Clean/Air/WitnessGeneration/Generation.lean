@@ -6,47 +6,9 @@ public import Clean.Circuit.Channel
 @[expose] public section
 
 /-!
-# Component generation
-
-How the prover builds the rows of a component: its `generation` field. The generator itself, and
-the "chain reaction" that drives it, is described in `Clean.Air.WitnessGeneration`.
-
-A component's generation is one of two modes:
-- `demand`: the component starts without rows and gets a new row whenever its channel has an
-  unanswered message. Examples are a VM, which gets one row per state, and an addition chip.
-- `preallocated`: the component has a fixed number of rows from the start. Demand on its channel
-  only changes the multiplicities of existing rows. Examples are a memory, which has one row per
-  address, and a lookup table.
-
-In both modes, the component answers demand on one channel, in one direction, its `trigger`.
-
-Both modes describe the input of a row as a witness program producing the component's `Input`, with
-a `Cell` for every input variable:
-- `.fixed value`: a fixed column, whose value the verifier knows. It is computed from the row index
-  alone, so only preallocated rows have fixed cells.
-- `.witness value`: a value the prover computes, from the message a demand row answers, prover data
-  and the hint. Witness IR expressions and circuit variables coerce to witness cells.
-- `.multiplicity`: the multiplicity of the component's interaction on its channel opposite to the
-  trigger, which counts the demand the row answers.
-
-A multiplicity cell makes a component answer repeated demand for a message by counting it in one
-row: the generator adds the demanded count to the cell of the row for the message. A preallocated
-component finds that row with `rowOf`, a witness program mapping the message to a row index, and
-answers if the row has an interaction on the channel, opposite to the trigger, with the message.
-Preallocated components must have exactly one multiplicity cell. For demand components, behavior
-depends on whether you use a multiplicity cell in the input: if yes, the component gets one row per
-distinct demanded message, like an addition chip; if not, it gets one row per occurrence, like a
-VM, where every step is its own row even if two steps happen to agree. For example, a memory row
-emits `memoryChannel.emit multiplicity { address, value }`, so its input is
-`{ address := .fixed i.toField, value := .witness ..., multiplicity := .multiplicity }`, and its
-`rowOf` maps a message to `address.val`.
-
-The component's witness programs compute the rest of the row from its input.
-
-Several components may answer demand on the same channel. Each demanded message is then routed to
-the one component that accepts it: a demand component accepts the messages its guard holds for, a
-preallocated one those whose `rowOf` row carries them. For example, the opcode tables of a VM
-share its state channel, and each table's guard checks the opcode at the state's `pc`.
+Component generation specifications (`demand` and `preallocated` modes) and input
+`Cell` kinds (`.fixed`, `.witness`, `.multiplicity`) describing how a flat AIR
+component answers channel demand and builds its row inputs.
 -/
 
 namespace Clean.Air.Flat.WitnessGeneration

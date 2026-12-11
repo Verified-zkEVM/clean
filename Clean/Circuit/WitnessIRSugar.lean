@@ -3,27 +3,9 @@ module
 public import Clean.Circuit.WitnessIR
 
 /-!
-# Authoring sugar for the witness IR
-
-Makes witness-IR programs read like normal code:
-
-- typeclass operators on the IR expression types (`+ * - ⁻¹` on `FExpr`;
-  `+ * / % &&& ||| ^^^ <<< >>>` on `U64Expr`), numeric literals via `OfNat`,
-  and a coercion from circuit `Expression`s,
-- dot-notation bridges `x.val : U64Expr` (on `Expression` and `FExpr`) and
-  `n.toField : FExpr`,
-- condition notation `=?` / `<?`,
-- `VExpr.range n fun i => ...` — loop former whose body receives the index as an
-  `U64Expr` (applied to `.idx` at construction time, so the lambda is authoring-time
-  only and the result is first-order data),
-- a builder monad `Witgen.M` with `letF`/`letU` for shared intermediate values.
-
-Example (SHA256 `Add32`-style):
-```
-witnessVectorProgram 32 do
-  let s ← (bitsVal a + bitsVal b) % ((2^32 : ℕ) : U64Expr F)
-  return .range 32 fun i => ((s >>> i) % 2).toField
-```
+Authoring sugar for the witness IR: arithmetic/bitwise operator instances, numeric
+coercions, `.val`/`toField` bridges, `=?`/`<?` condition notation, `VExpr.range`
+loop formers, and the `Witgen.M` builder monad with `letF`/`letU`.
 -/
 
 @[expose] public section

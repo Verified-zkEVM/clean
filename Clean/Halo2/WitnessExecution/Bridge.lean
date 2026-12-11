@@ -8,18 +8,9 @@ public import Clean.Halo2.Keygen.FloorPlanner.V1Correctness
 @[expose] public section
 
 /-!
-# Compositional bridge to `ComputableWitnesses` and `WritesConsistent`
-
-Connects the compositional keygen/elaboration invariants to the execution-level predicates of
-`Clean.Halo2.WitnessExecution`:
-- `Operations.computableWitnesses_of_readsAssigned` /
-  `Operations.computableWitnesses_of_consumedCellsAssigned`: compositional read provenance
-  (`ConsumedCellsAssigned 0 []`) implies `Operations.ComputableWitnesses place Determined.nonAdvice 0`
-  for every placement `place`, covering both structured `WitgenIR` and `.native` callbacks certified
-  via `WitnessSupport`.
-- `Operations.writesConsistent_of_adviceWritesConsistent`: per-region `AdviceWritesConsistent`
-  combined with floor-planner `SharedColumnIntervalsDisjoint` (and agreement of repeated fixed
-  writes) implies `Operations.WritesConsistent (fun r => starts.getD r 0) Determined.nonAdvice 0`.
+Bridges compositional keygen/elaboration invariants (`ConsumedCellsAssigned` and
+per-region `AdviceWritesConsistent` plus floor-planner `SharedColumnIntervalsDisjoint`)
+to `Operations.ComputableWitnesses` and `Operations.WritesConsistent`.
 -/
 
 namespace Halo2

@@ -6,33 +6,10 @@ public import Clean.Halo2.Keygen.CompressSelectors
 @[expose] public section
 
 /-!
-# The query-index walk: `ConstraintSystem` → pinned gate AST
-
-Projects a Halo2-Clean `ConstraintSystem F` (the output of running a chip's `configure`)
-into the pinned/verifier record shape, erasing `Halo2.Expression F Query` into the
-query-index `RichExpression F`.
-
-Two pieces:
-
-* **The query-index walk** (halo2 `circuit.rs` `query_{advice,fixed,instance}_index`):
-  halo2 assigns each *new* `(column, rotation)` the next query index, in the order the
-  query is first *called* inside a gate/lookup closure. That order is recorded in the
-  `ConstraintSystem` at configure time (`{advice,fixed,instance}Queries`, see
-  `query-registration-design.md`); the walk starts from those layouts and rewrites each
-  `Query` atom to its index.
-
-* **The operator erasure** (`Clean/Halo2/Expression.lean`): Halo2-Clean's four-node
-  `Expression` (`var/const/add/mul`) is lowered to the pinned `RichExpression` matching how
-  Rust's `std::ops` build `Expression<F>`: `Neg`/`Sub` produce `mul (const (-1)) e ↦
-  .negated e`, `add ↦ .sum`, `mul ↦ .product`, `const ↦ .constant`, and `var ↦
-  .advice/.fixed/.instance/.selector`. `.scaled` — Rust `expr * field` (`impl Mul<F>`) — is
-  the `mul e (const c)` case, constant on the RIGHT, spelled in ports as `e * (c : F)`.
-
-The map-driven `projectCS` targets the deployed VK's shape (after `compress_selectors`):
-selectors are substituted by their packed-fixed-column replacements *before* the walk
-(`substSelectorMap`), so no selector atom survives to the erasure. A stray selector atom
-erases to `.selector`; `Clean.Halo2.Keygen.Semantics` supplies the selector-freeness that
-makes the case unreachable post-compression.
+Projects a `ConstraintSystem F` into the pinned/verifier `RichExpression F` AST
+(`projectCS`): substitutes selectors via the selector-compression map and erases
+`Expression F Query` atoms to registered query indices following halo2's operator
+lowering (`Neg`/`Sub`/`Scaled`).
 -/
 
 namespace Halo2

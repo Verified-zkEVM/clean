@@ -1,14 +1,7 @@
 /-
-R1CS Constraint Export
-
-Converts Clean circuit operations to R1CS constraints in both formats
-consumed by the snarkjs toolchain:
-
-* JSON (`compileR1CS`) — the pretty-printed constraint object;
-* binary `.r1cs` (`compileR1CSBin`) — the r1csfile format read by
-  `snarkjs r1cs info`, `groth16 setup`, and the other `r1cs` subcommands.
-
-Uses the shared layout and flattening logic from Compile.lean.
+R1CS constraint export from Clean circuits to snarkjs JSON (`compileR1CS`) and
+binary `r1csfile` (`.r1cs`, `compileR1CSBin`), sharing layout and flattening with
+`Compile.lean`.
 -/
 module
 

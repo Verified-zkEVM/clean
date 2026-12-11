@@ -19,14 +19,8 @@ instance fact_p_gt_2_of_2_pow_33 : Fact (p > 2) := .mk (by
 namespace Gadgets.SHA256
 
 /-!
-# SHA-256 Compression
-
-Applies 64 rounds of the SHA-256 compression function and then adds the original
-state to produce the final output (the Davies–Meyer construction).
-
-This file builds two `FormalCircuit`s:
-  * `SHA256Rounds.circuit`     — the 64-round inner loop
-  * `CompressBlock.circuit`    — message schedule + 64 rounds + Davies-Meyer
+Bit-level R1CS SHA-256 block compression (`SHA256Rounds.circuit` for the 64-round
+loop and `CompressBlock.circuit` adding message schedule and Davies–Meyer finalization).
 -/
 
 /-!

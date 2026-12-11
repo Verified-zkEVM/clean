@@ -6,25 +6,10 @@ public import Clean.Halo2.Expression.Checks
 @[expose] public section
 
 /-!
-# midnight-zk configure constructs
-
-Each construct records `ConfigureExtension` entries saying how midnight-zk compiles it, except an
-accepted `with_selector` gate, which is a plain `createGate`. Additive gates, owned
-`without_selector` gates and selected `batched_lookup`s then emit their shadows, ordinary Clean
-gates and lookups, through the existing primitives, so query registration is that of `createGate`
-and `lookup`: closure queries in call order, then table columns, as Rust's `VirtualCells` does.
-`rows` gates and unstated lookups have no shadow: they register their queries and emit a handle
-per selector they read, and `ConfigurationHolds` states them. `setMinimumDegree` and rejected
-bodies emit only their entry. The entry list keeps program order across kinds, which the gate and
-lookup lists lose. Existing programs call none of these, so their deltas and meaning are
-unchanged; `Configure.Unextended` states that.
-
-The `Closure` layer ports midnight-zk's `create_gate` and lookup closures. It runs the body,
-picks the construct by evaluation, and records a `rejected` entry for a body it does not
-compile: an empty or non-rectangular body, a query that is not a column query or that the
-closure did not make, a selector inside a `with_selector` or additive body, a simple selector in
-a lookup, an unselected or selector-reading `batched_lookup`, and a `batched_lookup_any` that
-`batchedLookup` states per tuple.
+midnight-zk `Configure` constructs and `Closure` runners. Records `ConfigureExtension`
+entries in program order alongside ordinary shadow gates/lookups where applicable, and
+marks unsupported closure shapes as `rejected` while leaving unextended circuits
+unchanged (`Configure.Unextended`).
 -/
 
 namespace Halo2

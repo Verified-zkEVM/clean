@@ -8,24 +8,10 @@ public import Clean.Halo2.SynthesisSummary.Operations
 @[expose] public section
 
 /-!
-# Composition lemmas: the deliberate simp set — DESIGN SKETCH
-
-Unlike main Clean, where nearly every circuit definition carries `@[circuit_norm]` and
-proofs unfold to low-level normal forms, the halo2 framework chooses its normal forms
-deliberately:
-
-- **Normal forms** (never unfolded): monadic composition (`>>=`/`do`), the DSL atoms
-  (`assignAdvice`, `copyAdvice`, `Gate.enable`, `assignRegion`, …), and the circuit
-  accessors `operations`/`output`/`nextRegionIndex`.
-- **The simp set** (this file) consists of *composition lemmas*: how the accessors
-  distribute over monadic composition and the DSL atoms, and how the `Constraints`
-  predicates decompose over the resulting operation lists. Goals stay at the abstraction
-  level of the circuit source.
-
-SKETCH: this file grows with the vertical slice — lemmas are added when a proof needs
-them, never speculatively. Next known additions: `Constraints.Soundness` over `++`
-(with `Operation.regionCount` bookkeeping), per-atom `Constraints` characterizations,
-`RegionCircuit` variants.
+`@[circuit_norm]` composition lemmas for `Halo2.Circuit` and `Halo2.RegionCircuit`:
+distributing `operations`, `output`, `nextRegionIndex`, `Constraints`, and
+`ExtendsWitnesses` over monadic binds and DSL atoms without unfolding them, plus
+`@[chunk_split]` registration for structural region splitting.
 -/
 
 namespace Halo2
@@ -590,16 +576,7 @@ theorem extendsWitnesses_loadTable (place : RegionIndex → ℕ) (env : ProverEn
 
 end Constraints
 
-/-! ## The `chunk_split` membership (see `Clean/Halo2/Attributes.lean`)
-
-The structural constructor subset of this file's lemmas: region-level bind spines,
-`assignRegion` wrappers, and the empty spine — enough to decompose a raw step's chunk
-down to its leaves without touching any leaf. Layouter spine lemmas
-(`constraints_append`/`extendsWitnesses_append`, `Circuit.operations_bind`) are
-deliberately absent: the cps2 peel owns the layouter spine. (At region level the
-peel's own spine shares these lemmas, so a goal-side firing may pre-split later
-binds — that is fine: each bind's conversion still happens at its own peel turn,
-keyed by its own witness chunk.) -/
+/-! ## `chunk_split` membership (structural region spine; layouter spine stays with `circuit_proof_start2`) -/
 
 attribute [chunk_split] RegionCircuit.operations_bind RegionCircuit.operations_pure
   operations_assignRegion constraints_region constraints_nil

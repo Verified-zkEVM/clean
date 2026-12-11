@@ -7,14 +7,9 @@ open Clean
 @[expose] public section
 
 /-!
-# Extraction programs
-
-An extraction program is the form of a flat AIR ensemble that source-code backends print: witness
-programs, constraints, interactions, component shapes, and generation modes. `lower` validates an
-ensemble and produces it.
-
-The representation reuses Clean's expression and witness IR nodes, together with their Lean
-semantics.
+Backend-independent extraction representation (`Backends.Program`) for flat AIR
+ensembles, reusing Clean's expression and witness IR nodes, together with `lower`
+to validate and convert an ensemble.
 -/
 
 namespace Backends

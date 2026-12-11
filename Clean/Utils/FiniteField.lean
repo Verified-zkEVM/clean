@@ -1,15 +1,7 @@
 /-
-This file defines a typeclass `FiniteField` that abstracts the properties of finite fields
-needed by circuit gadgets. The goal is to provide a common interface that both prime fields
-(`ZMod p`) and binary fields (`GF(2^n)`) can satisfy, enabling gadgets to be written
-generically over any finite field.
-
-The key abstraction: every finite field element has a canonical embedding into `ℕ`
-(for prime fields, this is `ZMod.val`; for binary fields, this interprets the
-polynomial coefficients as a binary number). This embedding enables bit decomposition,
-range checks, and size-dependent reasoning.
-
-Part of issue #154: Generalize prime field assumption to cover binary fields.
+`FiniteField` typeclass abstracting prime (`ZMod p`) and binary (`GF(2^n)`) fields
+for generic circuit gadgets, equipped with a canonical embedding into `ℕ` for bit
+decomposition and range-check reasoning.
 -/
 module
 

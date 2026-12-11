@@ -5,34 +5,11 @@ public import Clean.Halo2.Operations
 @[expose] public section
 
 /-!
-# Halo2 circuit monads — DESIGN SKETCH
-
-Port of `Clean/Circuit/Basic.lean` to halo2: the monads circuit authors write in, at the
-two levels of `Operations.lean`.
-
-- `RegionCircuit F α` — inside one region. A reader in the region's own index (needed so
-  `assignAdvice` can return an `AssignedCell` pointing into this region) plus an
-  operations writer. Local rows are **explicit arguments**, mirroring the Rust `Region`
-  API where every call takes `offset: usize` — unlike main Clean's `Circuit`, there is
-  no threaded row counter, because cells within a region are laid out in a 2D grid, not
-  consumed linearly.
-- `Circuit F α` — the layouter level. Threads the next region index (the
-  prefix-computable part, exactly like Clean's `offset`) and writes layouter operations.
-  Region *placement* is not decided here: it is the `place` semantics parameter,
-  computed by the floor planner at top level.
-
-The formal-circuit packages at both levels live in `Formal.lean`; their `call`s append
-the child's operations (see `Subcircuit.lean` for the call-boundary opacity contract).
-
-**Simp philosophy** (deliberate normal forms, unlike main Clean's tag-everything
-approach): monadic composition, `Circuit.output`/`operations`/`nextRegionIndex`, and DSL
-atoms like `assignAdvice` ARE the normal forms — none of them carry `@[circuit_norm]`
-and they never unfold in proofs. The simp set lives in `Lemmas.lean` and consists of
-*composition lemmas* describing how those atoms interact (`operations` of a bind,
-`Constraints` of an append, …), keeping goals at the abstraction level of the circuit
-source.
-
-Rust reference: `halo2_proofs/src/circuit.rs` (`Region`, `Layouter` APIs).
+Halo2 circuit monads mirroring `halo2_proofs/src/circuit.rs`: `RegionCircuit`
+(operations inside a single region with explicit local row offsets) and `Circuit`
+(layouter-level region creation and instance copies threading the next region index).
+Monadic combinators and DSL atoms stay folded in proofs; composition lemmas live in
+`Lemmas.lean`.
 -/
 
 namespace Halo2

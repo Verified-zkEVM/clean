@@ -7,46 +7,10 @@ public import Clean.Halo2.Lemmas
 @[expose] public section
 
 /-!
-# Subcircuit composition: the call-boundary opacity contract
-
-A subcircuit call appends the child's raw op list; the child does not
-store its `Spec`. In a parent proof the child appears as one folded
-`(child.call config offset input).operations self` chunk (region level) or
-`(child.call config input).operations i₀` (layouter level). This file establishes the *call
-boundary* — the opaque `call` term that keeps the child folded — and the two accessor lemmas
-plus the `CoeFun` instances that let a parent write `child config offset input` and peel its own
-binds around the folded chunk.
-
-## The opaque call boundary (why the chunk stays folded)
-
-Plain `circuit_norm` does not unfold `RegionCircuit.operations` / `Circuit.operations` on a
-`call` term, so a child chunk stays folded automatically: the parent's own binds decompose via
-`operations_bind` → `++` and `RegionOperations.constraints_append` / the layouter
-`constraints_region` lemmas split the parent conjunction *around* the folded call term, isolating
-it as a clean conjunct. There is no `call_operations` computation lemma (that footgun cracks
-`call` open and lets the accessor lemmas reach and shred the child's `synthesize` ops).
-
-## How a parent consumes a folded chunk
-
-The consumption mechanism is the `subcircuit_rw` engine (`Clean/Halo2/Tactics/SubcircuitRw.lean`):
-a polarity-aware monotone rewriter that, keying on this same opaque `call` boundary (its own
-`isDefEq` matching, not a discrimination tree), weakens a positive-position chunk in a hypothesis
-to the child's `EnvAssumptions → Assumptions → Spec` (soundness, `subcircuit_rw at h`) or
-strengthens a positive-position goal chunk to the child's precondition bundle while introducing the
-derived `Spec ∧ ProverSpec` statement (completeness, `subcircuit_rw`). See
-that file and `Clean/Halo2/subcircuit-engine-design.md` for the full design.
-
-### History (v1: the absorption iffs)
-
-The engine replaced an earlier "absorption iff" mechanism. Since `chunk → X` is an implication
-(not an `Eq`/`Iff`) that `simp`/`rw` cannot use, v1 rewrote each chunk via the absorption iff
-`chunk ↔ chunk ∧ X` (soundness) / `chunk ↔ chunk ∨ precondition` (completeness), hiding the
-surviving raw chunk behind an opaque `SubcircuitConstraints` marker so the rewrite fired once.
-That approach needed generic + concrete-`α` + bare-`place`/`env` restatements of every iff (its
-discrimination-tree key missed the post-`circuit_norm` and loop-lemma spellings), and left marker /
-`∨`-side residues for the consumer to discard. The engine subsumes all of it — one tactic, no
-restatement families, no residue — so the iff families were retired. This docstring is the only
-remaining record of them.
+Halo2 subcircuit composition and call-boundary opacity contract.
+Provides `FormalCircuit.call` / `FormalRegionCircuit.call`, their `CoeFun` instances,
+accessor lemmas, and the `foldCallRegionCount` simproc so parent proofs peel their
+own binds around folded child chunks consumed by `subcircuit_rw`.
 -/
 
 namespace Halo2
@@ -185,17 +149,7 @@ theorem FormalCircuit.call_regionCount' {Output : TypeMap} [ProvableType Output]
       = self.regionCount input :=
   FormalCircuit.call_regionCount self config input i
 
-/-! ### Region-count folding (`circuit_norm` simproc)
-
-One simproc folds `Operations.regionCount ((child.call cfg inp).operations j)` to the
-child's literal region count, for EVERY layouter bundle (named, parameter-applied, or
-`toFormal`-lifted) and in every α-spelling — it does its own matching, so no
-per-bundle simp lemma and no discrimination-tree-key duplication. Fires only when the
-elaborated metadata `child.regionCount inp` whnf-reduces to a closed `Nat` literal
-(a symbolic count stays untouched); the proof is the generic `call_regionCount`, with
-the kernel closing the metadata-to-literal gap definitionally — the same obligation
-the historical hand-written `rw [FormalCircuit.call_regionCount]; rfl` wrappers
-discharged. -/
+/-! ### Region-count folding (`circuit_norm` simproc) -/
 
 meta section
 

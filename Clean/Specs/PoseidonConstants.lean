@@ -1,22 +1,7 @@
 /-
-BN254 Poseidon constants for the circomlib instances with state widths 2-17.
-
-The values are generated deterministically during elaboration, then emitted as
-ordinary typed vectors. This keeps the public C_t*/M_t*/P_t*/S_t* interface
-and downstream compilation behavior without checking a 1.69 MB literal table
-into the repository.
-
-Before the literal table was removed, Lean checked all 24,060 generated values
-for exact equality with it, and an independent Python implementation checked
-the same values against the original constants from:
-
-  iden3/circomlib commit 35e54ea21da3e8762557234298dbb553c175ea8d
-  circuits/poseidon_constants.circom
-  SHA-256 94c9e4b5ea891ab4d1ba626f1d719f8c661014d9b628f6096c803f75f39e3eee
-
-The compact independent audit in scripts/reproduce_poseidon_constants.py pins
-digests of those checked values and can also compare directly with that source.
-Normal builds are deterministic and offline; no external checkout is required.
+BN254 Poseidon constants (`C`/`M`/`P`/`S`) for `iden3/circomlib` state widths 2–17,
+generated deterministically during elaboration and independently audited against
+`circuits/poseidon_constants.circom` via `scripts/reproduce_poseidon_constants.py`.
 -/
 module
 

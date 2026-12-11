@@ -7,16 +7,9 @@ public import Clean.Specs.MiMCConstantElaboration
 @[expose] public section
 
 /-!
-# MiMC7 and MiMC-Feistel / MiMC-Sponge Specifications
-
-Pure mathematical specifications for circomlib's MiMC7 (`mimc.circom`) and
-MiMC-2n/n Feistel / Sponge (`mimcsponge.circom`) constructions over any prime field `F p`,
-parameterized by the round constant vector.
-
-The raw 256-bit Keccak-256 chain constants (`mimc7RawConstants`, `mimcSpongeRawConstants`)
-are generated deterministically at elaboration time via `Specs.Keccak256.keccak256Bytes`
-(mirroring `Clean/Specs/PoseidonConstants.lean`), and reduce modulo `p` via `Nat.cast` to give
-both the exact BN254 circomlib constants and the corresponding BLS12-381 constants.
+Pure specifications for circomlib's MiMC7 (`mimc.circom`) and MiMC-2n/n Feistel /
+Sponge (`mimcsponge.circom`) over any prime field `F p`, with Keccak-256 round
+constants generated deterministically at elaboration time.
 -/
 
 namespace Specs.MiMC

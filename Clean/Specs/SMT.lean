@@ -7,20 +7,9 @@ public import Clean.Gadgets.Boolean
 @[expose] public section
 
 /-!
-# Sparse Merkle Tree (SMT) Specifications
-
-Pure mathematical specifications for `iden3/circomlib` Sparse Merkle Trees (`smtverifier.circom`
-and `smtprocessor.circom`), parameterized by arbitrary leaf and internal-node hash functions
-`H1, H2 : F p → F p → F p` (instantiated with Poseidon or MiMC7 in the circuits):
-
-- `smtHashLR`: oriented internal-node hash (`lrbit = 0` puts child on the left).
-- `smtInsLevel`: unique insertion depth `d < nLevels` determined by the trailing zero siblings.
-- `smtRootFrom`: upward Merkle root computation from depth `d` to the root.
-- `smtFirstDiffFrom`, `smtPushDownUp`, `smtPushDown`: key-bit divergence and subtree push-down
-  when inserting into or deleting from an occupied leaf.
-- `smtKeyBits`: canonical `nLevels`-bit path extracted from a field-element key.
-- `verifySpec`: semantic contract for `SMTVerifier` (inclusion and empty/occupied non-inclusion).
-- `processSpec`: semantic contract for `SMTProcessor` (`NOOP`, `UPDATE`, `INSERT`, `DELETE`).
+Pure mathematical specifications for `iden3/circomlib` Sparse Merkle Trees
+(`SMTVerifier` inclusion/non-inclusion and `SMTProcessor` `NOOP`/`UPDATE`/`INSERT`/`DELETE`),
+parameterized by arbitrary leaf and internal-node hash functions `H1, H2`.
 -/
 
 namespace Specs.SMT

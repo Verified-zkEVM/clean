@@ -5,49 +5,10 @@ public import Clean.Air.WitnessGeneration.Assembly
 @[expose] public section
 
 /-!
-# Channel-driven witness generation
-
-This file generates the witness of a flat AIR ensemble from its public input and the prover's
-private input. Each component says how its rows come into existence in its `generation`.
-
-## The chain reaction
-
-Channel balance means that, for every channel message, pushes and pulls cancel out. The generator
-keeps a tally of the messages that don't cancel yet: their *demand*. It starts with the
-interactions of the verifier and of the preallocated rows, and then repeats one step: pick an
-unanswered message, and let the component that handles it add or update a row that answers it.
-The new row brings interactions of its own, which may create new demand, and so on, until the
-tally is empty.
-
-For example, the verifier of a VM pushes the initial state and pulls the final state. The pushed
-initial state has no pull, so the VM gets a row that pulls it and pushes the next state. That state
-is again unanswered, so the VM gets another row. Every row may also pull from other channels, which
-creates rows in chips like an addition chip, or increments multiplicities in a memory or a lookup
-table. The reaction stops when a row pushes the final state, which the verifier pulls.
-
-How a component answers is its generation mode, see `Clean.Air.WitnessGeneration.Generation`:
-- a `demand` component gets a new row for the message, or changes the multiplicity cell of an
-  existing row,
-- a `preallocated` component changes the multiplicity cell of the row that its `rowOf` maps the
-  message to, if that row carries the message.
-
-Exactly one component may accept each message: the demand components on its channel whose guard
-holds, and the preallocated components whose `rowOf` row carries it.
-
-Finally, demand-generated tables are padded to a power-of-two height. Padding rows can interact,
-so the generator balances and pads again until no table grows.
-
-## Assumptions
-
-TODO. The generator makes assumptions about the AIRs it handles, which come from our examples
-rather than from the idea. None of them is fundamental:
-- Witness programs only read prover data from cells of preallocated components that aren't
-  multiplicity cells, see `Clean.Air.WitnessGeneration.Validation`.
-- All padding rows of a component have the same input.
-
-Generation can also fail, because we hacked around non-termination with a `fuel` parameter that can
-be exhausted, and because we don't yet prove that channels balance, so generation fails on demand
-that no component handles.
+Channel-driven witness generation for flat AIR ensembles. Maintains a demand tally
+of unbalanced channel messages, repeatedly dispatches each unanswered message to
+the unique accepting `demand` or `preallocated` component, and pads demand tables
+to power-of-two heights until channels balance (bounded by `fuel`).
 -/
 
 namespace Clean.Air.Flat.WitnessGeneration

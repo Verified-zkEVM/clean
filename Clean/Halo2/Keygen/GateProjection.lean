@@ -5,16 +5,9 @@ public import Clean.Halo2.Keygen.Semantics
 @[expose] public section
 
 /-!
-# Selector-compressed gate soundness
-
-Halo 2 replaces every configured selector with a root-finding expression over a
-packed fixed column. At a row where a gate is enabled, that expression is nonzero
-but need not evaluate to one.
-
-Every `Gate` carries exactly the one-sided semantic law needed at this boundary:
-if its verifier-side polynomial vanishes with a nonzero value substituted for its
-selector, then the same polynomial vanishes under Clean's selector-one,
-foreign-selectors-zero valuation. No exact scaling equation or converse is required.
+One-sided selector-compressed gate soundness: if a verifier-side gate polynomial
+vanishes with a nonzero packed-selector value, it vanishes under Clean's
+selector-one / foreign-selectors-zero valuation.
 -/
 
 namespace Halo2

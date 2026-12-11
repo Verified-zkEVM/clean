@@ -6,39 +6,10 @@ public import Clean.Halo2.Basic
 @[expose] public section
 
 /-!
-# `UnconstrainedNative` in Halo2-Clean — genuinely external prover hints
-
-Main Clean's `UnconstrainedNative` (`Clean/Circuit/CircuitType.lean`) is already
-environment-generic: its `CircuitTypeOver Env PEnv` instance instantiates at Halo2-Clean's
-placed cell environments just as it does at main Clean's tape environments. This file pins
-that down with compile-time checks (no new mechanism is needed — the "port" is the shared
-definition itself) and documents the usage rule.
-
-## When to use `UnconstrainedNative` vs deriving from a cell (the hard rule)
-
-Per `Clean/Halo2/README.md` ("No prover information at synthesis time"):
-
-- **Derive from a cell** whenever the Rust circuit computes the prover-side value from a
-  *witnessed cell* — e.g. variable-base scalar mul's bits come from
-  `decompose_for_scalar_mul(alpha.value())`, so the port computes them inside the witness
-  closures from the `alpha` cell (`MulIncomplete.bitsOf` / `kBitsWindow`), and the bundles
-  carry only a window offset `w : ℕ`. Such values are NOT hints: modeling them as
-  `UnconstrainedNative` inputs would weaken completeness (an arbitrary hint has to be
-  *assumed* honest via `ProverAssumptions`) and would misstate the Rust dataflow.
-
-- **`UnconstrainedNative Hint`** is for *genuinely external* prover inputs — `Value<F>`
-  data that enters the circuit from outside and has no in-circuit source cell (main Clean's
-  `witness_point`-style unassigned values). It erases to `Unit` for the verifier and
-  evaluates to the actual `Hint` for the prover (`Var … = PEnv F → Hint`); honest-value
-  facts about it live in `ProverAssumptions`/`ProverSpec`, never in `Assumptions`.
-
-- Structured, serializable hint *computation* should prefer the witness IR
-  (`Unconstrained`/`UnconstrainedBool`/`UnconstrainedNat` in `Clean/Circuit/WitnessIRSugar.lean`,
-  also environment-generic); `UnconstrainedNative` is the closure-backed escape hatch.
-
-KERNEL-SAFETY note (learned in C3): a hint carrying huge-numeral arithmetic (e.g. anything
-unfolding to `x + tQNat` with the literal on the right) must keep that computation behind a
-top-level def with a kernel-benign spelling — see `MulIncomplete.kBitsWindow`.
+Halo2 `Eval` forwarding instances for `UnconstrainedNative`, the closure-backed
+prover hint type for genuinely external prover inputs with no in-circuit source cell.
+(Values derivable from an already-witnessed cell should be computed from that cell
+rather than passed as `UnconstrainedNative`.)
 -/
 
 namespace Halo2

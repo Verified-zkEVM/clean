@@ -7,15 +7,9 @@ public import Std.Data.TreeMap
 @[expose] public section
 
 /-!
-# The demand tally
-
-The generator's record of the channel messages whose pushes and pulls don't cancel yet. A `Tally`
-holds the nonzero net multiplicities as demands, in the order they became nonzero, stored so that
-both updating a message and iterating in order are fast. Net multiplicities are integers, pushes
-minus pulls, so that they count the same in every field, including binary ones.
-
-Reasoning about a tally only needs its net multiplicities `Tally.net`, its demands `Tally.demands`,
-and their lemmas: `net_add`, `mem_demands` and `isEmpty_iff`.
+Demand `Tally` tracking unanswered channel messages by integer net multiplicity
+(pushes minus pulls, uniform across prime and binary fields) in insertion order,
+with `net_add`, `mem_demands`, and `isEmpty_iff`.
 -/
 
 namespace Clean.Air.Flat.WitnessGeneration

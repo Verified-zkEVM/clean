@@ -12,14 +12,9 @@ open Clean
 @[expose] public section
 
 /-!
-# Differential reference for the printed AIRs
-
-The printed constraints, interactions and fixed columns are the AIR that the Rust verifier checks,
-and the printed witness generator builds its traces. This executable evaluates the example ensembles
-under the Lean semantics: the constraints and interactions of every component on pseudo-random rows,
-the fixed columns of every preallocated row, the verifier's interactions on pseudo-random public
-inputs, and the generated traces. `backends/plonky3/tests/differential_tests.rs` checks that the
-printed Rust reproduces every value.
+Differential reference generator for Plonky3 printed AIRs: evaluates constraints,
+interactions, fixed columns, verifier interactions, and generated traces of example
+ensembles under Lean semantics for `backends/plonky3/tests/differential_tests.rs`.
 -/
 
 namespace Backends.Plonky3.Differential

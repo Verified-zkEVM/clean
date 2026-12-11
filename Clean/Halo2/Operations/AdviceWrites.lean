@@ -6,15 +6,9 @@ public import Clean.Halo2.SynthesisSummary.Operations
 @[expose] public section
 
 /-!
-# Compositional advice-write distinctness
-
-`RegionOperations.AdviceWritesDistinct` asserts that no two `.assignAdvice` operations inside a
-region write to the same `(column, localRow)` pair. `Operations.AdviceWritesDistinct` lifts this
-region-by-region across a layouter stream.
-
-Because distinct regions sharing an advice column are separated by floor-planner placement
-(`SharedColumnIntervalsDisjoint`), per-region `AdviceWritesDistinct` composes cleanly without
-tracking cross-region placement and discharges the advice half of `WritesConsistent` at top level.
+Compositional per-region advice-write distinctness (`AdviceWritesDistinct`), which
+combines with floor-planner `SharedColumnIntervalsDisjoint` to discharge the
+advice-write half of `WritesConsistent`.
 -/
 
 namespace Halo2

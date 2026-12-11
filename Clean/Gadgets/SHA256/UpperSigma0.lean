@@ -12,14 +12,7 @@ variable {p : ℕ} [Fact p.Prime]
 namespace Gadgets.SHA256
 
 /-!
-# Σ₀ (upper sigma 0) for SHA-256
-
-Σ₀(x) = ROTR2(x) XOR ROTR13(x) XOR ROTR22(x)
-
-Two xor32 calls = 64 witnesses total.
-
-Mirrors `LowerSigma0` but with three rotations (no shift) and constants 2, 13, 22.
-Reuses the helper lemmas defined in `LowerSigma0`.
+SHA-256 `Σ₀(x) = ROTR2(x) XOR ROTR13(x) XOR ROTR22(x)` bit-level R1CS gadget.
 -/
 
 /-- Σ₀(x) = ROTR2(x) XOR ROTR13(x) XOR ROTR22(x) -/

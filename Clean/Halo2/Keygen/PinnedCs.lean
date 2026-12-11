@@ -6,17 +6,9 @@ public import Clean.Halo2.Formal
 @[expose] public section
 
 /-!
-# `PinnedConstraintSystem` — the pinned constraint system, derived from a circuit
-
-halo2's `PinnedConstraintSystem` is the canonical view of the constraint system a
-verifying key pins (and hashes into `transcript_repr`): counts, flattened gate
-polynomials, query lists, permutation columns, lookups, constants. The Lean record
-mirrors every field of the Rust pinned record (`circuit.rs:966-979`).
-
-`PinnedConstraintSystem.derive` computes it from a Clean `ConstraintSystem` and the
-`compress_selectors` packing `map`. The query-registration order needs no input: Clean's
-configure-time query registration records it in `cs.{advice,fixed,instance}Queries`, and the
-packed columns' fixed queries are appended by the projection (`queryWalkInit`).
+`PinnedConstraintSystem` mirroring halo2's verifying-key pinned constraint system
+(`circuit.rs:966-979`), and `PinnedConstraintSystem.derive` computing it from a
+Clean `ConstraintSystem` and selector-compression map.
 -/
 
 namespace Halo2

@@ -5,31 +5,10 @@ public meta import Clean.Halo2.Provable
 public meta section
 
 /-!
-# Simprocs for halo2 provable-type evaluation
-
-Verifier-side counterpart of the witgen simprocs (`Clean.Circuit.WitnessIR`:
-`evalProjection`, `evalStructLiteral`) and the port of main Clean's PR #424
-`Clean.Circuit.StructEvalSimprocs`, adapted to halo2's evaluators
-(`ProvableStruct.Halo2.eval`, `ProvableType.Halo2.eval`, and the `Eval.eval` class head)
-over `Placed Environment`/`AssignedCell`.
-
-The `circuit_norm` normal form for evaluation is component-preserving and row-level:
-
-* `eval env ⟨a, b, …⟩` on a *literal* decomposes into `⟨eval env a, eval env b, …⟩`
-  (higher-level components stay whole — a `U32` field is evaluated to a `U32 F` value, not
-  four field reads);
-* evaluation of a *projection* lifts to a projection of the row-level evaluation,
-  `Eval.eval env s.f ~~> (Eval.eval env s).f`;
-* evaluation of an *opaque* struct stays a folded row-level atom, consumed by row-level
-  facts (`h_input : eval env input_var = input`);
-* a constructor equality of provable types splits field-wise.
-
-Two evaluation heads matter, in priority order (see `ProvableStruct.Halo2.eval_var_eq_eval`,
-tagged `↓ high`): a **`ProvableStruct`** value decomposes along its semantic component
-boundaries; a plain **`ProvableType`** value (e.g. `Point`) decomposes componentwise via
-the same literal simproc, validated by definitional equality (structure eta survives; only
-matcher reduction was lost in 4.31). This mirrors the witgen `evalStructLiteral` two-route
-design.
+Component-preserving `circuit_norm` simprocs for Halo2 provable-type evaluation
+over `Placed Environment` and `AssignedCell`: literal decomposition, projection
+lifting (`eval env s.f ~> (eval env s).f`), and field-wise constructor equality
+splitting.
 -/
 
 open Lean Meta Simp

@@ -6,72 +6,10 @@ public import Clean.Halo2.Subcircuit
 @[expose] public section
 
 /-!
-# `subcircuit_rw` — the polarity-aware monotone subcircuit rewriter
-
-The engine that parent proofs use to consume child contracts. See
-`Clean/Halo2/subcircuit-engine-design.md` for the full design; this file is its implementation.
-It replaced an earlier "absorption iff" mechanism, which has since been fully retired: the
-migration is done and `subcircuit_rw` is now the sole consumption mechanism. `Subcircuit.lean`
-keeps only the `call`-boundary opacity contract (a docstring there is the last record of the
-retired iffs).
-
-## The core idea
-
-`chunk → X` is not an iff, so `simp`/`rw` can't consume a subcircuit chunk. But proof states
-don't need iffs: **hypotheses may be weakened and goals strengthened** — one-directional
-rewriting under polarity. The engine walks a proposition tracking polarity, replaces every
-positive-position subcircuit chunk by the child's instantiated consequence, and builds the
-implication `h_old → h_new` (soundness, `at h`) or `goal_new → goal_old` (completeness, goal)
-from a fixed, hand-rolled congruence-lemma set (`∧ ∨ → ∀ ∃` monotonicity) with the child's
-contract at the leaves.
-
-## The two directions
-
-* `subcircuit_rw at h` (**soundness**): walk `h`; every positive call-keyed chunk
-  `RegionOperations.Constraints place self env ((child.call cfg off inp).operations self)`
-  (region) or `Halo2.Constraints place env ((child.call cfg inp).operations i₀) i₀`
-  (layouter) is replaced by the child's `EnvAssumptions → Assumptions → Spec` (its instantiated
-  soundness consequence). `replace h` with the weakened proposition.
-
-* `subcircuit_rw` (**completeness**, no location): co-processes the goal and the
-  `ExtendsWitnesses` context in a single goal (maintainer decision D2 — the two can't be split;
-  reverted to this shape 2026-07-12 after a per-chunk-subgoal redesign proved unable to carry
-  shared honest-value bookkeeping across chained/composed subcircuits — see "Decisions" in
-  `subcircuit-engine-design.md`). This is the main-Clean-faithful reduction: subcircuit
-  statements are premises available in one goal context, exactly as in main Clean. For every
-  positive-position chunk (in op order) it (a) locates the matching call-keyed
-  `ExtendsWitnesses` fact in the local context (direct hypothesis or a conjunct inside one),
-  (b) strengthens the goal chunk **in place** to `EnvAssumptions ∧ Assumptions ∧
-  ProverAssumptions` (ExtendsWitnesses discharged from the located fact via the leaf lemma), and
-  (c) introduces, up front, the **premised** derived contract statement
-  `h_spec_<i> : EnvA → A → PA → Spec ∧ ProverSpec` (completeness then soundness — the old
-  `call_constraints_and_specs` composition, now internal and read-off-the-term instantiated).
-  The result is a single goal: the original goal with every positive chunk replaced by its
-  precondition bundle, plus one premised `h_spec_i` per chunk already in context.
-
-  **Dedup idiom (house style).** Both the goal's `EnvA ∧ A ∧ PA` bundle position AND each
-  `h_spec_i`'s premises need the same `EnvA`/`A`/`PA` facts — proving them twice by hand is
-  wasteful. Prove the bundle ONCE as a `have`, then feed its components to both the goal and
-  `h_spec_i`:
-  ```
-  have pre₀ : child.EnvAssumptions … ∧ child.Assumptions … ∧ child.ProverAssumptions … :=
-    ⟨…, …, …⟩
-  refine ⟨pre₀, ?_⟩          -- or however the bundle closes the strengthened goal position
-  have hspec := h_spec_0 pre₀.1 pre₀.2.1 pre₀.2.2   -- : Spec ∧ ProverSpec
-  ```
-  See `Clean/Halo2/Tests/TestSubcircuitRw.lean` (`chainedParent`) for a worked example.
-
-Negative-position chunks and non-targeted shapes are left silently untouched. `set_option
-trace.Halo2.subcircuit_rw true` traces matches/skips for development.
-
-## Leaf matching (read the arguments off the term)
-
-The matched chunk contains every argument the child contract needs — `child, cfg, offset,
-input, place, env, self` are all subterms of the matched `Constraints`/`call` application.
-The engine unifies against the folded `call` boundary (the same opacity contract as the iffs:
-`call` is never unfolded), reads the arguments syntactically, and instantiates the child's
-contract. This is the tactic's own `isDefEq`, not simp's discrimination-tree lookup, so the
-`Placed`-vs-bare and abstract-α-vs-concrete-α spelling families all collapse.
+`subcircuit_rw` tactic for consuming Halo2 child subcircuit contracts by polarity-aware
+monotone rewriting. Weakens positive call-keyed constraint chunks in soundness hypotheses
+(`subcircuit_rw at h`) and strengthens completeness goals in place while introducing
+derived `h_spec_i` hypotheses (`subcircuit_rw`).
 -/
 
 open Lean Elab Tactic Meta
@@ -110,19 +48,7 @@ theorem exists_mono {α : Sort _} {p p' : α → Prop} (h : ∀ a, p a → p' a)
 
 end SubcircuitRw
 
-/-! ## Leaf contract lemmas
-
-Stated over **bare** `place`/`env` (reconstructing the `Placed` record as `⟨place, env⟩`
-under the hood), so the engine can instantiate them uniformly whether the matched chunk sits
-in a `Placed`-projection context or a bare loop-lemma context. Four lemmas: region/layouter ×
-soundness/completeness-derived. They are the content of the absorption iffs, minus the
-marker/OR wrapping.
-
-The soundness leaves are the `chunk → (EnvA → A → Spec)` implication directly. The
-completeness leaves are the `call_constraints_and_specs` composition packaged as a derived
-statement `EnvA → A → PA → Spec ∧ ProverSpec` (completeness for the constraints/ProverSpec,
-then soundness at the verifier view for the Spec), taking the located `ExtendsWitnesses` fact
-as a hypothesis. -/
+/-! ## Leaf contract lemmas (bare `place`/`env` form) -/
 
 namespace SubcircuitRw
 
@@ -311,18 +237,10 @@ theorem layouter_completeness_leaf
   exact (child.completeness config i₀ (⟨place, env⟩ : Placed ProverEnvironment F)
     input hw' hE hA hpa).1
 
-/-! ### Placed-view completeness leaves (finding #1: verifier-view spelling)
+/-! ### Placed-view completeness leaves
 
-When the matched goal chunk sits over the projections `penv.place`/`penv.env` of a common
-`penv : Placed ProverEnvironment F` (the shape produced by `FormalRegionCircuit.completeness_iff`
-/ `FormalCircuit.completeness_iff`, which intro a single `env : Placed ProverEnvironment` and
-constrain over `env.place`/`env.env`), the bare leaves above would spell the child's verifier
-view as the *reconstructed* record `⟨penv.place, penv.env.toEnvironment⟩`. That record is
-definitionally — but not reducibly — `penv.toEnvironment`, so `env.toEnvironment`-spelled
-downstream bridges miss it under `rw`/`simp`. These variants take the `Placed ProverEnvironment`
-directly and spell the verifier view as `penv.toEnvironment`, matching how consumer proofs write
-their bridges. They are the leaves the engine instantiates whenever it detects the projection
-shape; otherwise it falls back to the bare leaves above. -/
+Take a `Placed ProverEnvironment` directly so the verifier view is spelled `penv.toEnvironment`
+rather than `⟨penv.place, penv.env.toEnvironment⟩`, matching downstream consumer bridges. -/
 
 /-- Placed-view region completeness derived statement. Verifier parts spelled `penv.toEnvironment`. -/
 theorem region_completeness_derived_placed
@@ -627,21 +545,10 @@ def placedEnv? (place env : Expr) : MetaM (Option Expr) := do
   -- split shape (`circuit_proof_start` destructured the placed env): reconstruct `⟨place, env⟩`
   | _, _ => return some (← mkAppM ``Placed.mk #[place, strippedEnv])
 
-/-! ### Abstract-output cooperation (the `abstract_outputs` contract)
+/-! ### Abstract-output cooperation
 
-`abstract_outputs`, run BEFORE the engine, replaces every child output by an opaque local `x`,
-leaving an equation `h_gen_out_i : <child output> = x` in context (the canonical output form
-`FormalRegionCircuit.output …`/`FormalCircuit.output …`). The engine must not undo that work:
-when it emits a statement mentioning a child's own output (the soundness consequence's `Spec`, the
-completeness derived statement's `Spec ∧ ProverSpec`), it emits **over the local** rather than
-re-materializing the concrete output term.
-
-`findOutputLocal?` looks up such an equation for a given (canonical) output; `abstractOutputsIn`
-rewrites a `(ty, proof)` pair so every canonical-output occurrence that has a local is replaced by
-it, threading the rewrite through the proof by `Eq.mpr` (soundness consequence: the conclusion is a
-`Prop`; completeness derived: likewise). The rewrite keys on the abstraction equation itself
-(`ty[out ↦ x]` via `congrArg` on a motive), so the emitted statement lands on the SAME local
-`abstract_outputs` minted — no second local, no re-emission of the concrete output. -/
+Rewrites emitted contract statements to reuse existing `h_gen_out_i : <output> = x` locals
+minted by `abstract_outputs` instead of re-materializing concrete output terms. -/
 
 /-- Is `e` a canonical output-form application (`FormalRegionCircuit.output …` /
 `FormalCircuit.output …`)? Same recognizer as `AbstractOutputs.isCanonicalOutput`, duplicated here
@@ -1158,25 +1065,7 @@ where
   identProof (p : Expr) : MetaM Expr := do
     withLocalDeclD `h p fun h => mkLambdaFVars #[h] h
 
-/-! ### Soundness/completeness runners
-
-The engine's former deep-argument machinery is FULLY retired — the soundness-side depth threshold
-(`boundedDepth`/`generalizeThreshold`/`inputIsDeep`/`collectDeepInputs`/`abstractInExpr`) AND the
-completeness-side `recDepthFloor`/`withAtLeastMaxRecDepth` raise. Two mechanisms replaced it:
-
-* `abstract_outputs` (run before the engine) makes every output expression an opaque local — child
-  bundle outputs AND (guise 8) a parent's own unfolded composed region output (`(do …).output i₀`,
-  e.g. Mul's `(mainRegion …).output` feeding the overflow chunk's input) — so no deep term is left
-  in any chunk the walker or its leaf `isDefEq`s traverse;
-* `witnessMatches?` compares entirely at `.reducible`: a genuine goal-chunk/witness-fact pair is
-  spelled identically (both originate from the same `synthesize` unfolding, and abstraction rewrote
-  both sides to the same locals), so a match never needs unfolding — while a MISMATCH (e.g.
-  `Add.add` vs `double_and_add 124 0` when scanning the context) would δ-unfold both bundle
-  structure literals (including recursive loop `synthesize` bodies) at `.default` and blow the
-  recursion budget. Fail-fast means a genuinely-missed witness surfaces as a loud
-  "no ExtendsWitnesses fact located" skip, not a silent deep unfold.
-
-The engine therefore runs at the ambient recursion limit; no consumer sets `maxRecDepth`. -/
+/-! ### Soundness/completeness runners -/
 
 /-- Soundness mode: rewrite positive call-keyed chunks in hypothesis `h` to the child's
 `EnvAssumptions → Assumptions → Spec`, then `replace h`. No-op (silent) if nothing matched.

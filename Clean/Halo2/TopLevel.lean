@@ -9,15 +9,9 @@ public import Clean.Halo2.CircuitShape
 @[expose] public section
 
 /-!
-# Closed top-level formal circuits
-
-`FormalCircuit` is the compositional interface: a child may require environment facts
-from its parent.  A deployed circuit needs one additional boundary.  Its configuration,
-operation stream, placement, and domain must describe a successful synthesis, and its
-own setup operations must discharge every environment fact required by its children.
-
-`TopLevelCircuit` records that boundary without adding those facts to the circuit's
-public input or verifier assumptions.
+Closed top-level Halo2 circuits (`TopLevelCircuit`), bundling a circuit's
+configuration, synthesis stream, floor-planner placement, and domain so setup
+operations discharge all child environment assumptions.
 -/
 
 namespace Halo2

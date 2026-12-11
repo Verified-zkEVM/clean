@@ -13,14 +13,7 @@ variable {p : ℕ} [Fact p.Prime]
 namespace Gadgets.SHA256
 
 /-!
-# Majority function Maj(a, b, c) for SHA-256
-
-Maj(a, b, c) = (a AND b) XOR (a AND c) XOR (b AND c).
-Decomposition: let t = a·b; then maj = t + c·(a + b − 2·t).
-Two R1CS constraints per bit:
-  (1)  a·b = t
-  (2)  c·(a + b − 2·t) = z − t
-Witnesses 64 variables: 32 for t, 32 for z.
+SHA-256 bit-level R1CS majority gadget `Maj(a, b, c) = (a ∧ b) ⊕ (a ∧ c) ⊕ (b ∧ c)`.
 -/
 
 /-- Majority function: Maj(a, b, c) = (a AND b) XOR (a AND c) XOR (b AND c).

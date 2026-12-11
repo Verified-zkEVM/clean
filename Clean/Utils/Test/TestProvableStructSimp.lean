@@ -6,15 +6,9 @@ public import Clean.Utils.Tactics
 open Clean
 
 /-!
-Tests for `provable_struct_simp`, covering its three jobs:
-
-* splitting constructor equalities into field-wise conjunctions,
-* destructuring struct variables that appear in projections or against constructor
-  literals / folded evals in equations (with field-based names),
-* decomposing `eval` of constructor literals field-wise, while leaving opaque
-  row-level facts (`eval s1 = eval s2`, plain `x = y`) whole.
-
-The `have`/`exact` bodies double as shape assertions on the resulting goal state.
+Regression tests for `provable_struct_simp`: constructor-equality splitting,
+participation-gated destructuring with field-based names, and field-wise `eval`
+decomposition while leaving opaque row-level facts folded.
 -/
 
 @[expose] public section

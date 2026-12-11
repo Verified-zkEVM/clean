@@ -10,16 +10,9 @@ public meta import Lean.Meta.Transform
 @[expose] public section
 
 /-!
-# Kernel-checked concrete pdqsort evaluation
-
-`pdqsort_certify result input using less` proves the exact result of the legacy
-pdqsort implementation, including its order among tied keys. The input must be a closed
-array with executable `Inhabited` and `ToExpr` instances for its element type.
-
-Candidate states are computed by untrusted metaprogram execution. Each primitive step
-is then checked by the kernel, and generic composition lemmas assemble the final equality.
-No native-decide axiom is used. Shared auxiliary definitions and separate proof constants
-keep the kernel from retaining or recomputing an entire recursive sort in one reduction.
+`pdqsort_certify` command for kernel-checked concrete evaluation of the legacy
+pdqsort implementation (including tie-breaking order) without `native_decide`,
+splitting step proofs into auxiliary constants to avoid single-term kernel blowup.
 -/
 
 open Lean Meta Halo2.FloorPlanner

@@ -1,12 +1,7 @@
 /-
-Playground for channels using Fibonacci8 as an example
-
-Goal - use three channels:
-- a "bytes" channel that enables range checks using lookups into a table containing 0,...,255
-- an "add8" channel that implements 8-bit addition as a standalone "chip" / table
-- a "fibonacci" channel that that maintains state of the fibonacci table
-
-Prove e2e soundness and completeness of the table ensemble.
+8-bit Fibonacci VM ensemble example connecting byte-range-check, 8-bit addition,
+and Fibonacci transition tables over channels, with end-to-end soundness and
+completeness proofs.
 -/
 module
 

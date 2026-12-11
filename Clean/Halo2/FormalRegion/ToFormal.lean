@@ -8,23 +8,18 @@ namespace Halo2
 
 variable {F : Type} [FiniteField F] {Input Output Witness : TypeMap}
 
-/-! ## The region-boundary bridge: `FormalRegionCircuit.toFormal`
-
-Lifts a region-level gadget to a layouter-level `FormalCircuit` by wrapping its body in a
-fresh `assignRegion` (halo2 helpers wrapped in their own region start at row offset 0). This
-is the *single* mechanism that makes every region-level gadget consumable at layouter level;
-the layouter absorption iffs then cover it with zero extra machinery.
-
-**Contract transfer.** All contracts move over verbatim (the two levels' contract fields
-mirror each other, including the config-aware `EnvAssumptions`), with one adapter forced by
-the level difference: the region `extract` takes an `offset`, the layouter one does not (the
-wrapping region fixes offset `0`), so the layouter `extract` is `child.extract config 0 …`. -/
+/-!
+Lifts a region-level `FormalRegionCircuit` to a layouter-level `FormalCircuit`
+via `FormalRegionCircuit.toFormal`, wrapping its body in a fresh `assignRegion`
+at row offset `0`.
+-/
 
 namespace FormalRegionCircuit
 variable [CircuitType Input] [CircuitType Output] {ConfigInput Config : Type}
 
 /-- Lift a region-level formal circuit to the layouter level by wrapping its body in a fresh
-region. See the section docstring for the contract-transfer details. -/
+region at row offset `0` (transferring contracts verbatim, with `extract` specialized at
+offset `0`). -/
 @[keygen_metadata_projection]
 def toFormal (child : FormalRegionCircuit F ConfigInput Config Input Output)
     (name : String := child.name) :

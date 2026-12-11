@@ -12,19 +12,9 @@ variable {p : ℕ} [Fact p.Prime] [h_large : Fact (p > 2^33)]
 namespace Gadgets.SHA256
 
 /-!
-# 32-bit Modular Addition for SHA-256
-
-Adds two 32-bit words (as `fields 32` bit vectors, LSB first) modulo 2^32.
-
-R1CS structure (per call):
-- 32 witnesses for output bits z[0..31]
-- 1  witness  for carry-out bit cout
-- 32 boolean constraints: z[i] · (z[i] − 1) = 0
-- 1  boolean constraint:  cout · (cout − 1) = 0
-- 1  linear  constraint:  Σ a[i]·2^i + Σ b[i]·2^i = Σ z[i]·2^i + 2^32 · cout
-
-Soundness requires the prime p to exceed 2^33 so that the linear constraint
-can distinguish the intended ℕ-level relation from field wraparound.
+32-bit modular addition gadget for SHA-256 over LSB-first `fields 32` bit vectors
+using R1CS boolean and linear carry constraints (requires `p > 2^33` to prevent
+field wraparound).
 -/
 
 private def evalBitsNat (env : ProverEnvironment (F p)) (a : Var (fields 32) (F p)) : ℕ :=

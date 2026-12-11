@@ -9,14 +9,8 @@ open Clean
 @[expose] public section
 
 /-!
-# Fibonacci over GF(2^64)
-
-A Fibonacci VM over the binary field `BF64`, proven sound under multiset balance, the balance check
-of binary-field proof systems. Addition is `xor`, so the sequence starts `0, 1, 1, 0, 1, 1, ...`; the
-point is the machinery, not the numbers.
-
-A state `(counter, x, y)` counts its steps with a power of the field element `g`, since there is no
-integer counter in characteristic 2: the state after `k` steps is `(g ^ k, fibonacci k)`.
+Fibonacci VM example over the binary field `BF64` (`GF(2^64)`), proved sound under
+multiset balance using powers of `g` as step counters in characteristic 2.
 -/
 
 namespace BinaryFibonacci

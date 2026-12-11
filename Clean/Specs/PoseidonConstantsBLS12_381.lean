@@ -1,21 +1,8 @@
 /-
-BLS12-381 Poseidon constants for state widths 2-17.
-
-The values are generated deterministically during elaboration using the official
-HadesHash Grain-LFSR construction (`generate_params_poseidon.sage`, 128-bit
-security, `fieldSize = 255`, `alpha = 5`, `R_F = 8`,
-`R_P = [56, 56, 56, 56, 57, ..., 57]`) and transformed into circomlib's
-optimized C/M/P/S representation.
-
-All 11,650 base constants and MDS matrix entries across widths 2-17 match:
-- Official HadesHash `generate_params_poseidon.sage`
-- `jmagan/poseidon-bls12381` (commit `3c9cbf9a466721ebd2f8d19286a5f5a67b7574a0`)
-- `jmagan/poseidon-bls12381-circom` (`circuits/poseidon255_constants.circom`,
-  commit `d4f60a7ee906aa2aa06179d6a3d2b7a8dbb2b36e`,
-  SHA-256 `77aa69beaffe8686bae8cc022bc414203a81879c3aeac83247b8e94fa6657396`)
-
-The offline audit in `scripts/reproduce_poseidon_constants.py` pins canonical
-SHA-256 digests of every generated table for both BN254 and BLS12-381.
+BLS12-381 Poseidon constants (`C`/`M`/`P`/`S`) for state widths 2–17 (HadesHash
+Grain-LFSR construction, `fieldSize = 255`, `alpha = 5`, `R_F = 8`), generated
+deterministically during elaboration and audited via
+`scripts/reproduce_poseidon_constants.py`.
 -/
 module
 

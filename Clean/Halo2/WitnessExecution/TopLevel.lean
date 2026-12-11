@@ -8,18 +8,10 @@ public import Clean.Halo2.WitnessExecution.Bridge
 @[expose] public section
 
 /-!
-# Top-level constructive witness generation and existential completeness
-
-Connects `Clean.Halo2.WitnessExecution` to `TopLevelCircuit`:
-- `TopLevelCircuit.tablesLoaded` proves every `loadTable` equation already holds in the circuit's
-  canonical fixed columns.
-- `TopLevelCircuit.fixedAssignment_eq_fixedValue` proves every `assignFixed` in `self.operations`
-  agrees with `self.fixedValue` at the circuit's V1 placement.
-- `TopLevelCircuit.proverAssignment` runs `Execute.run` from the circuit's fixed columns and public
-  instances, returning a `ProofAssignment F`.
-- `TopLevelCircuit.exists_witness_of` and `TopLevelCircuit.exists_completeness_of` eliminate the
-  vacuity gap: given `ComputableWitnesses` and `WritesConsistent`, a satisfying `ProofAssignment F`
-  actually exists.
+Connects `Clean.Halo2.WitnessExecution` to `TopLevelCircuit`: builds a
+`ProofAssignment` via `Execute.run` from canonical fixed columns and public inputs,
+and proves existential witness completeness under `ComputableWitnesses` and
+`WritesConsistent`.
 -/
 
 namespace Halo2.TopLevelCircuit

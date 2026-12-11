@@ -10,15 +10,7 @@ public import Clean.Gadgets.Addition8.Addition8
 open Clean
 
 /-
-  8-bit Fibonacci inductive table definition. The i-th row of the table
-  contains the values of the Fibonacci sequence at i and i+1, modulo 256.
-
-  x        | y
-  ...
-  fib(i)   | fib(i+1)
-  fib(i+1) | fib(i+2)
-  ...
-
+8-bit Fibonacci inductive table: row `i` holds `(fib(i) mod 256, fib(i+1) mod 256)`.
 -/
 namespace Tables.Fibonacci8Table
 variable {p : ℕ} [Fact p.Prime] [p_large_enough: Fact (p > 512)]

@@ -31,40 +31,9 @@ open Clean
 @[expose] public section
 
 /-!
-# WASM backend demo: `mulAdd`
-
-A tiny circuit with two public inputs `a, b` and one witness `w = a·b + 5`,
-compiled end-to-end to the snarkjs toolchain:
-
-1. `mulAdd` is the circuit: `witness` creates the witness variable and `===`
-   adds the constraint `w = a·b + 5`.
-2. `.operations 2` extracts the flat operation list (offset = 2 public inputs).
-3. `compileModule` produces the binary WASM module (Circom 2 witness-calculator ABI),
-   with the input names `["a", "b"]` (strict snarkjs key checking) and the
-   output witness `[2]` (outputs-first signal layout).
-4. `compileR1CS` produces the R1CS constraint system as JSON.
-5. The `#eval!` below writes both artifacts to `/tmp`. Then, from the shell:
-
-   ```bash
-   wasm-validate /tmp/wasm_demo_circuit.wasm
-   snarkjs wtns calculate /tmp/wasm_demo_circuit.wasm \
-       /tmp/wasm_demo_input.json /tmp/wasm_demo_witness.wtns
-   snarkjs wtns export json /tmp/wasm_demo_witness.wtns /tmp/wasm_demo_witness.json
-   ```
-
-   with the standard circom input format — one key per input (unknown keys are
-   rejected by the module):
-
-   ```json
-   {"a": "3", "b": "4"}
-   ```
-
-   For `a = 3, b = 4` the witness is `[1, 17, 3, 4]`: signal 0 is the constant
-   signal, signal 1 is the output `w = 3·4 + 5 = 17` (outputs-first layout),
-   and signals 2 and 3 are the two inputs `a = 3` and `b = 4`. Symbolic product
-   absorption folds the affine part directly into the single quadratic R1CS
-   constraint `a·b = w - 5` with no intermediate wire (4 wires, 1 constraint,
-   visible in the R1CS JSON).
+End-to-end WASM and R1CS compilation demos for the Circom/snarkjs backend:
+a low-level `mulAdd` circuit, a BN254 `TopLevelCircuit` Poseidon2 example with
+public/private inputs, and a BLS12-381 Poseidon2 example.
 -/
 
 open Backends.Circom
@@ -110,55 +79,7 @@ def r1csBin : Except String ByteArray := compileR1CSBin p1009 2 ["a", "b"] [2] o
 
 end Examples.WasmDemo
 
-/-!
-# The real user flow: defining a `TopLevelCircuit`
-
-`mulAdd` above used the low-level unchecked `compileModule` / `compileR1CSBin`
-escape hatch directly. For a deployable verified circuit, define a
-`TopLevelCircuit` in `Clean.Backends.Circom.TopLevel` with an explicit
-`(PubInput, PrvInput)` boundary:
-
-- `PublicAssumptions` states verifier-checked preconditions on `PubInput` only.
-- `ProverAssumptions` states honest-prover preconditions (completeness only; may
-  constrain `PrvInput`).
-- `soundness` proves `Spec` assuming ONLY `PublicAssumptions` (never `PrvInput`).
-
-Compilation uses dot notation (`top.compile`, `top.toWasm`, `top.toR1CS`,
-`top.toR1CSBin`, `top.toR1CSJson`), automatically deriving the prime, limb count
-(`defaultNumWords p`), input count, `nPrvInputs = size PrvInput`, and output
-variable indices from the Lean types and `ElaboratedCircuit`:
-
-1. Define `poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field`
-   (1 public input + 1 private input) and call
-   `poseidon2Private.compile { inputNames := ["pub", "priv"] }`.
-   Or wrap an existing all-public gadget with `TopLevelCircuit.ofPublic`.
-   One call produces the binary `.wasm` witness module, binary `.r1cs`, and
-   extracted `CompiledConstraints` (with lazy `.toR1CSJson` if JSON is also
-   wanted), with strict input-name checking and outputs-first signal layout.
-2. Run snarkjs — exactly as with `circom`'s output:
-   `snarkjs wtns calculate /tmp/poseidon_demo.wasm input.json witness.wtns`,
-   with `input.json` = `{"in": "0"}`.
-
-The `#eval!` below writes the artifacts and prints the Lean ground truth
-(`Specs.PoseidonOptimized.poseidon params_t2 #v[0]`) so the snarkjs witness can be checked
-against it. Because outputs are extracted automatically, the Poseidon output is signal 1,
-and the groth16 `public.json` contains `[output, ...publicInputs]` (excluding any
-private inputs).
-
-With the binary `.r1cs` the circuit can run through the full proving flow:
-
-```bash
-snarkjs r1cs info /tmp/poseidon_demo.r1cs
-snarkjs powersoftau new bn128 12 pot12_0000.ptau
-snarkjs powersoftau contribute pot12_0000.ptau pot12_0001.ptau --name=clean -e=demo
-snarkjs powersoftau prepare phase2 pot12_0001.ptau pot12_final.ptau
-snarkjs groth16 setup /tmp/poseidon_demo.r1cs pot12_final.ptau poseidon_0.zkey
-snarkjs zkey contribute poseidon_0.zkey poseidon.zkey --name=clean -e=demo
-snarkjs zkey export verificationkey poseidon.zkey vkey.json
-snarkjs groth16 prove poseidon.zkey /tmp/poseidon_demo_witness.wtns proof.json public.json
-snarkjs groth16 verify vkey.json public.json proof.json
-```
--/
+/-! ## `TopLevelCircuit` BN254 Poseidon demo -/
 
 namespace Examples.WasmDemo.Poseidon
 
@@ -204,20 +125,7 @@ def poseidonCompiled : Except String (CompiledCircuit Specs.Poseidon.F) :=
 
 end Examples.WasmDemo.Poseidon
 
-/-!
-# BLS12-381 example: verified 2-input Poseidon over the 255-bit scalar field
-
-The same generic Poseidon circuit compiles directly over BLS12-381 (`pBLS12_381`,
-4 64-bit limbs, `n8 = 32`, `n32 = 8`) using `Circomlib.Poseidon.BLS12_381.Poseidon2.circuit`
-(state width `t = 3`, `R_F = 8`, `R_P = 56`, output variable 490).
-
-```bash
-snarkjs r1cs info /tmp/poseidon_bls12_381_demo.r1cs
-snarkjs wtns calculate /tmp/poseidon_bls12_381_demo.wasm input.json /tmp/poseidon_bls12_381_witness.wtns
-snarkjs wtns check /tmp/poseidon_bls12_381_demo.r1cs /tmp/poseidon_bls12_381_witness.wtns
-```
-with `input.json` = `{"in0": "1", "in1": "2"}`.
--/
+/-! ## BLS12-381 Poseidon2 demo -/
 
 namespace Examples.WasmDemo.PoseidonBLS12_381
 

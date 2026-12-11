@@ -19,19 +19,8 @@ namespace Gadgets.SHA256
 variable [Fact (p > 2^33)]
 
 /-!
-# SHA-256 Round Function
-
-Implements one round of the SHA-256 compression function at the bit level,
-using only R1CS constraints (no lookup tables).
-
-State convention: `Vector (Var (fields 32) (F p)) 8` holds [a, b, c, d, e, f, g, h],
-where each word is a 32-bit vector with LSB at index 0.
-
-Witness count per round:
-  upperSigma1 = 64, ch32 = 32, 4×add32 = 4×33 = 132 for t1 chain
-  upperSigma0 = 64, maj32 = 64, add32 = 33 for t2
-  2×add32 = 2×33 = 66 for new_a, new_e
-  Total: 64 + 32 + 132 + 64 + 64 + 33 + 66 = 455
+Bit-level R1CS SHA-256 round function (`sha256Round`) over 8 LSB-first 32-bit state
+words `[a, b, c, d, e, f, g, h]` (no lookup tables; requires `p > 2^33`).
 -/
 
 /-- One round of SHA-256 compression.

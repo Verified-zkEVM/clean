@@ -6,20 +6,9 @@ public import Mathlib.Tactic.Tauto
 @[expose] public section
 
 /-!
-# Full Halo2 circuit satisfaction, split by constraint family
-
-The SNARK constraint polynomial separates custom gates, the permutation argument, and lookup
-arguments.  Clean's operation semantics, however, exposes one authoritative
-`Halo2.Constraints` predicate.  This file gives that predicate a lossless family decomposition:
-
-* `gate` — enabled custom-gate polynomials;
-* `copy` — equality, constant, and instance copies;
-* `lookup` — enabled lookup membership;
-* `fixed` — fixed assignments and loaded-table contents.
-
-Witness-only advice assignments belong to no family because their constraint is `True`.  The
-decomposition does not weaken or replace Clean semantics:
-`CircuitConstraintFamily.constraints_iff_families` proves exact equivalence.
+Lossless decomposition of `Halo2.Constraints` into four semantic families (`gate`,
+`copy`, `lookup`, `fixed`), proved equivalent by
+`CircuitConstraintFamily.constraints_iff_families`.
 -/
 
 namespace Halo2

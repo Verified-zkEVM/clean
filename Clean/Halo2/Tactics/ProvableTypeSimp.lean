@@ -10,37 +10,10 @@ public meta import Clean.Utils.Tactics.ProvableStructNaming
 public meta section
 
 /-!
-# `provable_type_simp`
-
-The halo2 counterpart of main Clean's `provable_struct_simp` (PR #424): normalizes provable-type
-values in a goal state along semantic component boundaries. **Status: under construction** (part of
-the halo2 tactic layer still being exercised across the corpus). It alternates passes to a fixpoint:
-
-1. **Destructure**: `cases` (with field-based names) on variables that participate in a
-   provable-type-specific fact — variables under a folded `eval`, bases of field
-   projections, and variables equated with a constructor literal. This exposes constructor
-   literals for the eval simprocs while leaving unrelated values folded. Naming: a var equated
-   with a constructor literal, or the bundle's `output` binder, uses multi-parameter naming
-   (`Output numBits F` destructures); other participants use single-parameter naming, which skips a
-   multi-parameter type (so a whole multi-parameter *input* fed into a recursive body lemma — the
-   Sinsemilla chains — stays folded).
-2. **Simp**: one `simp only` pass with the halo2 struct-eval set — the `↓ high`
-   `ProvableStruct` bridges (component-preserving), the flat `ProvableType` bridges
-   (fallback for leaf types like `Point`), the scalar-cell lemmas, and the three struct-eval
-   simprocs (literal decomposition, projection lift, constructor-equality split).
-3. **Vector-equation forming**: after `structEqSplit` splits a provable-struct value equation into
-   per-component equations, a **vector** component bottoms out at a whole-vector equation
-   `Eval.eval env ⟨cells⟩ = output_zs`. Since the per-index fact is a hypothesis-forming step (not a
-   rewrite simp can express), this pass replaces such a hypothesis with the individually-named
-   component facts, the vector one as `∀ i (hi : i < n), <cell i> = output_zs[i]` (atom-left, its
-   per-index LHS resolved through the lazy `getElem_eval_fields_cells` bridge).
-
-Unlike `provable_struct_simp`, the gate is `ProvableType`, not `ProvableStruct`: a
-`ProvableStruct` value decomposes along its component boundaries (higher priority via the
-`↓ high` bridges — e.g. `{x:U32,y:U32}` splits into two `U32`s, kept whole), while a plain
-`ProvableType` value (e.g. `Point`) still decomposes componentwise via the literal simproc.
-Every simp-set member is also a `circuit_norm` member, so this tactic and later `circuit_norm`
-passes share the same normal form.
+`provable_type_simp` tactic for Halo2 proofs. Normalizes `ProvableStruct` and
+`ProvableType` values along semantic component boundaries by alternating
+participation-gated `cases` with struct-eval simplification, then splitting
+residual vector-component equations into per-index facts.
 -/
 
 open Lean Elab Tactic Meta

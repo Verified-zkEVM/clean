@@ -11,39 +11,10 @@ public import Mathlib.Data.List.MinMax
 @[expose] public section
 
 /-!
-# Halo2 configure layer — DESIGN SKETCH
-
-The configure layer defines the constraint system: custom gates, lookup arguments,
-column allocation, equality-enabled columns. Chip `configure` functions are ported
-verbatim from Rust.
-
-**Why a monad**: column indices, selector indices, and gate *order* in the real
-constraint system are execution-order artifacts of the Rust `configure()` calls.
-Executing verbatim-ported configure code in a small state monad reproduces them by
-construction; hand-maintaining them (10 advice + 29 fixed columns, 56 selectors,
-gate order across all chips) would be unmaintainable and un-checkable.
-
-**Why gate bodies are pure, and where query indices come from**: `Query` atoms carry no
-query index, so `meta.query_advice` ports as the pure function `queryAdvice` and
-`create_gate` closures become pure `Expression` terms — no `VirtualCells` state. But
-query indices in Rust are execution-order artifacts of `configure()`: `query_*` register
-`(column, rotation)` first-encounter *at closure call time*, i.e. in the closure's
-`let`-order — which no walk over the finished polynomial AST can recover (let-order ≠
-use-order, and unused atoms still register). So each `Gate` carries its atoms in
-closure-call order (`queriedCells`, mirroring Rust's `Gate::queried_cells`,
-`circuit.rs:894-901`), and the `Configure` actions perform the registration into
-`cs.{advice,fixed,instance}Queries` — `createGate`/`enableEquality`/`enableConstant`/
-`lookup` interleaved in execution order exactly as in Rust
-(`query_*_index`, `circuit.rs:1081-1136`). See `query-registration-design.md`.
-
-**Proofs never look inside `Configure`**: it is a data-construction device, run once to
-produce config structs and the `ConstraintSystem`. The proof surface is the synthesize
-layer (`Basic.lean`), which references gates as data. Formal gate packages
-(`FormalAssertion` analogues binding a `Spec` to a gate) come with the formal-circuit
-port.
-
-Rust reference: `halo2_proofs/src/plonk/circuit.rs` (`ConstraintSystem`,
-`create_gate`, `VirtualCells`, `Constraints::with_selector`).
+Halo2 configure layer (`ConstraintSystem`, `Gate`, `LookupArgument`, and the `Configure`
+monad), mirroring `halo2_proofs/src/plonk/circuit.rs`. Column, selector, gate, and query
+indices are recorded in Rust execution order, while gate bodies stay pure `Expression F Query`
+terms carrying their `queriedCells` in closure-call order.
 -/
 
 namespace Halo2
