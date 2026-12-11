@@ -591,28 +591,13 @@ def Spec (t : Fin 64) (input : Inputs (F p)) (output : StateWords (F p)) : Prop 
 instance elaborated (hp : 2 ^ 35 < p) (t : Fin 64) :
     ElaboratedCircuit (F p) Inputs StateWords (main hp t) := by
   elaborate_circuit_with {
-    localLength _ := 582
     output input i₀ :=
       #v[Vector.mapFinRange 32 fun j => var { index := i₀ + 549 + j.val },
          input.state[0], input.state[1], input.state[2],
          Vector.mapFinRange 32 fun j => var { index := i₀ + 516 + j.val },
          input.state[4], input.state[5], input.state[6]]
   } using by
-    have hk32 : ElaboratedCircuit.localLength (Input := unit) (Output := fields 32)
-        (ConstWord.main (p := p) Specs.SHA256.K[t].toNat) () = 32 := rfl
-    simp only [circuit_norm, ConstWord.circuit]
-    change ElaboratedCircuit.localLength (Input := unit) (Output := fields 32)
-        (ConstWord.main (p := p) Specs.SHA256.K[t].toNat) () + 550 = 582 ∧ _
-    constructor
-    · rw [hk32]
-    · intro a n
-      change #[Vector.mapFinRange 32 fun i => var { index := n + (ElaboratedCircuit.localLength (Input := unit) (Output := fields 32)
-          (ConstWord.main (p := p) Specs.SHA256.K[t].toNat) ()) + 227 + 257 + 33 + i.val },
-        a.state[0], a.state[1], a.state[2],
-        Vector.mapFinRange 32 fun i => var { index := n + (ElaboratedCircuit.localLength (Input := unit) (Output := fields 32)
-          (ConstWord.main (p := p) Specs.SHA256.K[t].toNat) ()) + 227 + 257 + i.val },
-        a.state[4], a.state[5], a.state[6]] = _
-      rw [hk32]
+    simp +arith only [circuit_norm]
 
 omit [Fact (Nat.Prime p)] [Fact (p > 2)] in
 private lemma round_wordsToNat_eq {state : StateWords (F p)} {w sume suma : Vector (F p) 32}
