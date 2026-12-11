@@ -3,26 +3,9 @@ module
 public import Clean.Circuit.WitnessIR
 
 /-!
-# Wide unsigned integers in the witness IR
-
-The witness IR's integer sort is `u64`. Values wider than 64 bits — the `ℕ` value of a
-field element, a scalar plus a constant, a bit window above bit 64 — are computed on
-little-endian vectors of 64-bit limbs, as an implementation on machine words would.
-
-`LimbsOver.toNat` reads limbs back as the number `Σ limbᵢ · 2^(64·i)`, and each operation
-has an evaluation lemma stated on that number, so proofs about witness programs reason
-about plain `ℕ` arithmetic and never about limb carries.
-
-Operations:
-- `FExprOver.window x start len`: bits `start .. start+len-1` of `val x` as one `u64`
-  (`len ≤ 64`), summed from `BExpr.bit`. Exact on every `FiniteField`.
-- `LimbsOver.ofField x n`: the `n` low limbs of `val x`.
-- `LimbsOver.const c n`: the `n` low limbs of a constant.
-- `LimbsOver.add a b`: addition with carry propagation, wrapping at `2^(64·n)`.
-- `LimbsOver.window a lo len`: bits `lo .. lo+len-1` of a limb vector as one `u64`
-  (`len ≤ 64`).
-
-All operations are generic over the variable atom `V`, like the IR itself.
+Wide unsigned integers (`LimbsOver`) as little-endian 64-bit limb vectors in the
+witness IR, with bit-window extraction (`FExprOver.window`, `LimbsOver.window`),
+wrapping addition, and `ℕ`-level evaluation lemmas via `limbsToNat`.
 -/
 
 @[expose] public section

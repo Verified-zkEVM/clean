@@ -6,15 +6,9 @@ public import Clean.Circuit.WitnessIRSugar
 @[expose] public section
 
 /-!
-# Syntactic read support for structured witness IR
-
-Total, computable read collectors over all structured `WitgenIROver` constructors (`FExprOver`,
-`U64ExprOver`, `BExprOver`, `VExprOver`, `StepOver`, and `MOver` builders). The collectors retain
-every variable atom that could be read, including both branches of conditionals and every element
-of a dynamically indexed expression list, so the congruence theorems apply unconditionally across
-all inputs and exceptional arithmetic values.
-
-Native closures (`.native`) have no syntactic read set and return `none`.
+Total, computable syntactic read collectors over structured `WitgenIROver`
+constructors (retaining both branches of conditionals and all dynamically indexed
+elements for unconditional congruence; `.native` returns `none`).
 -/
 
 namespace Witgen

@@ -11,22 +11,11 @@ public import Mathlib.Data.List.Sort
 @[expose] public section
 
 /-
-The purpose of this file is to define a memory model that can be checked using the Memory in the Head paradigm,
-often also called "offline memory checking". [Blu+91]
-
-This file roughly aims to prove the following theorem.
-
-Given an ordered list of memory accesses (timestamp, address, readValue, writeValue), where at each access,
-we read the current value at the address, and then write a new value to the address, considering that
-the initial memory is all zero, then checking the consistency of the memory accesses is equivalent to checking
-the following decision procedure:
-there exists a permutation of the original list, such that it is sorted first by address and then by timestamp,
- and such that the following property holds for each pair of consecutive elements of this array
-  (t2, addr2, readValue2, writeValue2) :: (t1, addr1, readValue1, writeValue1) :: rest
-if addr1 = addr2, then readValue2 = writeValue1, and if addr1 ≠ addr2, then readValue2 = 0.
-Additionally, the first value of the array (t, addr, readValue, writeValue) must have readValue = 0.
-
-[Blu+91] Manuel Blum et al. "Checking the correctness of memories"
+Offline memory checking ("Memory in the Head", Blum et al. [Blu+91]): proves that
+chronological read/write consistency of a zero-initialized memory access trace
+`(timestamp, addr, readValue, writeValue)` is equivalent to existence of a permutation
+sorted by `(addr, timestamp)` whose consecutive accesses match across same-address steps
+and read `0` on the first access to each address.
 -/
 
 /--

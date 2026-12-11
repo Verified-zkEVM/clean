@@ -7,19 +7,10 @@ open Clean
 @[expose] public section
 
 /-!
-# Rust printer for extraction programs
-
-Prints a validated `Backends.Program` as Rust for the `clean_backend` crate, one constructor at a
-time. Each component becomes a Rust module with the same items: its shape, its witness and
-fixed-column programs, and its constraints and interactions. The assembly of the modules, a
-verifier module and a final `clean_backend::ensemble!` invocation, lists them; the macro implements
-the crate's traits on top of them, so dispatch, width checks, and Plonky3 plumbing are written once
-in Rust. Component modules import what they use, so assemblies can share them.
-
-Constraints and interactions are printed as functions generic over a Rust ring type `E`, reading a
-complete row, with the fixed columns at their input cells. The crate instantiates them with field
-elements for witness generation and with symbolic Plonky3 expressions for the AIR. Witness programs
-are printed over field elements, reading the partially built row.
+Rust code printer for validated `Backends.Program` ensembles targeting the
+`clean_backend` Plonky3 crate: emits per-component modules (shape, witness/fixed
+programs, ring-generic constraints and interactions) and a `clean_backend::ensemble!`
+assembly.
 -/
 
 namespace Backends.Plonky3.Print

@@ -5,27 +5,10 @@ public meta import Clean.Circuit.Provable
 open Clean
 
 /-!
-# Simprocs for `ProvableStruct` evaluation
-
-Companion to the witgen simprocs in `Clean.Circuit.WitnessIR` (`evalProjection`,
-`evalStructLiteral`), for the circuit-level evaluators.
-
-The `circuit_norm` normal form for struct evaluation is component-preserving:
-
-* `ProvableStruct.Clean.eval env ⟨a, b, …⟩` on a *literal* decomposes into `⟨eval env a, …⟩`,
-* evaluation of a *projection* lifts to a projection of the row-level evaluation,
-  `Expression.eval env s.pc ~~> (ProvableStruct.Clean.eval env s).pc`,
-* evaluation of an *opaque* struct stays a folded row-level atom, to be consumed by
-  row-level facts such as `h_input : eval env input_var = input`.
-
-Previously the first two came from unfolding the `ProvableStruct.Clean.eval`/`toComponents`
-definitions and relying on the matcher eta-expanding opaque structure variables during
-`simp`'s definitional reduction. Matchers do not eta-expand variables anymore, which left
-un-keyable stuck terms `fromComponents (eval.go … (match x with …))`. These simprocs
-produce the same normal form by meta-level rewriting: they recognize constructor literals
-and structure projections syntactically — something rewrite lemmas cannot do generically —
-and construct equality proofs using exported component-evaluation lemmas. This avoids
-requiring consumers to import the private implementations of core array operations.
+Component-preserving `circuit_norm` simprocs for `ProvableStruct.Clean.eval`:
+decomposes constructor literals field-wise, lifts projections
+(`eval env s.f ~> (eval env s).f`), and splits constructor equalities while leaving
+opaque structs folded.
 -/
 
 public meta section

@@ -1,30 +1,8 @@
 /-
-WASM Compiler: compiles Clean witness-generation IR to WASM modules
-with full snarkjs Circom 2 ABI compatibility.
-
-Produces a typed WASM AST (Ast.lean) and emits a binary WASM module
-(Binary.lean). Supports single-word (primes ≤ 2^32, so products fit in
-an i64 before modular reduction) and multi-word (BN254 / BLS12-381 / arbitrary
-prime) field arithmetic using CIOS Montgomery reduction with 64-bit limbs
-(operands and results in Montgomery form).
-
-Memory-backed lowering (modeled after Circom's WASM witness generator):
-- All circuit signals (constant 1, outputs, public inputs, private inputs,
-  remaining witnesses, intermediates) live in WASM linear memory, not WASM locals.
-- Per-op let-steps live in a reusable linear-memory frame (`stepBase`).
-- Every compute / intermediate function uses a small, constant number of WASM
-  locals (`2 * numWords + 3`, e.g. 11 locals for BN254/BLS12-381) and 0 params,
-  staying well below WASM's 50,000-locals-per-function and V8's 1,000-parameter limits.
-- Large circuits are automatically chunked across helper functions (`$compute_0`,
-  `$compute_1`, ..., `$computeIntermediates_0`, ...) so individual function bodies stay
-  compact for fast V8/WASM compilation.
-- During witness computation, signal memory holds Montgomery-form values (for
-  `numWords > 1`) so variable reads/writes and intermediate linear combinations
-  require zero per-access Montgomery conversions; two compact loops convert inputs
-  into Montgomery form once at entry and all signals back to normal form once at exit.
-
-All compilation entry points return `Except String _`: inputs the
-compiler does not support produce an error with a reason.
+WASM compiler from Clean witness-generation IR to binary WASM modules with snarkjs
+Circom 2 ABI compatibility. Supports single-word (primes ≤ 2^32) and multi-word
+64-bit CIOS Montgomery arithmetic with linear-memory signal layout and chunked
+compute helpers; entry points return `Except String _`.
 -/
 module
 

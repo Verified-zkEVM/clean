@@ -1,22 +1,8 @@
 /-
-Top-level Circom / R1CS circuits with an explicit `(PubInput, PrvInput)` boundary.
-
-The idiomatic way to define a deployable Circom/R1CS circuit is to construct a
-`TopLevelCircuit` directly:
-- `PublicAssumptions` states verifier-checked preconditions on `PubInput` only.
-- `ProverAssumptions` states honest-prover preconditions (completeness only; may
-  constrain `PrvInput`).
-- `Spec` is the semantic input-output relation proved by `soundness`, which may
-  only assume `PublicAssumptions` (never anything about `PrvInput`).
-
-Compilation derives `fieldPrime`, `numWords` (`defaultNumWords p`), `numInputs`,
-`numPrvInputs := size PrvInput`, and `outputVarIdx` directly from the circuit's
-types and `ElaboratedCircuit`, using the canonical `ProvablePair.instance` so
-the `Pub ++ Prv` signal layout holds definitionally.
-
-Convenience constructors (`TopLevelCircuit.ofPublic`, `ofPrivate`, `ofSplit`,
-and their `GeneralFormalCircuit` / `FormalAssertion` variants) are also
-provided for wrapping existing gadgets or writing concise tests.
+Top-level Circom / R1CS circuits (`TopLevelCircuit`) with an explicit
+`(PubInput, PrvInput)` boundary separating verifier-checked `PublicAssumptions`
+from completeness-only `ProverAssumptions`, deriving signal layout and compilation
+parameters statically from the circuit types.
 -/
 module
 

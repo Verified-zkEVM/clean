@@ -1,22 +1,11 @@
-/-
-  Clean.Circuit.ExpressionPolynomial
--/
-
 module
 
 public import Clean.Circuit.Expression
 public import Mathlib.Algebra.MvPolynomial.CommRing
 
 /-!
-# Polynomial interpretation of circuit expressions
-
-Expressions have a polynomial interpretation and a syntactic degree bound. A finite-width
-interpretation additionally requires a proof that every referenced variable is in range.
-The evaluation theorem then connects the polynomial to the actual array-backed environment.
-The prover-data field is irrelevant to expression evaluation.
-
-This is the expression-algebra input to leanerVM's M3 constraint relation. It does not interpret
-lookups, directed messages, or global table balance.
+Multivariate polynomial interpretation (`MvPolynomial`) and syntactic `degreeBound`
+for `Clean.Expression`, with evaluation agreement against array-backed environments.
 -/
 
 namespace Clean.Expression

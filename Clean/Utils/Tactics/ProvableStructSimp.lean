@@ -10,27 +10,10 @@ public meta import Clean.Utils.Tactics.ProvableStructNaming
 open Clean
 
 /-!
-# `provable_struct_simp`
-
-The single tactic that normalizes provable-struct values in a goal state. It alternates
-two passes until neither makes progress:
-
-1. **Destructure**: apply `cases` (with field-based names) to struct variables that
-   participate in struct-specific facts — variables under a folded `eval`, bases of field
-   projections, and variables equated with a constructor literal. This exposes constructor
-   literals for the eval simprocs while leaving unrelated record variables opaque.
-2. **Simp**: one `simp only` pass with the struct-eval simp set below — the eval bridges,
-   the struct-eval simprocs (literal decomposition, projection lift, constructor-equality
-   split), and the scalar/vector eval lemmas.
-
-Every member of the simp set is also a `circuit_norm` member, so this tactic and any later
-`circuit_norm` pass agree on the normal form: whatever `provable_struct_simp` leaves in
-place, `circuit_norm` will not rewrite into a different struct spelling (and vice versa).
-
-The normal form is component-preserving and row-level: constructor literals under `eval`
-decompose field-wise, evaluation of a projection becomes a projection of the row-level
-evaluation, opaque structs stay folded atoms, and constructor equalities split into
-field-wise conjunctions.
+`provable_struct_simp` tactic for normalizing `ProvableStruct` values in a goal
+state. Alternates participation-gated `cases` destructuring with `circuit_norm`-compatible
+struct-eval simplification to a fixpoint so literals decompose componentwise, projections
+lift, and opaque structs stay folded.
 -/
 
 public meta section

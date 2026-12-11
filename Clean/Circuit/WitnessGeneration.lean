@@ -7,21 +7,9 @@ public import Clean.Circuit.Theorems
 namespace Clean
 
 /-!
-# Array-backed witness generation
-
-`FlatOperation.dynamicWitnesses` is the semantic reference for witness generation, but it is
-quadratic: the accumulator is a `List` (O(n) append per operation), and the prover environment it
-builds is list-backed, so every `env.get` inside a witness program walks the list from the head
-(O(i) per read).
-
-`FlatOperation.witgen` is the runtime counterpart: a single linear fold over the operations with an
-`Array` accumulator (amortized O(1) append, in place when the array is used linearly) and an
-array-backed environment (O(1) reads). It also takes the prover data that witness programs read,
-like the rows of a memory component. Ensemble witness generation uses it to complete rows.
-
-The theorem `witgen_eq_dynamicWitnesses` proves that it computes exactly the same witnesses as the
-reference. Corollaries transfer `UsesLocalWitnesses`, so `Circuit.witgen` is
-honest witness generation.
+Linear-time `Array`-backed witness generation (`FlatOperation.witgen` and
+`Circuit.witgen`), proved equivalent to the reference `FlatOperation.dynamicWitnesses`
+(`witgen_eq_dynamicWitnesses`) with `UsesLocalWitnesses` transfer corollaries.
 -/
 
 variable {F : Type} [FiniteField F] {α : Type}
