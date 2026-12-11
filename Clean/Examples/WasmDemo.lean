@@ -152,7 +152,8 @@ snarkjs r1cs info /tmp/poseidon_demo.r1cs
 snarkjs powersoftau new bn128 12 pot12_0000.ptau
 snarkjs powersoftau contribute pot12_0000.ptau pot12_0001.ptau --name=clean -e=demo
 snarkjs powersoftau prepare phase2 pot12_0001.ptau pot12_final.ptau
-snarkjs groth16 setup /tmp/poseidon_demo.r1cs pot12_final.ptau poseidon.zkey
+snarkjs groth16 setup /tmp/poseidon_demo.r1cs pot12_final.ptau poseidon_0.zkey
+snarkjs zkey contribute poseidon_0.zkey poseidon.zkey --name=clean -e=demo
 snarkjs zkey export verificationkey poseidon.zkey vkey.json
 snarkjs groth16 prove poseidon.zkey /tmp/poseidon_demo_witness.wtns proof.json public.json
 snarkjs groth16 verify vkey.json public.json proof.json

@@ -150,11 +150,10 @@ inputs and private inputs, matching `compileModule` and `compileR1CSBin`.
 -/
 def compileR1CS (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
-    (optLevel : OptLevel := .O0) :
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
     Except String String := do
   let plan ← prepareCircuitPlan "compileR1CS" fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
-  let cc ← compileConstraintsFromPlan plan optLevel
+  let cc ← compileConstraintsFromPlan plan
   pure cc.toJson
 
 /-! ## Binary `.r1cs` encoding (the r1csfile format)
@@ -242,11 +241,10 @@ inputs and private inputs, matching `compileModule` and `compileR1CS`.
 -/
 def compileR1CSBin (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
-    (optLevel : OptLevel := .O0) :
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
     Except String ByteArray := do
   let plan ← prepareCircuitPlan "compileR1CSBin" fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
-  let cc ← compileConstraintsFromPlan plan optLevel
+  let cc ← compileConstraintsFromPlan plan
   pure cc.toBin
 
 end Backends.Circom

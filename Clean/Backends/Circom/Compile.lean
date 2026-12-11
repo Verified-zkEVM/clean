@@ -1079,14 +1079,6 @@ structure FlattenState (F : Type) where
 @[expose] def normLinComb (lc : LinComb F) : LinComb F :=
   lc.filter fun (_, c) => c ≠ 0
 
-/-- Drop zero-coefficient product terms (`0·A·B` contributes nothing). -/
-@[expose] def normProds (prods : List (F × LinComb F × LinComb F)) :
-    List (F × LinComb F × LinComb F) :=
-  prods.filter fun (c, _, _) => c ≠ 0
-
-@[expose] def isConstant (lc : List (ℕ × F)) : Bool :=
-  match lc with | [(0, _)] => true | _ => false
-
 /-- Scale a linear combination by `c`, dropping zero coefficients (so `scaleLinComb 0 lc = []`). -/
 @[expose] def scaleLinComb (c : F) (lc : List (ℕ × F)) : List (ℕ × F) :=
   if c = 0 then [] else normLinComb (lc.map fun (i, coeff) => (i, c * coeff))
@@ -1169,35 +1161,53 @@ structure SymResult (F : Type) where
     let row := absorbingDefRow c a b (addLinCombs s.lin acc) k
     ([(k, (1 : F))], { nextSignal := k + 1, constraints := row :: st1.constraints })
 
-/-- Symbolically lower an expression to `lin + Σ cᵢ·(Aᵢ·Bᵢ)`. Constant product factors fold
-    into coefficients (zero annihilates the product); non-constant products materialize their
-    operands via `symOperand`. -/
-@[expose] def symExpr (vm : VarMap) : Expression F → FlattenState F →
-    Except String (SymResult F × FlattenState F)
-  | .var i, st => do
+/-- Accumulate scaled non-zero product terms onto `acc` in O(|ps|). -/
+@[expose] def pushScaledProds (k : F) (ps : List (F × LinComb F × LinComb F))
+    (acc : List (F × LinComb F × LinComb F)) : List (F × LinComb F × LinComb F) :=
+  ps.foldl (fun acc (c, x, y) =>
+    let c' := k * c
+    if c' = 0 then acc else (c', x, y) :: acc) acc
+
+/-- Linear-time accumulator-passing symbolic lowering: accumulates affine terms into
+    `accLin` and product terms in reverse order onto `accProds` with O(1) work per `.add`
+    (no list append or re-filtering on nested sums of products). -/
+@[expose] def symExprAcc (vm : VarMap) : Expression F →
+    LinComb F → List (F × LinComb F × LinComb F) → FlattenState F →
+    Except String (LinComb F × List (F × LinComb F × LinComb F) × FlattenState F)
+  | .var i, accLin, accProds, st => do
     let sig ← signalOfVar vm i.index
-    pure (⟨[(sig, (1 : F))], []⟩, st)
-  | .const c, st => pure (if c = 0 then ⟨[], []⟩ else ⟨[(0, c)], []⟩, st)
-  | .add a b, st => do
-    let (ra, st1) ← symExpr vm a st
-    let (rb, st2) ← symExpr vm b st1
-    pure (⟨addLinCombs ra.lin rb.lin, normProds (ra.prods ++ rb.prods)⟩, st2)
-  | .mul a b, st => do
-    let (ra, st1) ← symExpr vm a st
-    let (rb, st2) ← symExpr vm b st1
+    pure (addLinCombs accLin [(sig, (1 : F))], accProds, st)
+  | .const c, accLin, accProds, st =>
+    pure (if c = 0 then accLin else addLinCombs accLin [(0, c)], accProds, st)
+  | .add a b, accLin, accProds, st => do
+    let (lin1, prods1, st1) ← symExprAcc vm a accLin accProds st
+    symExprAcc vm b lin1 prods1 st1
+  | .mul a b, accLin, accProds, st => do
+    let (linA, prodsA, st1) ← symExprAcc vm a [] [] st
+    let (linB, prodsB, st2) ← symExprAcc vm b [] [] st1
+    let ra : SymResult F := ⟨linA, prodsA.reverse⟩
+    let rb : SymResult F := ⟨linB, prodsB.reverse⟩
     match symConst? ra, symConst? rb with
     | some ca, _ =>
-      if ca = 0 then pure (⟨[], []⟩, st2)
-      else pure (⟨scaleLinComb ca rb.lin,
-        normProds (rb.prods.map fun (c, x, y) => (ca * c, x, y))⟩, st2)
+      if ca = 0 then pure (accLin, accProds, st2)
+      else pure (addLinCombs accLin (scaleLinComb ca rb.lin),
+        pushScaledProds ca rb.prods accProds, st2)
     | none, some cb =>
-      if cb = 0 then pure (⟨[], []⟩, st2)
-      else pure (⟨scaleLinComb cb ra.lin,
-        normProds (ra.prods.map fun (c, x, y) => (cb * c, x, y))⟩, st2)
+      if cb = 0 then pure (accLin, accProds, st2)
+      else pure (addLinCombs accLin (scaleLinComb cb ra.lin),
+        pushScaledProds cb ra.prods accProds, st2)
     | none, none =>
       let (la, st3) := symOperand ra st2
       let (lb, st4) := symOperand rb st3
-      pure (⟨[], [((1 : F), la, lb)]⟩, st4)
+      pure (accLin, ((1 : F), la, lb) :: accProds, st4)
+
+/-- Symbolically lower an expression to `lin + Σ cᵢ·(Aᵢ·Bᵢ)`. Constant product factors fold
+    into coefficients (zero annihilates the product); non-constant products materialize their
+    operands via `symOperand`. Uses `symExprAcc` so nested sums of products lower in linear time. -/
+@[expose] def symExpr (vm : VarMap) (e : Expression F) (st : FlattenState F) :
+    Except String (SymResult F × FlattenState F) := do
+  let (lin, prods, st') ← symExprAcc vm e [] [] st
+  pure (⟨lin, prods.reverse⟩, st')
 
 /-- Canonical unsatisfiable R1CS row (`0 · 0 = 1`), preserving unsatisfiability
     (such as `iden3/circom#425`) universally under `Sat` / `Equisat`. -/
@@ -1529,12 +1539,22 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F)
   let startSignal := 1 + numInputs + plan.witnessCount
   let (numInt, intConstraints) ← discoverIntermediates plan.vm plan.flatOps startSignal
   let totalSignals := startSignal + numInt
+  let nFixed := numOutputs + numInputs
   let wireTable : Option (Array ℕ) ←
     match wireToOrigSig with
     | none => pure none
     | some tbl =>
-      if tbl.any (fun origSig => origSig ≥ totalSignals) then
+      if tbl.size < nFixed + 1 then
+        throw s!"compileModule: wire compaction table size ({tbl.size}) smaller than fixed prefix ({nFixed + 1})"
+      else if !(List.range (nFixed + 1)).all (fun i => tbl[i]? == some i) then
+        throw s!"compileModule: wire compaction table does not preserve identity on fixed prefix 0..{nFixed}"
+      else if tbl.any (fun origSig => origSig ≥ totalSignals) then
         throw s!"compileModule: wire compaction table references out-of-range signal (totalSignals={totalSignals})"
+      else if !(List.range (tbl.size - 1)).all (fun i =>
+          match tbl[i]?, tbl[i + 1]? with
+          | some a, some b => a < b
+          | _, _ => false) then
+        throw "compileModule: wire compaction table entries must be strictly ascending and unique"
       else pure (some tbl)
   let witnessSize := match wireTable with
     | some tbl => tbl.size
@@ -1829,10 +1849,9 @@ def compileModuleFromPlan (inputNames : List String) (plan : CircuitPlan F)
     Returns an error for inputs the compiler does not support. -/
 def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
-    (wireToOrigSig : Option (Array ℕ) := none) :
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) :
     Except String ByteArray := do
   let plan ← prepareCircuitPlan "compileModule" fieldPrime numInputs inputNames outputVarIdx ops numWords numPrvInputs privateInputIdx
-  compileModuleFromPlan inputNames plan wireToOrigSig
+  compileModuleFromPlan inputNames plan
 
 end Backends.Circom

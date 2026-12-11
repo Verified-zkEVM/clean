@@ -30,18 +30,7 @@ public meta import CompPoly.Fields.BLS12_381
 
 @[expose] public section
 
-/-!
-# Certified R1CS `--O1` / `--O2` optimizer tests
-
-Verifies:
-1. `iden3/circom#425` contradiction preservation at `.O1` and `.O2`.
-2. `iden3/circom#252` private-input elimination vs public-input preservation.
-3. End-to-end certified soundness instantiations (`TopLevelCircuit.soundness_r1cs_opt`
-   on Poseidon1 at `.O2`, and on a split public/private `TopLevelCircuit` at `.O2`).
-4. Concrete `--O0`/`--O1`/`--O2` constraint counts and `snarkjs wtns check` on
-   Poseidon1 (`213` constraints), Poseidon2 (`240` constraints), `CompConstant`,
-   `Num2Bits`, and `SHA256.CompressBlock`.
--/
+/-! Tests for certified R1CS `--O1` / `--O2` optimization and monotone wire compaction. -/
 
 open Clean
 open Backends.Circom
@@ -71,6 +60,17 @@ def lin (lc : List (ℕ × Fp)) : Constraint Fp := ([], [], lc)
 def isUnsatConst : Constraint Fp → Bool
   | ([], [], [(0, k)]) => k ≠ 0
   | _ => false
+
+private def isStrictAscLC {F : Type} : LinComb F → Bool
+  | [] => true
+  | [_] => true
+  | (i, _) :: (j, c) :: rest => i < j && isStrictAscLC ((j, c) :: rest)
+
+private def allLCsStrictAsc {F : Type} (cs : List (Constraint F)) : Bool :=
+  cs.all fun (a, b, c) => isStrictAscLC a && isStrictAscLC b && isStrictAscLC c
+
+private def isStrictAscArray (arr : Array ℕ) : Bool :=
+  (List.range (arr.size - 1)).all fun i => arr[i]! < arr[i + 1]!
 
 /-! ### 1. iden3/circom#425: contradictory constant pins preserved at `.O1` and `.O2` -/
 
@@ -193,6 +193,11 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
   IO.println s!"Poseidon1: O0={cc1_o0.constraints.length}c/{cc1_o0.nVars}w, O1={cc1_o1.constraints.length}c/{cc1_o1.nVars}w, O2={cc1_o2.constraints.length}c/{cc1_o2.nVars}w (nLabels={cc1_o2.nLabels})"
   if cc1_o2.constraints.length ≠ 213 || cc1_o2.nVars ≠ 215 || cc1_o2.nLabels ≠ cc1_o0.nVars then
     throw <| IO.userError s!"FAIL Poseidon1 --O2: expected 213c/215w (nLabels={cc1_o0.nVars}), got {cc1_o2.constraints.length}c/{cc1_o2.nVars}w (nLabels={cc1_o2.nLabels})"
+  unless allLCsStrictAsc cc1_o2.constraints do
+    throw <| IO.userError "FAIL Poseidon1 --O2: unsorted LC wire indices"
+  if let some tbl := cc1_o2.wireToLabel then
+    unless isStrictAscArray tbl do
+      throw <| IO.userError "FAIL Poseidon1 --O2: wireToLabel is not strictly ascending"
 
   let c2 := poseidon2Private
   let cc2_o0 ← match c2.toR1CS { inputNames := ["pub", "priv"], optLevel := .O0 } with
@@ -204,6 +209,11 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
   IO.println s!"Poseidon2: O0={cc2_o0.constraints.length}c/{cc2_o0.nVars}w, O1={cc2_o1.constraints.length}c/{cc2_o1.nVars}w, O2={cc2_o2.constraints.length}c/{cc2_o2.nVars}w (nLabels={cc2_o2.nLabels})"
   if cc2_o2.constraints.length ≠ 240 || cc2_o2.nVars ≠ 243 || cc2_o2.nLabels ≠ cc2_o0.nVars then
     throw <| IO.userError s!"FAIL Poseidon2 --O2: expected 240c/243w (nLabels={cc2_o0.nVars}), got {cc2_o2.constraints.length}c/{cc2_o2.nVars}w (nLabels={cc2_o2.nLabels})"
+  unless allLCsStrictAsc cc2_o2.constraints do
+    throw <| IO.userError "FAIL Poseidon2 --O2: unsorted LC wire indices"
+  if let some tbl := cc2_o2.wireToLabel then
+    unless isStrictAscArray tbl do
+      throw <| IO.userError "FAIL Poseidon2 --O2: wireToLabel is not strictly ascending"
 
   if (← hasCommand "snarkjs") && (← hasCommand "wasm-validate") then
     withTempDir "poseidon_o2" fun dir => do
@@ -242,6 +252,7 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
       let pot0 := s!"{dir}/pot0.ptau"
       let pot1 := s!"{dir}/pot1.ptau"
       let potFinal := s!"{dir}/pot_final.ptau"
+      let zkey0 := s!"{dir}/p2_0.zkey"
       let zkey := s!"{dir}/p2.zkey"
       let vkey := s!"{dir}/vkey.json"
       let proof := s!"{dir}/proof.json"
@@ -266,7 +277,8 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
       let _ ← runSnark "pot new" #["powersoftau", "new", "bn128", "9", pot0]
       let _ ← runSnark "pot contribute" #["powersoftau", "contribute", pot0, pot1, "--name=test", "-e=clean_o2"]
       let _ ← runSnark "pot prepare" #["powersoftau", "prepare", "phase2", pot1, potFinal]
-      let _ ← runSnark "groth16 setup" #["groth16", "setup", p2R1cs, potFinal, zkey]
+      let _ ← runSnark "groth16 setup" #["groth16", "setup", p2R1cs, potFinal, zkey0]
+      let _ ← runSnark "zkey contribute" #["zkey", "contribute", zkey0, zkey, "-e=clean-ci-test"]
       let _ ← runSnark "zkey export" #["zkey", "export", "verificationkey", zkey, vkey]
       let _ ← runSnark "groth16 prove" #["groth16", "prove", zkey, p2Wtns, proof, pubJsonPath]
       let verOut ← runSnark "groth16 verify" #["groth16", "verify", vkey, pubJsonPath, proof]
@@ -279,7 +291,9 @@ def poseidon2Private : TopLevelCircuit Specs.Poseidon.F field field field where
         unless elems.size == 2 && elems[1]? == some (.str "1") do
           throw <| IO.userError s!"FAIL Poseidon2 --O2 public.json: expected [out, \"1\"], got {pubTxt}"
       | _ => throw <| IO.userError s!"FAIL Poseidon2 --O2 public.json parse: {pubTxt}"
-  IO.println "OK: Poseidon1 (213c/215w) and Poseidon2 (240c/243w) compacted --O2 pass wasm-validate, r1cs info, wtns check, and Groth16 prove/verify" : IO Unit)
+      IO.println "OK: Poseidon1 (213c/215w) and Poseidon2 (240c/243w) compacted --O2 pass wasm-validate, r1cs info, wtns check, and Groth16 prove/verify"
+  else
+    IO.println "OK: Poseidon1 (213c/215w) and Poseidon2 (240c/243w) compacted --O2 counts (snarkjs/wasm-validate skipped)" : IO Unit)
 
 /-! ### 5. `CompConstant`, `Num2Bits`, `BLS12-381`, and `SHA256.CompressBlock` compacted benchmarks -/
 
@@ -387,7 +401,25 @@ def blsSplitCircuit : TopLevelCircuit (F BLS12_381.scalarFieldSize) field field 
   IO.println s!"SHA256.CompressBlock: O0={sha_o0.constraints.length}c/{sha_o0.nVars}w ({t1 - t0} ms), O2={sha_o2_comp.constraints.length}c/{sha_o2_comp.nVars}w ({t2 - t1} ms)"
   if sha_o2_comp.constraints.length ≥ sha_o0.constraints.length || sha_o2_comp.nVars ≥ sha_o0.nVars then
     throw <| IO.userError s!"FAIL SHA256.CompressBlock --O2 did not reduce constraints and wires"
-  IO.println "OK: CompConstant, Num2Bits 64, BLS12-381, and SHA256.CompressBlock compacted --O2 benchmarks passed" : IO Unit)
+  unless allLCsStrictAsc sha_o2_comp.constraints do
+    throw <| IO.userError "FAIL SHA256.CompressBlock --O2: unsorted LC wire indices after compactWires"
+  unless isStrictAscArray sha_o2_comp.wireToOrig do
+    throw <| IO.userError "FAIL SHA256.CompressBlock --O2: wireToOrig is not strictly ascending"
+  -- Regression: higher original wire (t2 = 8) appearing before lower wire (t1 = 5) in row 1
+  -- (`t2 * prv = t1; (t1 + t2) * pub = out`, nFixed = 3) must stay strictly sorted after compactWires.
+  let outOfOrderRows : List (Constraint Fp) :=
+    [ ([(8, 1)], [(3, 1)], [(5, 1)]),
+      ([(5, 1), (8, 1)], [(2, 1)], [(1, 1)]) ]
+  let compOoO := compactWires 3 outOfOrderRows
+  if compOoO.wireToOrig.toList ≠ [0, 1, 2, 3, 5, 8] then
+    throw <| IO.userError s!"FAIL monotone compactWires: expected wireToOrig [0, 1, 2, 3, 5, 8], got {compOoO.wireToOrig.toList}"
+  unless allLCsStrictAsc compOoO.constraints && isStrictAscArray compOoO.wireToOrig do
+    throw <| IO.userError "FAIL monotone compactWires: out-of-order multi-row case produced unsorted LCs or wire2label"
+  let hasExternalTools := (← hasCommand "snarkjs") && (← hasCommand "wasm-validate")
+  if hasExternalTools then
+    IO.println "OK: CompConstant, Num2Bits 64, BLS12-381 (snarkjs+wasm-validate), monotone compactWires, and SHA256.CompressBlock compacted --O2 benchmarks passed"
+  else
+    IO.println "OK: CompConstant, Num2Bits 64, BLS12-381 counts, monotone compactWires, and SHA256.CompressBlock compacted --O2 benchmarks passed (snarkjs/wasm-validate skipped)" : IO Unit)
 
 /-! ### 6. Round-1 `lowerAssert` linear classification, lenient+`privateInputIdx`, `FormalAssertion` (`nPubInputs = 0`, `nOutputs = 0`), and JSON `map` -/
 
@@ -641,7 +673,10 @@ for (let i = 0; i < wSize; i++) {
         let rTrap ← IO.Process.output { cmd := "node", args := #["-e", js, lenWasm, "5"] }
         unless rTrap.exitCode == 0 do
           throw <| IO.userError s!"FAIL --O2 getWitness OOB trap check: {rTrap.stderr}{rTrap.stdout}"
-
-  IO.println "OK: Round-1 linear classification, lenient+privateInputIdx --O2, FormalAssertion (0 pub/0 out) --O2, JSON map, and --O2 getWitness OOB trap passed" : IO Unit)
+        IO.println "OK: Round-1 linear classification, lenient+privateInputIdx --O2, FormalAssertion (0 pub/0 out) --O2, JSON map, and --O2 getWitness OOB trap passed"
+      else
+        IO.println "OK: Round-1 linear classification, lenient+privateInputIdx --O2, FormalAssertion (0 pub/0 out) --O2, and JSON map passed (node trap check skipped)"
+  else
+    IO.println "OK: Round-1 linear classification, lenient+privateInputIdx --O2 layout, FormalAssertion (0 pub/0 out) --O2 layout, and JSON map passed (snarkjs/wasm-validate skipped)" : IO Unit)
 
 end TestOptimize

@@ -14,7 +14,7 @@ Because the compiler itself is written in Lean, every output is built from the s
 - **Soundness-enforcing `TopLevelCircuit` API**: `TopLevel.lean` defines `TopLevelCircuit F PubInput PrvInput Output` with an explicit `(PubInput, PrvInput)` boundary — `soundness` may only assume `PublicAssumptions` on `PubInput` (never on `PrvInput`), while honest-prover preconditions on private inputs belong in `ProverAssumptions`. Dot-notation methods (`top.compile`, `top.toWasm`, `top.toR1CS`, `top.toR1CSBin`, `top.toR1CSJson`) derive `fieldPrime`, `numWords`, `numInputs`, `numPrvInputs := size PrvInput`, and `outputVarIdx` directly from the Lean types and `ElaboratedCircuit`.
 - **Scalable, memory-backed WASM lowering**: modeled after Circom's WASM witness generator, all signals and per-op let-steps live in WASM linear memory and large circuits are chunked across helper functions with a constant `2·numWords + 3` WASM locals and 0 parameters per function (tested on 16K 4-limb BN254 witnesses and full `SHA256.CompressBlock`).
 - **Certified R1CS `--O1` / `--O2` optimization & wire compaction**: symbolic product absorption and O(M) deduplication at `--O0`, certified linear elimination (`--O1`) and sparse Gaussian elimination with Markowitz pivot scoring (`--O2`), and certified wire compaction (`compactWires`) that keeps `.r1cs` Section 3 (`wire2label`) and the WASM `$getWitness` indirection table in sync — hitting exact Circom `--O2` constraint and wire parity on Poseidon1 (`213` constraints / `215` wires) and Poseidon2 (`240` constraints / `243` wires).
-- **Formally verified export soundness & completeness**: end-to-end Lean theorems (`R1CSSemantics.lean`, `R1CSSoundness.lean`) prove that any witness satisfying the exported (and optionally `--O1`/`--O2` optimized + wire-compacted) R1CS constraints satisfies the `TopLevelCircuit`'s semantic `Spec` assuming only `PublicAssumptions`, and that pulling back an `.O0` witness through `wireToLabel` (`$getWitness`) satisfies the compacted constraints.
+- **Formally verified export soundness & completeness**: end-to-end Lean theorems (`R1CSSemantics.lean`, `R1CSSoundness.lean`) prove that any witness satisfying `CompiledConstraints.constraints` (at `--O0`/`--O1`/`--O2` with wire compaction) satisfies the `TopLevelCircuit`'s semantic `Spec` assuming only `PublicAssumptions`, and that pulling back an `.O0` witness through `wireToLabel` satisfies the compacted constraints.
 - **Multiprecision field arithmetic**: CIOS Montgomery multiplication for primes up to arbitrary width (including 254-bit BN254 and 255-bit BLS12-381 at `numWords = 4`, `n8 = 32`, `n32 = 8`), checked end-to-end against Lean ground truth and integer modular arithmetic; single-word fast path for primes ≤ 2³².
 - **Never silently wrong**: the compiler is total: every unsupported instruction, unknown label, mismatched field prime, invalid input/output index, or `native` witness fails at *compile time* with a descriptive `Except String` error instead of emitting a broken module.
 - **No runtime dependencies**: the output is a self-contained binary `.wasm` file plus `.r1cs`/`.json` constraint files; no Lean runtime or WASI needed.
@@ -44,7 +44,7 @@ List (FlatOperation F)
 | `Binary.lean`        | LEB128/binary encoding of the AST into a `.wasm` byte array, with validation errors               |
 | `R1CS.lean`          | Quadratic-constraint extraction, O(M) dedup, JSON serialization, binary `.r1cs` encoding          |
 | `Optimize.lean`      | Certified `--O1`/`--O2` sparse Gaussian elimination (`optimizeConstraints`) & `compactWires`      |
-| `R1CSSemantics.lean` | Formal R1CS semantics (`Sat`, `Equisat`, `RenumberEquisat`, `AcyclicSteps`, renumbering, dedup)   |
+| `R1CSSemantics.lean` | Formal R1CS semantics (`Sat`, `Equisat`, `RenumberEquisat`, renumbering, dedup)                   |
 | `R1CSSoundness.lean` | End-to-end export soundness, completeness, `--O1`/`--O2` equisatisfiability, & witness pullback   |
 
 ### Linear Memory & Chunked WASM Lowering
@@ -177,18 +177,15 @@ These operate on raw `List (Operation F)` without enforcing `TopLevelCircuit` so
 ```lean
 def compileModule (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
-    (wireToOrigSig : Option (Array ℕ) := none) : Except String ByteArray
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) : Except String ByteArray
 
 def compileR1CS (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
-    (optLevel : OptLevel := .O0) : Except String String
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) : Except String String
 
 def compileR1CSBin (fieldPrime numInputs : ℕ) (inputNames : List String := [])
     (outputVarIdx : List ℕ := []) (ops : List (Operation F)) (numWords : ℕ)
-    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := [])
-    (optLevel : OptLevel := .O0) : Except String ByteArray
+    (numPrvInputs : ℕ := 0) (privateInputIdx : List ℕ := []) : Except String ByteArray
 ```
 
 | Parameter         | Meaning                                                                                                                                                     |
@@ -259,7 +256,7 @@ The generated WASM module exports `getFieldNumLen32`, `getRawPrime`, `readShared
 
 ## Certified R1CS Optimization & Wire Compaction
 
-Three certified optimization levels are available via `TopLevelOptions.optLevel` (or `optLevel` on `compileR1CS` / `compileR1CSBin`):
+Three certified optimization levels are available via `TopLevelOptions.optLevel` (and internally via `compileConstraintsFromPlan`):
 
 - **`.O0`** (default): shared symbolic product absorption (eliminates redundant intermediate wires for linear combinations around products), constant-row tautology/contradiction folding, and O(M) `Std.HashSet` row deduplication. Wire indices are unchanged (`wire2label` = identity).
 - **`.O1`**: multi-round certified linear elimination of 1- and 2-variable linear constraints (`x = 0`, `x = k`, `a·x + b·y + c = 0`), preserving public signals `0 .. nOutputs + nPubInputs`, followed by certified wire compaction (`compactWires`).
@@ -271,9 +268,11 @@ In addition, `FormalCircuit.simplify` (`Clean/Circuit/SimplifyFormal.lean`) prov
 
 ### Certified soundness guarantees
 
-- `TopLevelCircuit.soundness_r1cs` & `TopLevelCircuit.soundness_r1cs_opt` (`R1CSSoundness.lean`): for any `OptLevel` (`.O0`/`.O1`/`.O2`), any witness satisfying the exported (and wire-compacted) R1CS constraints satisfies `top.Spec` on its public inputs and outputs (with existential private inputs for optimized/compacted circuits), assuming only `top.PublicAssumptions`.
-- `compileConstraintsFromPlan_opt_forward_witness` (`R1CSSoundness.lean`): any witness `w` satisfying the `.O0` constraints satisfies the compacted `.O1`/`.O2` constraints when pulled back via `wireToLabel` (`fun i => w (tbl.getD i i)`), directly certifying the WASM `$getWitness` indirection table.
-- `compileConstraintsFromPlan_complete` (`R1CSSoundness.lean`): valid Clean environments induce satisfying R1CS witnesses.
+These theorems reason over the in-memory Lean constraint list `CompiledConstraints.constraints` and the Lean witness pullback (`fun i => w (tbl.getD i i)`). Binary `.r1cs` / JSON serialization, WASM witness-generator execution, and `.wtns` file generation sit outside the mechanized theorem boundary and are covered by end-to-end `snarkjs` and `wasm-validate` tests.
+
+- `TopLevelCircuit.soundness_r1cs`, `TopLevelCircuit.soundness_r1cs_opt`, and `TopLevelCircuit.soundness_compile_opt` (`R1CSSoundness.lean`): for any `OptLevel` (`.O0`/`.O1`/`.O2`), any witness `w` satisfying `CompiledConstraints.constraints` (from `top.toR1CS` or `top.compile`) satisfies `top.Spec` on the public inputs and outputs read from `w`, assuming only `top.PublicAssumptions`. At `.O0`, `top.Spec` holds for the exact private input in `w`; at `.O1`/`.O2`, private-input witness slots may be eliminated or unconstrained and carry no guarantee beyond `∃ prv, top.Spec pub prv out`.
+- `compileConstraintsFromPlan_opt_forward_witness` (`R1CSSoundness.lean`): any witness `w` satisfying the `.O0` constraints satisfies the compacted `.O1`/`.O2` constraints when pulled back in Lean via `fun i => w (tbl.getD i i)`, preserving the full `0 .. nOutputs + nPubInputs + nPrvInputs` prefix.
+- `compileConstraintsFromPlan_complete` (`R1CSSoundness.lean`): valid Clean environments induce satisfying `.O0` R1CS witnesses.
 
 ### Benchmark results (constraints / wires)
 

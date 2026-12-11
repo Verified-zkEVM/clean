@@ -1,24 +1,7 @@
 /-
-Certified simplification of formal circuits.
-
-`FormalCircuit.simplify` turns a formal circuit into another formal circuit with the same
-`Assumptions` and `Spec` and fewer constraints: the operations are flattened and the
-asserts are simplified by the certified multi-round pass of `Clean.Circuit.Simplify`. The
-soundness, completeness, and `computableWitnesses` proofs of the result are derived from
-those of the original.
-
-## Scope
-
-The pass only rewrites asserts, and the packaging applies it when the flattened operations
-contain no lookups and no interactions. Otherwise the circuit's operations are left
-unchanged, so `FormalCircuit.simplify` is total and needs no hypotheses.
-
-## What is preserved
-
-Witness operations are untouched, so witness generators, variable numbering, `localLength`,
-and `computableWitnesses` are unchanged; only asserts are removed or rewritten. The
-forbidden variables (backed by an O(1) `Std.HashSet ℕ`) are those occurring in the
-circuit's input and output, which is exactly what `Spec` talks about.
+Certified `FormalCircuit.simplify`: applies `Clean.Circuit.Simplify` to a formal
+circuit's flattened asserts (when lookup- and interaction-free), preserving
+`Assumptions`, `Spec`, `localLength`, and `computableWitnesses`.
 -/
 module
 
@@ -515,7 +498,7 @@ def FormalCircuit.simplify (c : FormalCircuit F Input Output)
         exact ⟨hasserts, by simp⟩
       obtain ⟨env', hagree, _, hflat⟩ :=
         simplifyFlat_sound (forbiddenOf input_var (c.output input_var offset)) maxVars
-          ((c.main input_var).operations offset).toFlat (by rw [hl]; simp) env maxRounds hflat'
+          ((c.main input_var).operations offset).toFlat env maxRounds hflat'
       have hhold := Circuit.constraintsHold_toFlat_iff.mp hflat
       have hg : ((c.main input_var).operations offset).FullGuarantees env' := by
         intro i hi''

@@ -136,7 +136,7 @@ variable {p : ℕ} [Fact p.Prime]
   {PubInput PrvInput Output : TypeMap}
   [ProvableType PubInput] [ProvableType PrvInput] [ProvableType Output]
 
-@[expose] def preparePlan (caller : String)
+@[expose] def preparePlan
     (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CircuitPlan (F p)) :=
   let numInputs := size (ProvablePair PubInput PrvInput)
@@ -148,17 +148,17 @@ variable {p : ℕ} [Fact p.Prime]
   let outExprs := (toElements outVar).toList
   let (flatOps, outputVarIdx) := resolveOutputVars rawFlatOps numInputs outExprs
   let numWords := defaultNumWords p
-  prepareCircuitPlanFromFlat caller p numInputs opts.inputNames outputVarIdx flatOps numWords
-    numPrvInputs
+  prepareCircuitPlanFromFlat "TopLevelCircuit" p numInputs opts.inputNames outputVarIdx flatOps
+    numWords numPrvInputs
 
 /-- Compile a `TopLevelCircuit` to WASM, binary `.r1cs`, and `CompiledConstraints`
     in a single shared flattening pass (with lazy `toR1CSJson` on demand).
     At `--O1`/`--O2`, the compacted wire table produced alongside the R1CS is
     embedded in the WASM so `$getWitnessSize` and `$getWitness` match the
     compacted `.r1cs` wire numbering exactly. -/
-def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+@[expose] def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledCircuit (F p)) := do
-  let plan ← top.preparePlan "TopLevelCircuit.compile" opts
+  let plan ← top.preparePlan opts
   let constraints ← compileConstraintsFromPlan plan opts.optLevel
   let wasm ← compileModuleFromPlan opts.inputNames plan constraints.wireToLabel
   let r1csBin := constraints.toBin
@@ -170,7 +170,7 @@ def compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     table so the standalone WASM witness layout matches the compacted `.r1cs`. -/
 def toWasm (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String ByteArray := do
-  let plan ← top.preparePlan "TopLevelCircuit.toWasm" opts
+  let plan ← top.preparePlan opts
   let wireTable ← match opts.optLevel with
     | .O0 => pure none
     | .O1 | .O2 =>
@@ -181,8 +181,34 @@ def toWasm (top : TopLevelCircuit (F p) PubInput PrvInput Output)
 /-- Extract R1CS constraints and metadata from a `TopLevelCircuit`. -/
 @[expose] def toR1CS (top : TopLevelCircuit (F p) PubInput PrvInput Output)
     (opts : TopLevelOptions := {}) : Except String (CompiledConstraints (F p)) := do
-  let plan ← top.preparePlan "TopLevelCircuit.toR1CS" opts
+  let plan ← top.preparePlan opts
   compileConstraintsFromPlan plan opts.optLevel
+
+/-- Link `TopLevelCircuit.compile` directly to `TopLevelCircuit.toR1CS`: the
+    `constraints` field of a compiled bundle is identical to `top.toR1CS opts`,
+    so `TopLevelCircuit.soundness_r1cs` and `soundness_r1cs_opt` apply directly
+    to `c.constraints`. -/
+theorem toR1CS_of_compile (top : TopLevelCircuit (F p) PubInput PrvInput Output)
+    {opts : TopLevelOptions} {c : CompiledCircuit (F p)}
+    (h : top.compile opts = .ok c) :
+    top.toR1CS opts = .ok c.constraints := by
+  unfold compile at h
+  unfold toR1CS
+  simp only [bind, Except.bind] at h ⊢
+  cases hp : top.preparePlan opts with
+  | error e => simp [hp] at h
+  | ok plan =>
+    simp only [hp] at h ⊢
+    cases hc : compileConstraintsFromPlan plan opts.optLevel with
+    | error e => simp [hc] at h
+    | ok cc =>
+      simp only [hc] at h ⊢
+      cases hw : compileModuleFromPlan opts.inputNames plan cc.wireToLabel with
+      | error e => simp [hw] at h
+      | ok wasm =>
+        simp only [hw, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rfl
 
 /-- Compile a `TopLevelCircuit` to the binary `.r1cs` format consumed by `snarkjs`. -/
 def toR1CSBin (top : TopLevelCircuit (F p) PubInput PrvInput Output)

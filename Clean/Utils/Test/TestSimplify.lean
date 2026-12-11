@@ -26,18 +26,7 @@ public meta import Clean.Gadgets.SHA256.SHA256Compress
 
 @[expose] public section
 
-/-!
-# Certified multi-round `Operations`-level simplification tests
-
-Verifies:
-1. `iden3/circom#425` contradiction preservation (`maxVars = 1` and `maxVars = 4`).
-2. Normalization before checking `la.2.isEmpty` (`(x - x + 3) * y - 6 === 0`).
-3. Multi-round quadratic→linear cascading (`a * b - z === 0` before `a - 5 === 0`).
-4. Fast linear-time handling of 2,000-step substitution chains without AST blowup.
-5. `FormalCircuit.simplify` on BN254 Poseidon1 (`t = 2`): 401 → 213 asserts and R1CS
-   constraints, plus `snarkjs wtns check`.
-6. Scalability on `SHA256.CompressBlock` (40k+ flat ops).
--/
+/-! Tests for certified `Operations`-level simplification (`Simplify` and `FormalCircuit.simplify`). -/
 
 open Clean
 open Circuit.Simplify
@@ -64,7 +53,7 @@ private def withTempDir {α : Type} (tag : String) (action : String → IO α) :
     try IO.FS.removeDirAll (System.FilePath.mk dir) catch _ => pure ()
 
 /-- The normalized linear form of an assert, if linear. -/
-def linearOf : FlatOperation Fp → Option (Lin Fp)
+def linearOf : FlatOperation Fp → Option (LinearElim.Aff Fp)
   | .assert e => toLinear? e
   | _ => none
 
@@ -210,5 +199,27 @@ def countsOf (c : FormalCircuit Specs.Poseidon.F (fields 1) field) : IO (ℕ × 
   if nSimp ≥ nOrig then
     throw <| IO.userError s!"FAIL: SHA256.CompressBlock did not reduce asserts ({nOrig} → {nSimp})"
   IO.println s!"OK: SHA256.CompressBlock simplifyFlat (maxVars=2): {nOrig} → {nSimp} asserts in {dt - t0} ms" : IO Unit)
+
+/-! ### 7. Lookup variable protection in `simplifyFlat` -/
+
+private def dummyRawTable : RawTable Fp where
+  name := "dummy1"
+  arity := 1
+  Contains _ row := row[0] = 0
+  Soundness _ row := row[0] = 0
+  Completeness _ row := row[0] = 0
+  imply_soundness _ _ h := h
+  implied_by_completeness _ _ h := h
+
+#eval! (do
+  -- Even with `fb := fun _ => false`, `v 1` occurs in a `.lookup` so `.assert (v 1 - 5)`
+  -- must NOT be eliminated by `simplifyFlat`.
+  let ops : List (FlatOperation Fp) :=
+    [ .lookup ⟨dummyRawTable, #v[v 1]⟩,
+      .assert (v 1 - 5) ]
+  let out := simplifyFlat (fun _ => false) 1 ops
+  if (FlatOperation.constraints out).length ≠ 1 then
+    throw <| IO.userError s!"FAIL: lookup variable was eliminated by simplifyFlat (asserts={(FlatOperation.constraints out).length})"
+  IO.println "OK: simplifyFlat automatically protects lookup-occurring variables" : IO Unit)
 
 end TestSimplify
