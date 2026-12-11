@@ -8,28 +8,10 @@ public import Std.Data.TreeSet.Lemmas
 @[expose] public section
 
 /-!
-# Halo2 witness execution, `ComputableWitnesses`, and `WritesConsistent`
-
-Closes the vacuous-completeness gap for Halo2 circuits by connecting `ExtendsWitnesses` to an
-executable sequential witness runner (`Execute.run`).
-
-- **Address & flat assignment layer**: `Operations.assignments` flattens `.assignAdvice` and
-  `.assignFixed` operations in op-fold order, and `Operations.extendsWitnesses_iff` characterizes
-  `ExtendsWitnesses` as satisfaction of those assignments together with `Operations.TablesLoaded`.
-- **Semantic predicates**:
-  - `ComputableWitnesses`: walking the assignment stream from an initial determined cell set `S₀`,
-    every assignment's witness program is `AgreesOn S`-invariant (its value depends only on `hint`,
-    `usableRows`, `S₀`, and cells written earlier in the stream).
-  - `WritesConsistent`: advice writes are pairwise distinct (no advice clobber) and never overwrite
-    initially determined advice cells; repeated fixed writes are allowed iff they agree on their
-    written value (e.g. boundary fixed re-pins).
-- **Executable runner**: `Execute.run` evaluates each assignment sequentially and updates the
-  prover environment. Under `ComputableWitnesses ∧ WritesConsistent` (plus initial consistency on
-  any pre-seeded fixed cells), `Execute.run` preserves `S₀` and satisfies all assignment equations
-  and `ExtendsWitnesses`.
-- **Kernel-reducible checker (`Fast`)**: balanced-tree (`Std.TreeSet`) checkers `Fast.ordered`,
-  `Fast.orderedWith`, and `Fast.orderedAdvice` over the full structured `WitgenIR` (via
-  `Clean.Circuit.WitnessReads`) that discharge `ComputableWitnesses ∧ WritesConsistent`.
+Executable Halo2 witness generation (`Execute.run`), semantic well-formedness
+predicates (`ComputableWitnesses` and `WritesConsistent`), and `Std.TreeSet`-backed
+kernel-reducible checkers (`Fast`) connecting sequential execution to
+`ExtendsWitnesses`.
 -/
 
 namespace Halo2

@@ -5,29 +5,10 @@ public import Clean.Halo2.Configure
 @[expose] public section
 
 /-!
-# `compress_selectors`, ported: the selector-compression map and its algebra
-
-Derives the `SelCompressMap` from the circuit — halo2's whole `compress_selectors`
-pipeline (`circuit.rs` `compress_selectors` + `compress_selectors.rs` `process`), whose
-*exact* greedy order matters: a valid-but-different packing produces different gate
-polynomials and fails VK comparison.
-
-* per-selector degrees — the maximal `Expression.degree` of a gate polynomial whose
-  simple selector is this one (`selectorMaxDegrees`; complex and gate-less selectors
-  stay at `0`);
-* the degree budget — `ConstraintSystem::degree()` (`csDegree`): the permutation
-  argument's constant `3`, the lookups' `max 4 (2 + input + table)`, the gate degrees
-  (Clean's constraint system has no `minimum_degree`, matching Orchard, which never
-  sets one);
-* the packing (`process`): degree-`0` selectors get their own columns first, in index
-  order; the rest combine greedily in index order — a candidate joins if it conflicts
-  with no member (never co-enabled on a row) and the combination stays within budget,
-  with halo2's short-circuit once the budget is exactly filled;
-* the root-finding replacement algebra (`selReplacement`/`substSelectorMap`) each
-  selector is substituted by over its packed column.
-
-The activation input is `activations` over the synthesized operations at their floor-planned
-placement (`Clean.Halo2.Keygen.FloorPlanner`).
+Faithful port of halo2's `compress_selectors` (`circuit.rs` / `compress_selectors.rs`):
+computes per-selector max gate degrees and the constraint-system degree budget,
+greedily packs non-conflicting selectors into fixed columns, and builds the
+Lagrange-like root-finding replacement expressions (`selReplacement` / `substSelectorMap`).
 -/
 
 namespace Halo2.Expression

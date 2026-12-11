@@ -5,26 +5,10 @@ public import Clean.Halo2.Keygen.PinnedCs
 @[expose] public section
 
 /-!
-# The VK-match projection preserves evaluation
-
-`projectCS` (`Clean.Halo2.Keygen.Projection`) performs selector compression
-(`substSelectorMap`) then the query-index walk that erases `Expression F Query` into the
-verifier's gate AST `RichExpression F`. This module supplies the *semantic* half a
-soundness bridge needs:
-
-* `substSelectorMap_eval` — compression is evaluation under a rewritten valuation: each
-  selector reads its root-finding replacement instead (`substValuation`).
-* `selReplacement_eval` and its corollaries — the replacement's value at a row is
-  decided by the packed column: `0` where no member is active (`_of_zero`) or where
-  another member's root is written (`_of_other`), nonzero at the selector's own root
-  (`_of_root`).
-* `substSelectorMap_selectorFree` — compression leaves
-  exactly the uncovered selector atoms (`selectorsCovered`), so for a covering map the
-  erasure's residual selector arm is unreachable.
-* `eraseExpr_eval` — the query-walk erasure of a selector-free expression evaluates to
-  the original, when the evaluation families interpret the walk's final query layout
-  (`Interprets`).
-* `eraseGates_eval` / `derive_gates_eval` — the gate-list and derived-record forms.
+Semantic preservation for the Halo2 keygen projection (`projectCS` / `derive`):
+proves that selector compression (`substSelectorMap`) preserves evaluation via
+packed-column root-finding replacements and eliminates covered selectors, and
+that query-walk erasure (`eraseExpr`) preserves gate evaluation.
 -/
 
 namespace Halo2

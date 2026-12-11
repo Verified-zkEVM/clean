@@ -5,42 +5,10 @@ public import Clean.Halo2.Elaborated
 @[expose] public section
 
 /-!
-# Halo2 formal circuits — DESIGN SKETCH
-
-Port of `Clean/Circuit/Formal.lean`, the proof-boundary packages that turn a circuit
-into a subcircuit with a semantic contract. Deliberately simplified from main Clean per
-design discussion:
-
-- **One structure, `FormalCircuit`** — the hint-aware `GeneralFormalCircuit.WithHint`
-  under the shorter name. No separate `FormalCircuit`/`FormalAssertion`/
-  `GeneralFormalCircuit` variants (they were a UX nicety; `WithHint` was already
-  pervasive in the phase-one Orchard port). Input/Output are general `CircuitType`s;
-  the cost is that identities like `Value M F = M F` hold only up to defeq (not
-  reducibly), making inputs slightly less ergonomic — tolerated.
-- **No channels / `ProverData`**: halo2 has no interaction argument, and lookup tables
-  are fixed columns (`Environment` carries no `data`). The `FormalCircuitBase` channel
-  machinery is gone; the base collapses into `FormalCircuit` directly.
-- **`Witness` slot + constructive extractor** for knowledge soundness (see the
-  requirements doc): `Spec` receives a high-level witness computed by `extract` from the
-  low-level witness (placement + environment). Extractors compose through the subcircuit
-  tree. `Witness` defaults to `unit` (ordinary input/output soundness).
-- **Region-relative**: soundness/completeness quantify over the starting region index
-  `i₀` and the placement `place` (the analogues of main Clean's `offset`).
-
-- **`configure` + `synthesize` bundled**: both halo2 phases live in the same structure
-  (with `ConfigInput`/`Config` as type parameters, since parents interact with both —
-  they are part of the gadget's visible signature), so bundles are parameterless defs.
-  Soundness/completeness quantify over an *arbitrary* config; consistency between the
-  phases holds because gates are standalone defs of the config's columns/selectors,
-  referenced by both.
-
-This file has the **layouter-level** `FormalCircuit` (over `Circuit`) and the
-region-level `FormalRegionCircuit` (over `RegionCircuit`, for `assign_region` fragments
-composed inside a parent region like `add_incomplete` inside variable-base mul), which
-additionally takes the row `offset` at which the gadget is placed.
-
-The forward lemmas and the hypothesis-rewriting tactic (`circuit_proof_start` analogue)
-live in a companion tactic file; here we provide the data + statements they consume.
+Halo2 formal circuit packages (`FormalCircuit` at the layouter level and
+`FormalRegionCircuit` at the region level), bundling `configure`, `synthesize`,
+a constructive witness extractor, and soundness/completeness contracts over
+arbitrary configs and placements.
 -/
 
 namespace Halo2

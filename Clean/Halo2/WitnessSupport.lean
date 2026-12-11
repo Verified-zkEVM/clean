@@ -7,14 +7,9 @@ public import Clean.Halo2.Basic
 @[expose] public section
 
 /-!
-# Semantic read support for witness programs
-
-Native callbacks are ordinary functions, so their dependencies cannot be inferred by the
-structured IR collector (`Clean.Circuit.WitnessReads`). `WitnessFunctionSupport reads compute`
-certifies the function itself: equal immutable context data, equal non-advice (fixed/instance)
-cells, and equal listed cell values imply equal results. It composes through arbitrary
-deterministic arithmetic on those results. The rules tagged `witness_support` cover the program
-shapes Clean itself produces; a downstream project tags the rules for its own callbacks.
+Semantic read-support certification (`WitnessFunctionSupport`) for `.native`
+witness callbacks that cannot be analyzed syntactically by `WitnessReads`, with
+`@[witness_support]` rules for Clean-produced program shapes.
 -/
 
 namespace Halo2

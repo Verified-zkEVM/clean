@@ -13,20 +13,11 @@ set_option backward.do.legacy true
 
 namespace Halo2.FloorPlanner
 
-/-! ## Legacy pdqsort (`floor-planner-v1-legacy-pdqsort`)
-
-The Action circuit shapes have MANY tied sort keys (e.g. every "witness message piece"
-region shares a shape), and V1 sorts by that key before reversing and slotting
-(`strategy.rs:198-242`). With the `floor-planner-v1-legacy-pdqsort` feature — which orchard
-enables — pinning the VK against the sort order, the sort is
-`halo2_legacy_pdqsort::sort::quicksort`, a byte-for-byte copy of Rust 1.56.1's std
-unstable pdqsort (fixed to its 64-bit behaviour). Because the keys tie, that exact
-tie-breaking permutation is VK-consensus-critical, so we port the algorithm faithfully
-rather than using a stable sort.
-
-The port mirrors `halo2_legacy_pdqsort-0.1.0/src/sort.rs` function-for-function; the sole
-representation change is pointers → `Array` indices (`width(l,r) = r - l`). The comparator
-is `is_less a b = key a < key b`. -/
+/-!
+Function-for-function port of `halo2_legacy_pdqsort` (Rust 1.56.1 unstable 64-bit
+pdqsort, `sort.rs`) over `Array` indices, matching the exact VK-consensus-critical
+tie-breaking permutation used by the V1 floor planner.
+-/
 
 namespace Pdqsort
 

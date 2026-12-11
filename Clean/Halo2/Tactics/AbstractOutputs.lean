@@ -7,88 +7,9 @@ public meta import Clean.Halo2.Tactics.SubcircuitRw
 public meta section
 
 /-!
-# `abstract_outputs` — make subcircuit-call outputs opaque in the proof state
-
-The thesis (maintainer): a parent proof never needs a child subcircuit output's *exact
-expression*. Everything the parent consumes about a child output lives in the child's
-`Spec`/`ProverSpec`, stated over the output as an opaque value. So the proof state should carry
-each child output as an OPAQUE local, with every fact restated over it, and NO escape hatch back
-to the concrete cell-record expression.
-
-This tactic is that abstraction mechanism — and only that. It does not consume child contracts
-(`subcircuit_rw` does), does not peel binds (`circuit_norm` does), does not decompose provable
-evals (`provable_type_simp` does). It runs in the pipeline
-
-    circuit_norm → provable_type_simp → **abstract_outputs** → subcircuit_rw → row-fact chaining
-
-replacing the hand-rolled `have hout1 : (child.call …).output self = child.output … self := rfl`
-+ `set`/`rw` idiom that composite gadgets (MulComplete, Mul, Chain) write out by hand today.
-
-## The occurrence inventory (Phase 1 — the guises a child output takes)
-
-Catalogued from real proof states of `Add` (leaf, no calls), `MulComplete` (loop, two chained
-calls), `Chain` (list-recursive), and `Mul` (deep 5-child assembly). Every syntactic guise a
-child-call output takes at the point abstraction runs, and how this tactic handles it:
-
-| # | Guise | Where seen | Handling |
-|---|-------|-----------|----------|
-| 1 | `(child.call cfg off inp).output self` (region: `RegionCircuit.output`; layouter: `Circuit.output`) | `hC2`/goal chunk inputs, `h_spec_i`, `hwit` | **canonicalized** to guise 2 (syntactic rewrite by a `rfl`-proved map) first, then abstracted |
-| 2 | `child.output cfg off inp self` (`FormalRegionCircuit.output`/`FormalCircuit.output`) | after the `hout1`/`hout2` rfl bridge; engine-emitted `h_spec_i` own-output | **the canonical abstraction target** |
-| 3 | output as a field of a LATER call's input record: `{ p := acc, q := (child.call …).output self }` | chained-call goal chunks, `h_spec_1` input | guise-1 inside → canonicalized → abstracted as a whole `.output` subterm |
-| 4 | nested output-in-output `(child.call off+1 { …, q := (child.call off …).output self }).output self` | pre-abstraction goal (MulComplete SND-A) | inner canonicalized+abstracted first (innermost-first order), outer then over the now-opaque input |
-| 5 | `eval env <output>` whole | child `Spec` facts, goal output equation | the `<output>` subterm inside the `eval` is abstracted; the `eval` wraps the fresh local (`eval env o`) |
-| 6 | projections `output.x`/`.acc`/`.xANext`/`.zs`/`.zs[i]` | Chain/Mul threading + parent output record | the WHOLE `output` under the projection is abstracted; the projection then reads the opaque local (`o.xANext` etc.) |
-| 7 | post-`provable_type_simp` per-cell atoms `env.advice col row` | leaf gadgets, own-cell reads | **not an output** — these are the parent's own cells, never abstracted (opacity of guise 2 keeps the child output from ever decomposing into these) |
-| 8 | raw composed output `(do …).output i₀` (`Bind.bind`-bodied `RegionCircuit.output`/`Circuit.output`) | a parent's OWN region output feeding a later chunk's input (Mul: `(mainRegion …).output`'s components in the overflow input) | abstracted whole, same as a bundle output — no child `Spec`, but its value facts flow through the parent's own `h_output`/witness equations, reconnected via `← h_gen_out_i` (see `isRawComposedOutput` for the `Bind.bind` gate rationale) |
-
-Guise 7 is the ordering constraint's whole point: once a child output is an opaque local,
-`provable_type_simp` *cannot* scatter it into `env.advice` atoms (there is nothing to
-destructure). Abstraction must run at/after enough `circuit_norm`/`provable_type_simp` peeling that
-guises 1–2 have stabilized, and BEFORE further eval-decomposition — but since a child output is
-already an opaque `.output` accessor that `provable_type_simp` treats as an atom (confirmed:
-MulComplete's `Add.add.output …` survives `provable_type_simp` whole), the natural placement is
-right after `provable_type_simp` and right before `subcircuit_rw`.
-
-## Granularity (Phase 2 decision): whole-output opaque local
-
-`o : Var Output F` at the var level. Rationale from the inventory: MulComplete consumes each add
-output *whole* (`Add.add.Spec input output _ := output.Valid ∧ output = …`); Chain projects it
-(`out.xANext`, `out.zs`) but those are projections of the whole record, which `o.xANext` serves
-directly. No proof consumes a child output's field without going through the whole output first, so
-per-component locals would be strictly more machinery for no gain. The `_iff`-pattern componentwise
-destructuring (`rintro ⟨ox, oy⟩`) happens downstream on the child's *Spec value*, fed by the
-whole-output local — not on the output var.
-
-## Var vs value split
-
-Guises 1–4/6 abstract at the **var** level (`Var Output F`): later inputs embed the output var, so
-those occurrences must all point at one `o`. Guise 5's `eval env o` is the value the Spec consumes;
-it is covered for free, because the `eval` is not part of the abstracted subterm — every
-`eval env <output>` becomes `eval env o`. No separate value-local is minted; the caller may layer
-`set ov := eval env o` if it wants a named value.
-
-## The abstraction technique (Phase 2)
-
-Non-forcing abstraction via `kabstract` at `.reducible` with no `isTypeCorrect` re-check
-(`abstractOutputsInExpr`, below), so a deep composed `.output` never unfolds during matching. This
-generalizes from "deep chunk inputs" to "all child outputs", which is why the subcircuit engine's
-former threshold-gated deep-input machinery could be RETIRED: once every call output is an opaque
-local, the inputs that used to be deep (they embedded a composed `.output`) are shallow by
-construction, so the engine no longer detects or abstracts them. (Historically the kabstract
-helper lived in `SubcircuitRw` as `abstractInExpr` and was shared; it is gone and the technique
-now lives here.)
-
-## Engine cooperation (Phase 2/3)
-
-`subcircuit_rw`'s completeness mode emits `h_spec_i` statements — and its soundness mode the
-weakened `EnvA → A → Spec` consequence — that mention the child's own output. Run order:
-`abstract_outputs` runs BEFORE `subcircuit_rw`. The cooperation contract is that the engine, when
-building a chunk's contract statement, first checks for an existing `h_gen_out_i : <output> = x`
-abstraction equation in context and, if present, emits the statement OVER `x` at the source rather
-than materializing the concrete output term. So the abstraction is never undone and no post-hoc
-reuse pass is needed — `abstract_outputs` mints fresh locals + equations once, and the engine
-consults them. This tactic leaves those equations in context (named `h_gen_out_<i>`) precisely so
-the engine can find them. See `SubcircuitRw.findOutputLocal?` / `SubcircuitRw.abstractOutputsIn`.
+`abstract_outputs` tactic for Halo2 proofs. Canonicalizes child-call output terms
+and abstracts each distinct output (innermost-first) to an opaque local variable
+with a `h_gen_out_<i>` equation so `subcircuit_rw` emits child contracts over it.
 -/
 
 open Lean Elab Tactic Meta
@@ -303,16 +224,7 @@ def collectAllOutputs : TacticM (Array Expr) := withMainContext do
     unless dup do deduped := deduped.push e
   return deduped
 
-/-! ## The abstraction
-
-For the collected outputs `es` (innermost-first), abstract each to a fresh opaque local
-`x_gen_out_i` and leave the equation `h_gen_out_i : eᵢ = x_gen_out_i` in context. We do this
-whole-context (revert every non-implementation hypothesis into the goal, abstract in the combined
-goal, re-intro), so an output shared between a hypothesis and the goal is abstracted to ONE local
-everywhere.
-
-`abstractOutputsInExpr` (below) does the non-forcing `kabstract` at `.reducible` and skips the
-`isTypeCorrect` re-check, so a deep composed `.output` never unfolds. -/
+/-! ## Abstraction via reducible `kabstract` -/
 
 /-- Abstract the outputs `es` (innermost-first) in `target`, threading the substitution so nested
 outputs (guise 4) still match after their inner output has been abstracted. Returns

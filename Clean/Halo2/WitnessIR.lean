@@ -8,15 +8,9 @@ public import Clean.Halo2.Provable
 @[expose] public section
 
 /-!
-# Halo2 witness-generation IR
-
-The shared witgen IR (`Clean/Circuit/WitnessIR.lean`), instantiated for halo2: variable
-atoms are cell references, environments are placed prover environments. Witness
-generation is thereby exportable for halo2 circuits exactly as for main Clean ones.
-
-The main-Clean-specific atoms are inert here: `envRange` (no tape indices) and `dataGet`
-(no committed prover data — lookup tables are fixed columns) evaluate to junk and are
-rejected by export well-formedness. `hintGet` works, reading the prover hints.
+Instantiates `Clean.Circuit.WitnessIR` for Halo2 over `AssignedCell` atoms and
+`Placed ProverEnvironment`, together with `instanceGet` and prover-only
+`Unconstrained` inputs.
 -/
 
 namespace Halo2
@@ -76,19 +70,7 @@ lemma eval_instanceGet [FiniteField F] (instCol : Column .instance) (instRow : �
     ((instanceGet instCol instRow).eval pe)[0] = pe.env.get instCol (instRow : ℤ) := by
   with_unfolding_all rfl
 
-/-!
-## Prover-only inputs
-
-`Unconstrained value` is a prover-only circuit input (halo2's `Value<T>`): the verifier
-view is erased to `Unit`, the prover view is the evaluated `value F`, supplied by the
-caller as witness IR for the honest prover to evaluate. Port of main Clean's
-`Unconstrained`. Used for `Value<Affine>`-style inputs that the gadget witnesses
-internally.
-
-The `Var` view mirrors main Clean's `Unconstrained`: a `Witgen.MOver` builder
-computation yielding per-component expressions. Assignment sites convert via
-`Witgen.MOver.toIR`/`toIRLiteral`; embedding sites compose via monad `bind`.
--/
+/-! ## Prover-only inputs -/
 
 /-- Marker `TypeMap` for a prover-only input carrying a `value` as a witness program:
 main Clean's `Unconstrained` design at the placed-cell variable atom. The `Var` view is

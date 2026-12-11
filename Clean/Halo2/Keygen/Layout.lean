@@ -10,49 +10,10 @@ public import Std.Data.HashSet.Lemmas
 @[expose] public section
 
 /-!
-# Phase-2 layout reconstruction (reusable, NOT mul-specific)
-
-Given a Halo2-Clean layouter circuit's `Operations`, this module reconstructs — purely,
-`#eval`/`Decide`-computably — the keygen layout products a fixture (or verifying-key
-derivation) consumes:
-
-* the **ordered copy list** — the `region.copy(left, right)` sequence the keygen `Assembly`
-  receives, in Rust floor-planner order (order-sensitive; pinpoints placement bugs);
-* the permutation **σ** — the keygen cycle structure, replaying `permutation/keygen.rs`'s
-  `Assembly::copy` merge-and-swap verbatim over the ordered copy list;
-* the **fixed** assignments — loaded lookup tables (+ default-fill), the constants column,
-  and the post-compression packed-selector columns;
-* (implicitly, via `place`) the **region placements**.
-
-## Conventions decided here (cross-checked against the Rust, documented at each site)
-
-* **Copy argument order** — `region.constrain_equal(left, right)` lowers to
-  `cs.copy(left.column, left.row, right.column, right.row)` (`single_pass.rs`
-  `constrain_equal`), and `copy_advice` calls `constrain_equal(new_cell, src)`; the
-  Halo2-Clean monad matches both (`Basic.lean`: `copyAdvice` emits
-  `.constrainEqual (new) (src)`). So a copy tuple is `(leftCol, leftRow, rightCol, rightRow)`
-  with `left` = the FIRST argument of `constrain_equal`.
-* **Constants-copy timing is the floor planner's ONE degree of freedom** — each
-  `constrain_constant` contributes ONE copy
-  `cs.copy(constants_col, next_const_row, advice.col, advice.row)` — `left` = the
-  constants cell — but WHEN it enters the stream depends on the planner:
-  `SimpleFloorPlanner` flushes per `assign_region`, `V1` (what orchard declares) once at
-  the end of synthesis. See the "Ordered copy extraction" section; the two planner
-  namespaces there mirror the Rust module split. The constants-column cell `(col, row)`
-  is not derivable Lean-side (the planner picks the row), so it is read from the
-  fixture's `constants` allocation map, consumed in region-then-body order.
-* **loadTable default-fill** starts at `values.length` and fills every remaining usable row
-  with the row-0 value (`single_pass.rs` `fill_from_row` via `SimpleTableLayouter`); usable
-  rows = `n − (blindingFactors + 1)`.
-* **Packed selector encoding** — `compress_selectors` writes, into each combination's packed
-  fixed column, this row's active selector's `assignedRoot` (1-based; 0 where none is active,
-  and the invariant is that combination members are never co-enabled). Complex/degree-0
-  selectors sit alone in their column (`len = 1, root = 1`), giving the bare 0/1 column.
-
-All region indices threaded here are Halo2-Clean's `assignRegion`-only indices (like Rust's
-`SingleChipLayouter::regions`), which — unlike the fixture's `enter_region`-order `regions`
-list — do NOT count `assign_table`. `place` bridges the two by a lockstep walk (a `loadTable`
-op consumes one fixture region slot, matching Rust's `assign_table` `enter_region`).
+Pure, computable keygen layout reconstruction from a Halo2 circuit's `Operations`:
+ordered copy lists (`SimpleFloorPlanner` and `V1`), permutation cycle replay (`σ`),
+fixed-column contents (lookup tables with default-fill, constants, and packed
+selectors), and region placements.
 -/
 
 namespace Halo2.Layout
@@ -105,27 +66,11 @@ local offset otherwise). -/
 def resolveCell (permCols : List ColRef) (starts : List ℕ) (c : Cell) : ℕ × ℕ :=
   (permIndex permCols c.column, c.row (place starts))
 
-/-! ## Ordered copy extraction — the two halo2 floor planners
+/-! ## Ordered copy extraction (`SimpleFloorPlanner` vs `V1`)
 
-`halo2_proofs 0.3.2` (github.com/zcash/halo2) ships two floor planners, and for the
-copy stream they differ ONLY in when the `constrain_constant` copies collected during
-a region are handed to keygen:
-
-* **`SimpleFloorPlanner`** (`floor_planner/single_pass.rs:115-138`): at the end of EACH
-  `assign_region` — the stream interleaves per region. Used by the isolated-chip dump
-  harnesses (the Add/Mul fixtures).
-* **`V1`** (`floor_planner/v1.rs:118-122`): once at the very end of synthesis — every
-  equality/instance copy first (region creation order), then all constants copies.
-  This is the planner the real orchard `Circuit` declares (`orchard/src/circuit.rs:1044`,
-  VK-stable via the `floor-planner-v1-legacy-pdqsort` feature), so the Action fixtures
-  follow it.
-
-Everything else is planner-independent: `constrain_equal` and in-region instance copies
-are recorded in body order during the region closures, layouter-level
-`constrain_instance` copies inline between regions. `regionCopiesSplit` extracts one
-region's (equality, constants) streams; each planner namespace below is just its flush
-policy, mirroring the Rust module split. Constants-column rows are read from the
-fixture's allocation map — the planner picks them, Lean does not re-derive placement. -/
+`SimpleFloorPlanner` (`single_pass.rs`) flushes `constrain_constant` copies at the end of
+each `assign_region`; `V1` (`v1.rs`) flushes all constants copies once after all regions.
+All other copies (`constrain_equal`, `constrain_instance`) follow synthesis order. -/
 
 /-- One region's copies, split into the `constrain_equal`/instance copies (body order)
 and the `constrain_constant` copies (body order, each consuming the next entry of the

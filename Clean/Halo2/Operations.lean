@@ -8,61 +8,10 @@ public import Clean.Halo2.WitnessIR
 @[expose] public section
 
 /-!
-# Halo2 synthesize-layer operations — DESIGN SKETCH
-
-Port of the operation layer of `Clean/Circuit/Operations.lean` to halo2. Two levels of
-operations, mirroring Rust's two synthesize APIs:
-
-- Region level (Rust `Region<F>` methods): assignments, copies, gate enables — all at
-  region-local rows. Region-level gadget composition (e.g.
-  `add_incomplete.assign_region(…, offset, region)` called inside variable-base mul's
-  big region) is row-offset-shifted, exactly Clean's offset-generic subcircuit pattern
-  at row granularity.
-- Layouter level (Rust `Layouter<F>`): creating regions, instance-column copies.
-  Regions get indices from a threaded counter (prefix-computable, like Clean's offset);
-  their *placement* `place : RegionIndex → ℕ` is a semantics parameter, computed at top
-  level by the floor planner.
-
-**The subcircuit mechanism** exists at *both* levels — it is what makes parent proofs
-scale by isolating them from child circuit internals. Unlike main Clean (and per issue
-Verified-zkEVM/clean#358), there is no `Subcircuit` type and no dedicated operation: a
-subcircuit call simply *appends the child's operation list* (the monad's `bind` produces
-`++`), so the operation enums are plain non-recursive lists. The proof boundary is not a
-constructor but a *folded term*: the child ops appear in parent hypotheses as
-`Constraints … ((child.call …).operations i)` with the list folded behind the
-formal-circuit constant, isolated by the `constraints_append`/`regionCount_append`
-lemma family. Consequences:
-
-- There is a single ground-truth `Constraints` predicate. A subcircuit's constraints
-  appear in parent hypotheses as one *opaque chunk* — never spilled into the parent's
-  conjunction, because the folded call constant blocks list reduction.
-- The contracts (`Spec`/`Assumptions`/prover variants) live on the formal-circuit
-  packages, which provide per-circuit *forward lemmas*
-  (`Constraints chunk → (Assumptions → Spec)` for soundness; the reverse direction for
-  completeness). A custom tactic (`subcircuit_rw`) applies them — rewriting hypotheses
-  to the weaker but higher-level spec form, which simp fundamentally cannot do. This
-  replaces main Clean's `ConstraintsHold.Soundness`/`.Completeness` predicate variants.
-- A layouter-level call advances the region counter by the child list's `regionCount`
-  (per-circuit lemmas evaluate it to a literal); a region-level call contributes ops in
-  the ambient region.
-  TODO: the `SubcircuitsConsistent` discipline (cells in child ops reference the
-  ambient region, by construction of the monad) ports with the formal-circuit layer.
-
-Other key design points:
-
-- **`enableGate` is itself subcircuit-like**: one operation that records the selector
-  activation (for layout/VK compilation) *and* carries the gate's constraints (for
-  semantics), so the semantics never needs the global `ConstraintSystem` threaded
-  through. The bridge to the compiled CS's `∀ rows, guard·poly = 0` view is a
-  once-per-circuit lemma at the VK boundary.
-- **Assignments are witness-only**: `assignAdvice` creates a cell and its witness
-  program (witgen IR over cell atoms; `.native` is the escape hatch); it adds no
-  constraint. Copies and gate enables are the constraints.
-- Lookups add no per-region operation: lookup arguments are CS-global and hold at every
-  row. TODO: their satisfaction enters the top-level semantics with the lookup port.
-- TODO: `Requirements`-style well-formedness (row bounds, no double assignment).
-
-Rust reference: `halo2_proofs/src/circuit.rs` (`Region`, `Layouter`, `Cell`).
+Halo2 synthesize-layer operations at both region (`RegionOperation`) and layouter
+(`Operation`) levels, together with their `Constraints` and `ExtendsWitnesses`
+semantics. Subcircuit calls append raw operation lists while keeping the call
+boundary folded for compositional parent proofs.
 -/
 
 namespace Halo2

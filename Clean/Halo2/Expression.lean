@@ -8,31 +8,10 @@ public import Clean.Halo2.SelectorFreeAttr
 @[expose] public section
 
 /-!
-# Halo2 variables, expressions and environments
-
-Port of `Clean/Circuit/Expression.lean` to the halo2 layout model. Main Clean's
-`Variable`/`Expression` play two roles that halo2 separates, so this file defines both
-replacements:
-
-- `Expression` — the configure-layer constraint language: gate polynomials over
-  variables. It is main Clean's `Expression` with the same four nodes, generalized over
-  the variable type `L`. Circuit authors write gates in `Expression F Query`, where a
-  `Query` is a selector or a (column, rotation) query, mirroring halo2's
-  `meta.query_advice` etc. For VK comparison, gates are later projected to bare
-  query-index variables (matching ironwood's `Expr` after a semantics-preserving erasure
-  of its `Negated`/`Scaled` nodes); at consolidation time, main Clean's `Expression F`
-  becomes the `L := Variable F` instance.
-- `Cell` / `AssignedCell` — the synthesize-layer composition currency: region-relative
-  cell references, as returned by `assignAdvice` and passed between gadgets.
-
-`Environment` generalizes main Clean's `get : ℕ → F` to cell locations: columns at
-(integer) rows. `ProverHint` is shared with main Clean, not copied.
-
-Rust references (halo2 `halo2_gadgets-0.5.0`):
-- `halo2_proofs/src/plonk/circuit.rs` — `Column`, `Any`, `Selector`, `TableColumn`,
-  `FixedQuery`/`AdviceQuery`/`InstanceQuery`, `Expression` and its operator impls
-- `halo2_proofs/src/circuit.rs` — `RegionIndex`, `Cell`, `AssignedCell`
-- `halo2_proofs/src/poly.rs` — `Rotation`
+Core Halo2 layout types: columns, selectors, rotations, queries, `Expression`,
+region-relative `Cell` / `AssignedCell` references, and 2D cell `Environment` /
+`ProverEnvironment` (mirroring `halo2_proofs/src/plonk/circuit.rs`, `circuit.rs`,
+and `poly.rs`).
 -/
 
 namespace Halo2
@@ -236,16 +215,11 @@ instance : CoeOut (ProverEnvironment F) (Environment F) := ⟨ProverEnvironment.
 instance {α} : Coe (Environment F → α) (ProverEnvironment F → α) := ⟨fun f env => f env⟩
 instance {α} : CoeOut (Environment F → α) (ProverEnvironment F → α) := ⟨fun f env => f env⟩
 
-/-! ## Typed environment reads — the terminal normal form
+/-! ## Typed environment reads
 
-`Environment.get` is kind-agnostic (`AnyColumn`), so every typed read goes through the
-`Column.toAny` coercion; unfolded, that used to leave `{ kind := …, index := … }` record
-literals all over proof states. The named accessors below are the single terminal normal
-form for typed reads: the `get_advice`-family `circuit_norm` bridges rewrite
-`env.get col.toAny row` to them, so gate-query atoms (`Query.eval`), assigned-cell evals
-and witness reads all meet on the same `env.advice col row` spelling. Reads of cells with
-a statically *unknown* column kind (foreign cells in copy constraints) stay on `env.get`
-with a projected column — also record-free. -/
+Named accessors (`advice`, `fixed`, `instance`) are the `circuit_norm` normal form
+for typed reads so gate queries, cell evals, and witness reads share one spelling;
+unknown-kind reads stay on `env.get`. -/
 
 /-- Read an advice cell: column + absolute integer row. -/
 def Environment.advice (env : Environment F) (col : Column .advice) (row : ℤ) : F :=

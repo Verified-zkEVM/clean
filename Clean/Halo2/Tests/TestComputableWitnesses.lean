@@ -5,17 +5,10 @@ public import Clean.Halo2
 @[expose] public section
 
 /-!
-# Regression tests for `Halo2.ComputableWitnesses`, `WritesConsistent`, and `Fast.ordered`
-
-Self-contained positive and negative tests covering:
-1. A multi-step structured `WitgenIR` circuit (`letF`, `letU`, `BExpr`, `ite`, `hintGet`,
-   earlier advice cell, fixed cell, and instance cell) certified by `decide +kernel`, proving
-   `ComputableWitnesses ∧ WritesConsistent` and existential completeness.
-2. Negative test 1: self-referential witness rejected by `Fast.ordered` and `¬ ComputableWitnesses`.
-3. Negative test 2: forward read rejected by `Fast.ordered` and `¬ ComputableWitnesses`.
-4. Negative test 3: advice clobber (double write) rejected by `Fast.ordered` and
-   `¬ WritesConsistent`.
-5. Negative test 4: `.native` escape hatch rejected by `Witgen.programReads` and `Fast.ordered`.
+Positive and negative regression tests for `Halo2.ComputableWitnesses`,
+`WritesConsistent`, and the kernel-reducible `Fast.ordered` checker (covering
+structured `WitgenIR`, self-referential/forward reads, advice double-writes,
+and `.native` callbacks).
 -/
 
 namespace Halo2.Tests.TestComputableWitnesses

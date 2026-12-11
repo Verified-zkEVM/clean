@@ -5,21 +5,8 @@ public import Clean.Halo2.Expression
 @[expose] public section
 
 /-!
-# The pinned/verifier gate-polynomial AST
-
-`RichExpression` is the gate (or lookup input/table) polynomial exactly as halo2 evaluates
-it during verification (`Expression::evaluate`), with queries as indices into the claimed
-evaluations. It mirrors Rust's node shapes for `Expression<F>` in **query-INDEX space** (the
-pinned/verifier view): a constant, a fixed/advice/instance query by query index, a
-negation / sum / product / scaling, and a (pre-compression only) simple selector by index.
-
-This contrasts with the 4-node `Halo2.Expression` (`var/const/add/mul`) in **query-ATOM
-space**, the constraint-authoring language. The VK-matching projection erases the latter
-into the former (`Clean.Halo2.Keygen.Projection`).
-
-ironwood keeps its own identical `Expr` (in `Zcash/Common/Expr.lean`): the maintainer ruling
-is not to rip a core type out of ironwood; conversion at the boundary is trivial (the
-constructors and semantics coincide).
+`RichExpression F`, the query-index-space gate/lookup polynomial AST evaluated by
+halo2's verifier (`Expression::evaluate`), targeted by `Clean.Halo2.Keygen.Projection`.
 -/
 
 namespace Halo2

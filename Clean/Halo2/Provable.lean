@@ -6,34 +6,10 @@ public import Clean.Halo2.Expression
 @[expose] public section
 
 /-!
-# Provable types over halo2 cells
-
-Halo2 counterpart of the evaluation layer of `Clean/Circuit/Provable.lean`.
-
-The `ProvableType` class itself — `size`/`toElements`/`fromElements`, all its instances
-(`field`, `fields n`, `ProvablePair`, `ProvableVector`, …) and the `ProvableStruct`
-deriving machinery — is fully generic over the element type and is **shared** with main
-Clean, not ported. Likewise, the `CircuitTypeOver` machinery (and with it the
-`Unconstrained*Native` hint types) is generic over the environment pair; halo2
-instantiates it at `Placed Environment`/`Placed ProverEnvironment`, so circuit inputs
-can mix cell references with prover hints exactly as in main Clean.
-
-This file only supplies what is element-specific:
-
-- `Halo2.Var M F` is `M (AssignedCell F)` for provable `M` (main Clean:
-  `M (Expression F)`): structured circuit values are structs of cell references, halo2's
-  composition currency (Rust gadgets do the same: `EccPoint` is a struct of
-  `AssignedCell`s).
-- `ProvableType.Halo2.eval place env` evaluates them to values `M F`, given the region
-  placement.
-
-Deliberately absent, with no halo2 analogue:
-
-- `const : M F → M (Expression F)` — there are no constant-valued variables; constants
-  enter circuits through `assignAdviceFromConstant`/`constrainConstant`, i.e. as real
-  cells copy-constrained to fixed cells.
-- `varFromOffset` — cells are not allocated in blocks from a linear tape; each cell is
-  created by an assignment operation at a specific (region, column, row offset).
+Halo2 evaluation layer for `ProvableType` and `ProvableStruct` over `AssignedCell`
+references and `Placed` environments. Instantiates the shared `CircuitTypeOver`
+machinery so Halo2 circuits mix structured cell values with prover hints, and
+provides lazy vector-cell and component-preserving struct evaluation bridges.
 -/
 
 variable {F : Type} [FiniteField F] {M : TypeMap} [ProvableType M]
@@ -225,17 +201,7 @@ which spelling a goal carries — this replaces per-gadget eval-split lemmas.
     Eval.eval env v = ProvableType.Halo2.eval env.place env.env.toEnvironment v := by
   with_unfolding_all rfl
 
-/-!
-### Vector-of-cells evaluation
-
-A `fields n` component of a provable struct (e.g. an `Output.zs` running-sum vector) evaluates
-to the `Vector.map` of the per-cell read. Only the **lazy** `getElem` bridges are `circuit_norm`
-members: they resolve `(eval env v)[i]` to a single cell read **on demand** — the vector analogue
-of `evalProjectionLift`, so a length-`n` `zs` eval stays a folded row atom until an index projects
-it, never re-inflating to a mapped vector nobody uses. The whole-vector `map` equations
-(`eval_fields_cells`/`_prover`) are the *stated* facts the `getElem` proofs are built on; they are
-deliberately **NOT** `circuit_norm` (an eager map form would fight the `getElem` bridges — the
-PR-424 getElem/map loop hazard — and eagerly decompose vectors nobody projects). -/
+/-! ### Vector-of-cells evaluation -/
 
 /-- Evaluating a `fields n` vector of cells is the elementwise cell read. Stated with the
 explicit `fields n` `Eval` instance: the plain `Eval` synthesis cannot recover `M = fields n`
@@ -286,17 +252,7 @@ attribute [circuit_norm] Fin.getElem_fin Vector.getElem_ofFn
 
 end ProvableType.Halo2
 
-/-!
-## Struct-preserving evaluation
-
-Halo2 counterpart of main Clean's `ProvableStruct.Clean.eval` (`Clean/Circuit/Provable.lean`):
-evaluate a struct of cell references component-by-component, keeping the high-level
-`ProvableStruct` shape instead of flattening to a field vector. The `@[circuit_norm ↓ high]`
-bridges rewrite `Eval.eval env x` (verifier and prover views) to this form for *any*
-derived `ProvableStruct`, so a derived-struct input decomposes into its components without
-a per-gadget `eval_eq` lemma — matching main Clean, and symmetric with the witgen-side
-`Witgen.StructEval.eval` (`Clean/Circuit/WitnessIR.lean`).
--/
+/-! ## Struct-preserving evaluation -/
 
 namespace ProvableStruct.Halo2
 open _root_.Halo2

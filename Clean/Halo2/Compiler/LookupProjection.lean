@@ -5,16 +5,10 @@ public import Clean.Halo2.Compiler.Queries
 @[expose] public section
 
 /-!
-# Lookup projection across the Clean boundary
-
-Key generation substitutes the circuit's virtual selectors, then resolves each
-configured `LookupArgument` against the authoritative compiler-derived query layout.
-This module proves the semantic part of that translation for one selected lookup.
-
-The result deliberately stops at the selector-substitution valuation. A lookup
-activation needs the stronger row fact that its complex selectors have their exact
-zero/one values; unlike a custom gate, an arbitrary nonzero selector scale is not
-enough for tuple membership.
+Semantic preservation of query-index projection for selector-substituted
+`LookupArgument` expressions against the compiler-derived query layout (stopping at
+the selector-substitution valuation, since lookup tuple membership requires exact
+0/1 complex selector values).
 -/
 
 namespace Halo2

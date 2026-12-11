@@ -7,17 +7,10 @@ public import Clean.Halo2.SynthesisSummary.Region
 @[expose] public section
 
 /-!
-# The meaning of the entries no shadow states
-
-`rows` gates and unstated lookups have no Clean gate or lookup that synthesis enables, so
-`Constraints` says nothing about them. `ConfigurationHolds` is their meaning, over the whole
-placed circuit: every `rows` polynomial vanishes at every row of the domain, with rotations
-wrapping, and every unstated lookup holds at every usable row where its selector is nonzero.
-Selectors are read from the operations' enables. Stated entries add nothing, so for a program
-that records only those, including every `Configure.Unextended` one, it is `True`.
-
-`RowsCircuit` is the closed circuit whose soundness assumes it. `TopLevelCircuit` takes
-soundness from `Constraints` alone, so no `RowsCircuit` reaches the zcash compiler.
+Semantics (`ConfigurationHolds`) for shadowless midnight-zk configure entries
+(`rows` gates and unstated lookups) over a placed circuit, and `RowsCircuit` for
+closed circuits whose soundness assumes `ConfigurationHolds` (`True` for unextended
+circuits).
 -/
 
 namespace Halo2

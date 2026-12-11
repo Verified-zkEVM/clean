@@ -9,43 +9,10 @@ public import Clean.Halo2.SynthesisSummary.Operations
 @[expose] public section
 
 /-!
-# Native loop support for `RegionCircuit`
-
-Region-scoped loop combinators (maintainer-approved design). Unlike main Clean's
-`Clean/Circuit/Loops.lean` — which needs the `ConstantLength` machinery to know each round's
-row-stride from the threaded row counter — the halo2 `RegionCircuit` model addresses cells by
-**explicit absolute rows** (`assignAdvice col row …`), so a round's base row is just an argument.
-That collapses the whole `ForM`/`MapM`/`FoldlM` + `ConstantLength` tower here to a thin fold over
-the monad's append-bind (`RegionCircuit.operations_bind` is `++` by `rfl`).
-
-## The combinators
-
-- `RegionCircuit.forRange offset stride m body` — `m` independent rounds; round `i` runs
-  `body i (offset + i*stride)` (its base row). Returns `Vector α m` of per-round outputs
-  (the map-loop). `forRange'` is the `Unit` (`forEach`) specialization.
-- `RegionCircuit.foldRange offset stride m init body` — serial accumulator-threading variant.
-  Body `(i : ℕ) → ℕ → β → RegionCircuit F β`: round `i` reads the running accumulator and its ops
-  MAY depend on it (MulComplete: the round's `Add.add.call`s take the previous accumulator's cells
-  as inputs). **ConstantOutput analogue (maintainer rule): the accumulator VAR at round `k` is the
-  closed form `foldAcc … k` (the running fold of the per-round outputs)** — true of every serial
-  loop in the corpus (accumulator = cell records at round-determined rows), which keeps the split's
-  per-round predicate a closed form. A genuinely output-*value*-dependent loop gets a separately
-  named `foldRangeDynOutput`; this natural name is the good path.
-- `RegionCircuit.forRangeVar' rows m body` / `foldRangeVar rows m init body` — the
-  **variable-stride** general forms (round bases supplied as `rows : ℕ → ℕ`, e.g. partial sums of a
-  per-piece width for Chain's heterogeneous widths). Constant stride is the special case
-  `rows i := offset + i*stride`.
-
-## The proof-side split lemmas (the point)
-
-For every combinator, `@[circuit_norm ↓]` lemmas turn `RegionOperations.Constraints` /
-`ExtendsWitnesses` of the loop directly into `∀ i : Fin m, <round i's predicate at its base row>`
-— keyed on `(loop …).operations self`, so they fire BEFORE `operations` is unfolded (the
-`..._operations` flatten lemmas are deliberately NOT in `circuit_norm`, to keep `operations` folded
-until the split has matched; a generic `constraints_ofFn_flatten` covers any residual flatten
-spelling). After the split, each round's `(body i base).operations self` reduces like straight-line
-code under the existing `circuit_norm` blocks — deleting the hand-written `loop_operations_succ` /
-`rangeCheck_loop_*` / `loop_gate_facts` recursion the gadgets used to carry.
+Region-scoped loop combinators (`forRange`, `forRange'`, `foldRange`, and their
+variable-stride `Var` variants) for `Halo2.RegionCircuit`, along with `@[circuit_norm ↓]`
+split lemmas turning loop `Constraints` and `ExtendsWitnesses` directly into
+per-round universally quantified obligations.
 -/
 
 namespace Halo2
@@ -1090,22 +1057,7 @@ theorem forRange_extendsWitnesses (offset stride m : ℕ)
             ((body i.val (offset + i.val * stride)).operations self) :=
   loopAux_extendsWitnesses _ _ _ _ _ _
 
-/-! ## The serial `foldRange` combinator (accumulator threads INTO the round body)
-
-Serial accumulator-threading form, the general one the corpus's serial loops need (MulComplete:
-each round's `Add.add.call`s take the previous round's accumulator *cells* as inputs, so the round
-`operations` genuinely depend on the accumulator). The body is
-`(i : ℕ) → ℕ → β → RegionCircuit F β`: round `i` at base row `offset + i*stride` reads the
-accumulator `acc : β` and returns the next one.
-
-**ConstantOutput analogue (maintainer rule): the accumulator VAR at round `k` is a closed form of
-the round index** — `foldAcc … k self`, the running fold of the per-round `output`s (true of every
-serial loop in the corpus: the accumulator is cell records at round-determined rows). This is what
-keeps the split's per-round predicate a closed form. A genuinely output-*value*-dependent loop (one
-whose op structure depends on witness values, not just cell positions) would need a separate
-`foldRangeDynOutput` — this natural name is the good path.
-
-`foldRangeVar` supplies the round bases directly (variable stride — Chain's per-piece widths). -/
+/-! ## Serial accumulator-threading loops (`foldRange` / `foldRangeVar`) -/
 
 /-- Serial accumulator-threading loop over rounds `0 .. k-1` at base rows `rows i`, structurally
 recursive. Round `i` runs `body i (rows i) acc` on the running accumulator. -/

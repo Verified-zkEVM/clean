@@ -11,27 +11,9 @@ public import Mathlib.Data.List.TakeDrop
 @[expose] public section
 
 /-!
-# Floor-planner region shapes
-
-Measures each `assignRegion` body into the compact shape consumed by Halo 2's floor
-planners. The measurement records the region index, touched columns, row count, and the
-reduced synthesis summaries used by compositional planner proofs.
-
-## Region shape — what participates (`layouter.rs`, `impl RegionLayouter for RegionShape`)
-
-A `RegionShape` tracks the SET of `RegionColumn`s the region touches and its `row_count`
-(`max(offset+1)`). A `RegionColumn` is either a concrete column OR a *selector* — selectors
-participate in the shape and thus in slotting (`layouter.rs:189-200`, `enable_selector`
-inserts `(*selector).into()`). Per Halo2-Clean operation (`Clean/Halo2/Operations.lean`):
-
-* `assignAdvice col _ off` — inserts `Column(Advice col)`, `row_count = max(_, off+1)`.
-* `assignFixed col off _` — inserts `Column(Fixed col)`, `row_count = max(_, off+1)`.
-* `enableGate gate off` — a selector enable: inserts `Selector(gate.selector)`,
-  `row_count = max(_, off+1)`.
-* `enableLookup _ enabled off` — each gating selector `s` is enabled at `off`, so inserts
-  `Selector(s)` for every `s ∈ enabled` and `row_count = max(_, off+1)`.
-* `constrainEqual` / `constrainConstant` / (region-level) `constrainInstance` — do NOT
-  affect the shape (`layouter.rs:276-284`).
+Measures each `assignRegion` body into a Halo2 floor-planner `RegionShape`
+(`layouter.rs`), tracking touched columns/selectors and row count alongside
+the reduced synthesis summaries used by compositional planner proofs.
 -/
 
 namespace Halo2
@@ -218,17 +200,7 @@ open Halo2
 
 variable {F : Type}
 
-/-! ## `RegionColumn` and its consensus-critical order
-
-`RegionColumn` (`layouter.rs:126-132`): a concrete column or a virtual selector. Its `Ord`
-(`layouter.rs:146-155`) is consensus-critical — the layouters sort a region's columns by it
-before first-fit (`strategy.rs:177-178`, `region_columns.sort_unstable()`):
-
-* concrete columns compare by `Column<Any>::Ord` (`plonk/circuit.rs:46-56`): first by the
-  column *type* (`Any::Ord`, `plonk/circuit.rs:87-104`: `Instance < Advice < Fixed`), then
-  by index;
-* every concrete column sorts BEFORE every selector (`Column(_) < Selector(_)`);
-* selectors compare by their index (`self.0.cmp(&other.0)`). -/
+/-! ## `RegionColumn` ordering (`Instance < Advice < Fixed < Selector`, matching `layouter.rs`) -/
 
 /- `RegionColumn` and its ordering live in `Operations.lean`, where compositional
 circuit summaries can use the planner's canonical column vocabulary. -/

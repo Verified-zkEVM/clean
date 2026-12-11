@@ -12,15 +12,9 @@ public meta import Lean.Elab.Tactic
 @[expose] public section
 
 /-!
-# Configure/synthesis registration automation
-
-`keygen_registration` proves that every gate, lookup, and equality-dependent operation
-in a circuit's synthesis stream is covered by caller-supplied or configure-produced
-capabilities. The
-normalization set is deliberately separate from `circuit_norm`: registration proofs
-open configure deltas and operation streams, while ordinary circuit proofs preserve
-formal-circuit call boundaries. Parent circuits discharge those folded calls with the
-generic `call_keygenRegistered` lemmas.
+`keygen_registration` tactic and `keygen_norm` simp set for proving that every
+gate, lookup, and equality-dependent operation in a Halo2 synthesis stream is
+covered by configure-produced or caller-supplied capabilities.
 -/
 
 namespace Halo2

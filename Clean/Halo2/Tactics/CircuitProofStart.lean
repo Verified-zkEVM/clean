@@ -12,151 +12,10 @@ public meta import Clean.Utils.Tactics.CircuitProofStart
 public meta section
 
 /-!
-# `circuit_proof_start` — the composite prefix for halo2 bundle proofs
-
-This is the halo2 counterpart of main Clean's `circuit_proof_start`
-(`Clean/Utils/Tactics/CircuitProofStart.lean`). It **sequences** already-proven parts —
-`FormalRegionCircuit.soundness_iff`/`completeness_iff` and the layouter mirrors;
-`provable_type_simp`; `abstract_outputs`; `subcircuit_rw` — behind one call, with the house-style
-intro names and the row-fact chaining shape the hand-written gadget proofs (`Add`, `MulComplete`,
-`Mul`) spell out. **Status: under construction.** The tactic layer is still being exercised across
-the corpus; the step set and their ordering are chosen empirically for the gadgets built so far and
-may be revisited (see the ordering caveat below).
-
-## Step ordering (empirical)
-
-The ordering below is what works for the current corpus, not a proven-optimal pipeline. In
-particular, `abstract_outputs` (d) runs **after** `provable_type_simp` (c); this rests on the
-empirical invariant that `provable_type_simp` does not scatter a gadget's own output term before
-abstraction. An **abstract-early** alternative (run `abstract_outputs` right after the
-`circuit_norm` peel, where child-output spellings are uniform `(….call …).output self` forms) was
-also viable at design time — it trades more canonicalization guises for maximal opacity, and would
-make the "`provable_type_simp` does not scatter outputs" invariant non-load-bearing. The current
-order is not a settled decision.
-
-Given a bundle-proof goal `∀ config (offset)?, FormalRegionCircuit.Soundness …` (or the
-`Completeness`/`FormalCircuit.*` variants), `circuit_proof_start [<unfold list>]`:
-
-(a) **intro the leading bundle binders** (`cfg`, and `offset` at the region level), auto-detect the
-    direction from the goal head, `rw` the matching `_iff`, and intro the post-iff binders with the
-    established house names.
-(b) `simp only [circuit_norm, <unfold list>]` at the direction's established target set — the
-    **constraints** side: `hc`, `h_output` and the goal for soundness; `hwit`, `hA`, `hPA`,
-    `h_input`, `h_output` and the goal for completeness. `try`-guarded (a multi-target
-    `simp … at …` fails only when NO target progresses, so it is a no-op on an already-normal
-    state).
-(c) `provable_type_simp` — normalize provable-type evals to the shared component normal form.
-(d) `abstract_outputs` — make every child-call output opaque (no-op on leaf gadgets).
-(e) `subcircuit_rw at hc` (soundness) / `subcircuit_rw` (completeness) — consume the child chunks
-    (silent no-op when there are none, e.g. leaf gadgets).
-(e′) **normalize what (e) created** — chunk consumption is the first time `(child).output`/
-    `.extract`/contract-projection spellings exist, so `simp only [circuit_norm, <unfold list>,
-    <bridges>]` runs again over that material: `hc` for soundness, the engine-emitted `h_spec_*`
-    hypotheses and the goal for completeness.
-
-Then, **only if the state is not composite** (`stateIsComposite` — see below), the leaf-only finish:
-
-(f) **row-fact chaining** — the copy-equation idiom that lands the copied cells on the input/output
-    coordinates. Soundness: `simp only [h_input, h_output] at hc ⊢` (no `circuit_norm` — the gate
-    simprocs already fired in (b)). Completeness: `simp only [circuit_norm, h_input] at hwit`, then
-    `simp only [circuit_norm, h_input, hwit] at ⊢ hA`, then land `h_output` on the input/witness
-    values (`simp only [circuit_norm, h_input, hwit] at h_output`) so it reads as the per-coordinate
-    value equation `output_i = input_i` — the bridge a leaf whose `ProverSpec` is a value equation
-    (`output = input`, e.g. WitnessPoint) needs in its user half.
-(g) **cleanup** — soundness `clear`s the spent `h_input`/`h_output`. Completeness `clear`s the spent
-    `h_input`/`hwit` but KEEPS `h_output` (now the value equation), which the user half references
-    (Add's user half does not, but there `h_output` stays in its `eval … = output` form, counted as
-    used by the gadget's return, so no unused-hyp lint fires). When the state still reads the
-    input var's cells outside the equations (the mixed hint+provable input record shape, where
-    (f)'s landing can be partial), the equations are KEPT — they are the only tie between the
-    remaining cell reads and the input values, and the user half consumes them manually.
-
-Each step is its own function and is **total / no-op-tolerant**. The leaf/composite discriminator
-(`stateIsComposite`) is whether the soundness constraints hyp `hc` (or, at completeness, the goal)
-still carries an unpeeled constraint predicate (`RegionOperations.Constraints` / `Constraints` /
-`RegionOperations.ExtendsWitnesses` — checking the *predicate*, not the `.call` marker, catches
-loop-based composites whose chunks are folded inside a recursive def). On a **leaf** (Add,
-WitnessPoint) it is `false`, so (f)/(g) run and close the prefix onto the pure-field user half; on a
-**composite** (MulComplete, Mul) it is `true`, so (f)/(g) are SKIPPED and `hc`/`h_input`/`h_output`/
-`hwit` survive for the manual continuation. The composite thus stops after the universal steps
-(a)–(e) and the user's manual peel picks up from there ("partial prefix + manual rest").
-
-Note: on the composite path, `provable_type_simp` (c) also destructures the gadget's `output` and
-splits `h_output` into per-component atom-left value facts (`h_output_<field>`), including the
-`∀ i, <cell i> = output_zs[i]` form for a vector component — see `ProvableTypeSimp`. The composite
-user halves consume those facts directly.
-
-## The unfold list: gadget-file-names only
-
-`circuit_proof_start [<unfold list>]` feeds its arguments into the step-(b) peel, which already runs
-`circuit_norm` (`simp only [circuit_norm, <unfold list>] at …`). So the list must carry ONLY names
-that are **not** already `circuit_norm` members — in practice, **names defined in the gadget's own
-file**: its gate definitions, its witness programs, and its `Spec`. A name that is already a
-`circuit_norm` member (a tagged theorem like `RegionCircuit.operations_bind`, or a tagged `def` like
-`Gate.withSelector` / `Witgen.evalSteps`) is pure noise — it changes nothing, and left
-unchecked such entries accrete across the corpus.
-
-To keep this from happening, `mkUnfoldLemmas` **lints every argument** (`warnRedundantUnfold`,
-`circuitNormMembers`): if a passed name is already in the `circuit_norm` set (theorem origins ∪
-`toUnfold`), it emits a **warning** at that argument. Under CI's `--wfail` this fails the build, so
-the noise cannot re-accumulate; interactively it is a loud, precisely-located diagnostic. The lazy
-witness-eval reductions (`WitgenIR.getElem_eval_*`, `VExpr.getElem_eval_*`) are already
-`@[circuit_norm ↓]`, so the raw structural recursors (`WitgenIROver.eval`, `VExprOver.eval`,
-`WitgenIROver.ofFExpr`) never belong in a list — they are deliberately untagged to preserve the
-opaque-until-consumed discipline, and the getElem-keyed lemmas do the reduction without them.
-
-**Bundle entries.** A list entry that resolves to a **formal-circuit bundle** (`round`, `loop`) is
-NOT unfolded — delta-unfolding a bundle materializes its proof-carrying structure literal, the
-whnf/kernel hazard. Instead its contract bridges (`derive_contract_bridges` on the fly — the
-per-projection `rfl` equations) are built and fed to step (e′), so the child's contract arrives
-open without the consumer declaring or naming any bridge lemmas.
-
-A shared **spec** unfold that the gadget's user half genuinely needs (e.g.
-`Zcash.Circuits.Point.nondegenerateAdd`, unfolded so `grind` can close AddIncomplete's completeness) is the
-one legitimate non-own-file entry — it is neither `circuit_norm` noise nor another gadget's circuit
-internals, but the same category as the gadget's own `Spec`. It is not linted (it is not a
-`circuit_norm` member).
-
-## Direction detection
-
-The goal at proof start is `∀ config (offset)?, HEAD …` where `HEAD` is one of the four constants
-`FormalRegionCircuit.Soundness`, `FormalRegionCircuit.Completeness`, `FormalCircuit.Soundness`,
-`FormalCircuit.Completeness`. We strip the leading `∀`s (introducing them as the bundle's
-`config`/`offset` binders) until the body's head constant is one of those four, which fixes both
-axes.
-
-**Reducible-only weak-head is load-bearing.** `Soundness`/`Completeness` are ordinary
-(semireducible) `def`s, so a *default*-transparency `whnf` UNFOLDS them into their own
-`∀ self env input, … → Spec …` body — the head constant then becomes a `∀`, never one of the
-four, and the peel loop walks straight into the definition's binders and lands on `Spec`
-(unknown head) → no direction. We therefore weak-head-normalize at **reducible** transparency
-(`whnfR`), which leaves the four defs folded so their head constants are visible. (This was the
-skeleton's detection bug: it used `whnf`, so it rejected every real bundle goal.)
-
-* **region vs layouter** — `FormalRegionCircuit.*` (uses `self`, and has an `offset` bundle binder)
-  vs `FormalCircuit.*` (uses `i₀`, no `offset`);
-* **soundness vs completeness** — the `.Soundness` vs `.Completeness` suffix, which selects the
-  `_iff` lemma, the post-iff intro name list (soundness has no `hwit`; completeness does), and the
-  step (b)/(e)/(f) target sets.
-
-The number of leading bundle binders is read off the telescope, not hard-coded: we intro `∀`s with
-generated names (`cfg`, then `offset` if a second binder remains before the head) until the head
-matches. If the goal is already past the leading binders (head is a `Soundness`/`Completeness`
-application directly), no bundle binder is introduced.
-
-## House names (the one unavoidable naming choice)
-
-The post-`_iff` binders are introduced as (matching the region/layouter `_iff` RHS binder order):
-
-* soundness:  `self`/`i₀`, `env`, `input_var`, `input`, `output`, `h_input`, `h_output`, `_hE`, `hA`, `hc`
-* completeness: `self`/`i₀`, `env`, `input_var`, `input`, `output`, `h_input`, `h_output`, `hwit`, `_hE`, `hA`, `hPA`
-
-`_hE` (the `EnvAssumptions` hypothesis) is underscore-prefixed: no leaf gadget's user half touches
-it, and the linter would flag it otherwise. The verifier/prover assumptions land on `hA` in BOTH
-directions (soundness's `Assumptions input`, completeness's `Assumptions ∧ ProverAssumptions` view),
-so user halves say `obtain … := hA` uniformly. Downstream user halves refer to these names; the
-migrated gadgets were aligned to them (the only edit their user halves needed — e.g. Add's
-soundness `h_assumptions` → `hA`, completeness `hlast` → `hPA`).
+`circuit_proof_start` for Halo2 `FormalRegionCircuit` and `FormalCircuit` proofs.
+Auto-detects direction (region/layouter × soundness/completeness), introduces the
+standard binders, peels constraints with `circuit_norm`, normalizes provable types,
+abstracts child outputs, rewrites subcircuit calls, and chains leaf row facts.
 -/
 
 open Lean Elab Tactic Meta
@@ -780,22 +639,14 @@ def run (terms : Option (Array Term)) : TacticM Unit := do
 
 end CircuitProofStart
 
-/-- `circuit_proof_start [<unfold list>]` — the halo2 bundle-proof prefix, a composition of the
-proven parts (`soundness_iff`/`completeness_iff`, `provable_type_simp`, `abstract_outputs`,
-`subcircuit_rw`) behind one call. Auto-detects the direction (region/layouter × soundness/
-completeness) from the goal head, intros the house-named binders, peels the constraints with
-`circuit_norm` plus the given unfold list, normalizes provable evals, makes child outputs opaque,
-consumes the child chunks, and runs the row-fact chaining idiom. Every step is no-op-tolerant, so
-the call composes with a manual continuation wherever a gadget's proof diverges. See the module
-docstring.
-
-**Token sharing.** Main Clean's `circuit_proof_start`
-(`Clean/Utils/Tactics/CircuitProofStart.lean`) already owns the `circuit_proof_start` token; this
-file adds an `elab_rules` to that *same* syntax. Lean tries the most-recently-imported `elab_rules`
-first, so on a halo2 bundle head this rule fires; on any other goal it `throwUnsupportedSyntax`es,
-and Lean falls back to main Clean's rule (which handles main Clean's `Soundness`/`Completeness`
-heads). The two never both run — direction detection (`detectDirection?`, non-mutating) is the
-discriminator. -/
+/-- `circuit_proof_start [<unfold list>]` — Halo2 bundle-proof prefix. Auto-detects the
+direction (`FormalRegionCircuit`/`FormalCircuit` × `Soundness`/`Completeness` via `whnfR`),
+intros house-named binders (`self`/`i₀`, `env`, `input_var`, `input`, `output`, `h_input`,
+`h_output`, `[hwit]`, `_hE`, `hA`, `hc`/`hPA`), peels constraints with `circuit_norm` plus the
+given non-`circuit_norm` unfold list (bundle entries derive contract bridges instead of
+unfolding), runs `provable_type_simp`, `abstract_outputs`, and `subcircuit_rw`, and chains
+leaf row facts. Shares the `circuit_proof_start` token with main Clean, falling back via
+`throwUnsupportedSyntax` on non-Halo2 goals. -/
 elab_rules : tactic
   | `(tactic| circuit_proof_start $[[$terms:term,*]]?) => do
     -- defer to main Clean's identically-named tactic unless this is a halo2 bundle goal
