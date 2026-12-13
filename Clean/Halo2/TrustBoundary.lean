@@ -1,0 +1,142 @@
+module
+
+public import Clean.Meta.AxiomCheck
+import Clean.Halo2.WitnessSupport
+
+/-!
+# Trust boundary of witness reads
+
+Pin the read collectors and their correctness and support results from
+`Clean.Circuit.WitnessReads` and `Clean.Halo2.WitnessSupport`.
+-/
+
+-- Read collectors
+assert_computable Witgen.fieldReads
+assert_computable Witgen.fieldListReads
+assert_computable Witgen.u64Reads
+assert_computable Witgen.boolReads
+assert_computable Witgen.vectorReads
+assert_computable Witgen.stepReads
+assert_computable Witgen.stepsReads
+assert_computable Witgen.programReads
+assert_computable Witgen.readsAccepted
+
+-- Acceptance and context agreement
+assert_axioms Witgen.readsAccepted_some
+assert_axioms Witgen.readsAccepted_none
+assert_axioms Witgen.ContextAgreement
+assert_axioms Witgen.ContextAgreement.mono
+assert_axioms Witgen.ContextAgreement.left
+assert_axioms Witgen.ContextAgreement.right
+assert_axioms Witgen.ContextAgreement.with_locals
+assert_axioms Witgen.ContextAgreement.with_idx
+
+-- Evaluation depends only on the collected reads
+assert_axioms Witgen.fieldReads_eval
+assert_axioms Witgen.fieldListReads_eval
+assert_axioms Witgen.u64Reads_eval
+assert_axioms Witgen.boolReads_eval
+assert_axioms Witgen.fieldReads_subset_fieldListReads
+assert_axioms Witgen.vectorReads_eval
+assert_axioms Witgen.stepsReads_eval
+assert_axioms Witgen.programReads_eval
+assert_axioms Witgen.readsAccepted_programReads_eval
+
+-- Builder programs
+assert_computable Witgen.valueBuilderReads
+assert_computable Witgen.u64BuilderReads
+assert_computable Witgen.boolBuilderReads
+assert_axioms Witgen.valueBuilderReads_eval
+assert_axioms Witgen.u64BuilderReads_eval
+assert_axioms Witgen.boolBuilderReads_eval
+
+-- Agreement and support for native functions
+assert_axioms Halo2.WitnessFunctionAgreement
+assert_axioms Halo2.WitnessFunctionAgreement.mono
+assert_axioms Halo2.WitnessFunctionAgreement.left
+assert_axioms Halo2.WitnessFunctionAgreement.right
+assert_computable Halo2.WitnessFunctionSupport
+assert_axioms Halo2.WitnessFunctionSupport.mono
+assert_axioms Halo2.WitnessFunctionSupport.map
+assert_axioms Halo2.WitnessFunctionSupport.pair
+assert_axioms Halo2.exists_witnessFunctionSupport_of
+
+-- Support rules for witness programs
+assert_computable Halo2.programFunction +choice
+assert_axioms Halo2.witnessFunctionSupport_readCell
+assert_axioms Halo2.witnessFunctionSupport_instanceGet
+assert_axioms Halo2.witnessFunctionSupport_ofFExpr
+assert_axioms Halo2.witnessFunctionSupport_structured
+assert_axioms Halo2.witnessFunctionSupport_scalarBuilder
+assert_axioms Halo2.witnessFunctionSupport_valueBuilder
+assert_axioms Halo2.witnessFunctionSupport_u64Builder
+assert_axioms Halo2.witnessFunctionSupport_boolBuilder
+assert_axioms Halo2.witnessFunctionSupport_nativeScalar
+assert_axioms Halo2.witnessFunctionSupport_nativeBoolean
+assert_axioms Halo2.witnessFunctionSupport_nativeConstant
+assert_axioms Halo2.witnessFunctionSupport_const
+
+-- Supported parameters
+assert_axioms Halo2.SupportedProgram
+assert_axioms Halo2.SupportedFunction
+assert_axioms Halo2.SupportedEnvironmentFunction
+
+-- Equations used by keygen normalization
+assert_axioms Halo2.fieldReads_expr
+assert_axioms Halo2.fieldReads_const
+assert_axioms Halo2.fieldReads_localVar
+assert_axioms Halo2.fieldReads_add
+assert_axioms Halo2.fieldReads_hAdd
+assert_axioms Halo2.fieldReads_mul
+assert_axioms Halo2.fieldReads_hMul
+assert_axioms Halo2.fieldReads_inv
+assert_axioms Halo2.fieldReads_hInv
+assert_axioms Halo2.fieldReads_neg
+assert_axioms Halo2.fieldReads_sub
+assert_axioms Halo2.fieldReads_ofNat
+assert_axioms Halo2.fieldReads_ofU64
+assert_axioms Halo2.fieldReads_ite
+assert_axioms Halo2.fieldReads_listGet
+assert_axioms Halo2.fieldReads_dataGet
+assert_axioms Halo2.fieldReads_hintGet
+assert_axioms Halo2.fieldListReads_nil
+assert_axioms Halo2.fieldListReads_cons
+assert_axioms Halo2.u64Reads_const
+assert_axioms Halo2.u64Reads_ofNat
+assert_axioms Halo2.u64Reads_idx
+assert_axioms Halo2.u64Reads_localVar
+assert_axioms Halo2.u64Reads_val
+assert_axioms Halo2.u64Reads_add
+assert_axioms Halo2.u64Reads_hAdd
+assert_axioms Halo2.u64Reads_mul
+assert_axioms Halo2.u64Reads_hMul
+assert_axioms Halo2.u64Reads_div
+assert_axioms Halo2.u64Reads_mod
+assert_axioms Halo2.u64Reads_land
+assert_axioms Halo2.u64Reads_lor
+assert_axioms Halo2.u64Reads_lxor
+assert_axioms Halo2.u64Reads_shiftL
+assert_axioms Halo2.u64Reads_shiftR
+assert_axioms Halo2.u64Reads_ite
+assert_axioms Halo2.boolReads_true
+assert_axioms Halo2.boolReads_false
+assert_axioms Halo2.boolReads_feq
+assert_axioms Halo2.boolReads_eqCondFF
+assert_axioms Halo2.boolReads_eqCondFC
+assert_axioms Halo2.boolReads_eqCondFN
+assert_axioms Halo2.boolReads_flt
+assert_axioms Halo2.boolReads_neq
+assert_axioms Halo2.boolReads_lt
+assert_axioms Halo2.boolReads_bit
+assert_axioms Halo2.boolReads_not
+assert_axioms Halo2.boolReads_and
+assert_axioms Halo2.boolReads_hAnd
+assert_axioms Halo2.vectorReads_lit
+assert_axioms Halo2.vectorReads_mapRange
+assert_axioms Halo2.vectorReads_envRange
+assert_axioms Halo2.vectorReads_bitsOf
+assert_axioms Halo2.vectorReads_append
+assert_axioms Halo2.stepReads_letF
+assert_axioms Halo2.stepReads_letU
+assert_axioms Halo2.stepsReads_nil
+assert_axioms Halo2.stepsReads_cons
