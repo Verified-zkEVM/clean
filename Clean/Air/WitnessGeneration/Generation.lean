@@ -150,10 +150,13 @@ inductive Generation (F : Type) [FiniteField F] (Input : TypeMap) [ProvableType 
 namespace Generation
 variable {Input : TypeMap} [ProvableType Input]
 
+/-- The channel on which the component answers demand. -/
+def channel : Generation F Input → RawChannel F
+  | .demand mode => mode.channel.toRaw
+  | .preallocated mode => mode.channel.toRaw
+
 /-- The name of the channel on which the component answers demand. -/
-def channelName : Generation F Input → String
-  | .demand mode => mode.channel.name
-  | .preallocated mode => mode.channel.name
+def channelName (generation : Generation F Input) : String := generation.channel.name
 
 /-- The input cells of a row, with the program's `let`-steps: those of a demand row, whose message
 is in the first cells of the environment, or those of a preallocated row, whose index is `.idx`. -/
