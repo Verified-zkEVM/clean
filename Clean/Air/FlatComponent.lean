@@ -29,6 +29,10 @@ structure Component (F : Type) [FiniteField F] where
   /-- How the prover builds the component's rows, see `Clean.Air.WitnessGeneration.Generation`. The
   fixed cells of a preallocated component are its fixed columns. -/
   generation : WitnessGeneration.Generation F Input
+  /-- Generation dispatches by name. Its channel must be one of the circuit's declared channels,
+  including the same guarantees and requirements. -/
+  generation_channel : generation.channel ∈ circuit.channels := by
+    solve_by_elim only [List.Mem.head, List.Mem.tail]
   /-- Assumptions the ensemble has to provide, beyond the fixed-row and data facts. -/
   Assumptions : Input F → ProverData F → Prop := fun _ _ => True
   /-- Fixed-row and data facts, together with `Assumptions`, imply the circuit's assumptions. -/
