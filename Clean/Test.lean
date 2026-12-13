@@ -1,6 +1,7 @@
 module
 
 -- This file imports all test modules
+import Clean.Meta.Tests.ImportedOverride
 public import Clean.Utils.Test.TestProvableStructSimp
 public import Clean.Utils.Test.TestCircuitProofStart
 public import Clean.Utils.Test.TestWitgenEvalProjection

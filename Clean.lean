@@ -1,5 +1,6 @@
 module
 
+public import Clean.Meta.AxiomCheck
 public import Clean.Circuit
 public import Clean.Circuit.Simplify
 public import Clean.Circuit.SimplifyFormal

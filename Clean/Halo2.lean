@@ -12,6 +12,7 @@ public import Clean.Halo2.Operations.Provenance
 public import Clean.Halo2.Operations.Consumption
 public import Clean.Halo2.Operations.AdviceWrites
 public import Clean.Halo2.WitnessSupport
+public import Clean.Halo2.TrustBoundary
 public import Clean.Halo2.Basic
 public import Clean.Halo2.Lemmas
 public import Clean.Halo2.Loops
