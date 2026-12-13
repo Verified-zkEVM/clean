@@ -203,186 +203,124 @@ def main (n : ℕ) (hn : 2^(n+1) < p) (input : Expression (F p) × Expression (F
   let out <== 1 - bits[n]
   return out
 
-def circuit (n : ℕ) (hn : 2^(n+1) < p) : FormalCircuit (F p) fieldPair field where
+/-- The top bit of the shifted difference determines a *signed field
+difference*, even when neither input was range-checked. The two endpoints
+are asymmetric because the internal shift is exactly `2^n`. -/
+def Spec (n : ℕ) (x y out : F p) : Prop :=
+  (out = 0 ∧ ∃ k : ℕ, k < 2^n ∧ x - y = k) ∨
+  (out = 1 ∧ ∃ k : ℕ, 1 ≤ k ∧ k ≤ 2^n ∧ y - x = k)
+
+section
+omit [Fact (p > 2)]
+
+theorem Spec.sub_of_eq_zero {n : ℕ} {x y out : F p} (h : Spec n x y out) (ho : out = 0) :
+    ∃ k : ℕ, k < 2^n ∧ x - y = k := by
+  rcases h with ⟨_, hk⟩ | ⟨h1, _⟩
+  · exact hk
+  · exact (zero_ne_one (ho.symm.trans h1)).elim
+
+theorem Spec.sub_of_eq_one {n : ℕ} {x y out : F p} (h : Spec n x y out) (ho : out = 1) :
+    ∃ k : ℕ, 1 ≤ k ∧ k ≤ 2^n ∧ y - x = k := by
+  rcases h with ⟨h0, _⟩ | ⟨_, hk⟩
+  · exact (zero_ne_one (h0.symm.trans ho)).elim
+  · exact hk
+
+private lemma val_eq_add_of_sub_eq {x y : F p} {k : ℕ} (h : x - y = k)
+    (hk : k + y.val < p) : x.val = k + y.val := by
+  have he : x = ((k + y.val : ℕ) : F p) := by
+    rw [Nat.cast_add, ZMod.natCast_zmod_val]
+    exact sub_eq_iff_eq_add.mp h
+  rw [he, ZMod.val_natCast_of_lt hk]
+
+/-- The original unsigned comparison follows under the original input bounds. -/
+theorem Spec.eq_ite {n : ℕ} {x y out : F p} (h : Spec n x y out)
+    (hn : 2^(n+1) < p) (hx : x.val < 2^n) (hy : y.val ≤ 2^n) :
+    out = if x.val < y.val then 1 else 0 := by
+  rw [pow_succ, mul_two] at hn
+  rcases h with ⟨ho, k, hk, he⟩ | ⟨ho, k, hk, hk', he⟩
+  · have hv := val_eq_add_of_sub_eq he (by omega)
+    rw [ite_eq_right (by omega)]
+    exact ho
+  · have hv := val_eq_add_of_sub_eq he (by omega)
+    rw [ite_eq_left (by omega)]
+    exact ho
+
+private lemma spec_of_fieldToBits {n : ℕ} {x y out : F p}
+    (hd : (x + 2^n - y).val < 2^(n+1))
+    (ho : out = 1 - (fieldToBits (n + 1) (x + 2^n - y))[n]) :
+    Spec n x y out := by
+  let d := x + 2^n - y
+  change d.val < 2^(n+1) at hd
+  change out = 1 - (fieldToBits (n + 1) d)[n] at ho
+  rw [getElem_fieldToBits, Nat.shiftRight_eq_div_pow] at ho
+  have he : (d.val : F p) = x + 2^n - y := ZMod.natCast_zmod_val d
+  rw [pow_succ] at hd
+  by_cases h : d.val < 2^n
+  · refine Or.inr ⟨?_, 2^n - d.val, by omega, by omega, ?_⟩
+    · simp only [Nat.div_eq_of_lt h, Nat.zero_mod, Nat.cast_zero, sub_zero] at ho
+      exact ho
+    · rw [Nat.cast_sub h.le, Nat.cast_pow, Nat.cast_ofNat, he]
+      ring
+  · have hq : d.val / 2^n = 1 := by
+      have hpos : 0 < 2 ^ n := by positivity
+      have h₁ : 1 ≤ d.val / 2^n := (Nat.le_div_iff_mul_le hpos).mpr (by omega)
+      have h₂ : d.val / 2^n < 2 := Nat.div_lt_of_lt_mul (by omega)
+      omega
+    refine Or.inl ⟨?_, d.val - 2^n, by omega, ?_⟩
+    · simp only [hq, Nat.mod_eq_of_lt (show 1 < 2 by decide), Nat.cast_one, sub_self] at ho
+      exact ho
+    · rw [Nat.cast_sub (le_of_not_gt h), Nat.cast_pow, Nat.cast_ofNat, he]
+      ring
+
+private lemma val_add_sub_lt {n : ℕ} {x y : F p} (hn : 2^(n+1) < p)
+    (hx : x.val < 2^n) (hy : y.val ≤ 2^n) : (x + 2^n - y).val < 2^(n+1) := by
+  rw [pow_succ, mul_two] at hn ⊢
+  have ht : ((2 : F p)^n).val = 2^n := by
+    rw [← Nat.cast_two, ← Nat.cast_pow, ZMod.val_natCast_of_lt (by omega)]
+  have ha : (x + 2^n).val = x.val + 2^n := by
+    rw [ZMod.val_add_of_lt (by omega), ht]
+  rw [ZMod.val_sub (by omega)]
+  omega
+end
+
+def circuit (n : ℕ) (hn : 2^(n+1) < p) : GeneralFormalCircuit (F p) fieldPair field where
   main := main n hn
 
-  Assumptions := fun (x, y) => x.val < 2^n ∧ y.val ≤ 2^n
-
-  Spec := fun (x, y) output =>
-    output = (if x.val < y.val then 1 else 0)
+  ProverAssumptions := fun (x, y) _ _ => x.val < 2^n ∧ y.val ≤ 2^n
+  Spec := fun (x, y) out _ => Spec n x y out
 
   soundness := by
     circuit_proof_start [Num2Bits.circuit]
-    rcases h_assumptions with ⟨hx, hy⟩
-    have hx_eval : Expression.eval env input_var.1 = input.1 := by
-      simpa using congrArg Prod.fst h_input
-    have hy_eval : Expression.eval env input_var.2 = input.2 := by
-      simpa using congrArg Prod.snd h_input
-
+    have hx_eval : Expression.eval env input_var.1 = input.1 :=
+      congrArg Prod.fst h_input
+    have hy_eval : Expression.eval env input_var.2 = input.2 :=
+      congrArg Prod.snd h_input
     simp only [hx_eval, hy_eval] at h_holds
-
-    set out := env.get (i₀ + n + 1) with hout
-    have two_exp_n_small : 2^n < p := by
-      have : 2^n ≤ 2^(n+1) := by gcongr; repeat linarith
-      exact lt_of_le_of_lt this hn
-
-    have heq: ZMod.val ((2 : F p)^n) = 2^n := by
-      rw [ZMod.val_pow]
-      rw [ZMod.val_ofNat_of_lt]
-      · simp_all [Fact.out]
-      convert two_exp_n_small
-      rw [ZMod.val_ofNat_of_lt]
-      simp_all [Fact.out]
-
-    by_cases hlt : ZMod.val input.1 < ZMod.val input.2
-
-    -- CASE input.1 < input.2
-    simp only [hlt, ↓reduceIte]
-
-    have hdiff_lt : ZMod.val (input.1 + 2^n - input.2) < 2^n := by
-      rw [ZMod.val_sub]
-      · rw [ZMod.val_add_of_lt]
-        · simp only [heq] at *
-          calc
-            ZMod.val input.1 + 2^n - ZMod.val input.2 <  ZMod.val input.2 + 2^n - ZMod.val input.2 := by omega
-            _ = 2^n := by omega
-        · have easy_lemma: 2 * 2^n = 2^(n+1) := by
-            rw [pow_succ, two_mul]
-            omega
-          omega
-      · rw [ZMod.val_add_of_lt]
-        · simp only [heq] at *
-          omega
-        · have easy_lemma: 2 * 2^n = 2^(n+1) := by
-            rw [pow_succ, two_mul]
-            omega
-          omega
-
-    -- split h_holds to h1 h2 h3
-    have h3 := h_holds.right
-    have h2 := h_holds.left.right
-
-    rw [add_assoc] at hout
-    rw [← hout]
-    rw [← hout] at h3
-    rw [h3]
-    --simp the goal basic math
-
-    unfold fieldToBits at h2
-    unfold toBits at h2
-    --now I need to use that On Nat, shift is equivalent to a / 2 ^ b.
-
-    apply congrArg (fun v => v[n]) at h2
-    simp only [Vector.getElem_map, Vector.getElem_mapRange,
-      Nat.cast_ite, Nat.cast_one, Nat.cast_zero, circuit_norm] at h2
-
-    simp only [Nat.testBit_eq_false_of_lt hdiff_lt, Bool.false_eq_true, ↓reduceIte] at h2
-    rw [h2]
-    simp only [sub_zero]
-
-    -- CASE input.1 >= input.2
-    simp only [hlt, ↓reduceIte]
-    have hdiff_ge : ZMod.val (input.1 + 2^n - input.2) >= 2^n := by
-      rw [ZMod.val_sub]
-      · rw [ZMod.val_add_of_lt]
-        · simp only [heq] at *
-          calc
-            ZMod.val input.1 + 2^n - ZMod.val input.2 ≥ ZMod.val input.1 + 2^n - ZMod.val input.1 := by omega
-            _ = 2^n := by omega
-        · have easy_lemma: 2 * 2^n = 2^(n+1) := by
-            rw [pow_succ, two_mul]
-            omega
-          omega
-      · rw [ZMod.val_add_of_lt]
-        · simp only [heq] at *
-          omega
-        · have easy_lemma: 2 * 2^n = 2^(n+1) := by
-            rw [pow_succ, two_mul]
-            omega
-          omega
-
-    -- split h_holds to h1 h2 h3
-    have h3 := h_holds.right
-    have h2 := h_holds.left.right
-    have h1 := h_holds.left.left
-
-    rw [add_assoc] at hout
-    rw [← hout]
-    rw [← hout] at h3
-    rw [h3]
-    --simp the goal basic math
-    unfold fieldToBits at h2
-    unfold toBits at h2
-    --now I need to use that On Nat, shift is equivalent to a / 2 ^ b.
-
-    apply congrArg (fun v => v[n]) at h2
-    simp only [Vector.getElem_map, Vector.getElem_mapRange,
-      Nat.cast_ite, Nat.cast_one, Nat.cast_zero, circuit_norm] at h2
-
-    have hf: (ZMod.val (input.1 + 2^n - input.2)).testBit n = true := by
-      have hpos : 0 < 2^n := pow_pos (by decide) n
-      have hlt2 : (ZMod.val (input.1 + 2^n - input.2)) / 2^n < 2 := by
-        have : (ZMod.val (input.1 + 2^n - input.2)) < 2^n * 2 := by simpa [pow_succ, two_mul, mul_two] using h1
-        exact Nat.div_lt_of_lt_mul this
-
-      have hge1 : 1 ≤ (ZMod.val (input.1 + 2^n - input.2)) / 2^n :=
-        (Nat.le_div_iff_mul_le hpos).mpr (by simpa [one_mul] using hdiff_ge)
-
-      have hxdiv : (ZMod.val (input.1 + 2^n - input.2)) / 2^n = 1 :=
-        le_antisymm (Nat.lt_succ_iff.mp hlt2) hge1
-
-      simp [Nat.testBit, Nat.shiftRight_eq_div_pow, hxdiv]
-
-    simp only [hf, ↓reduceIte] at h2
-    simp only [h2, sub_self]
+    obtain ⟨⟨hd, hbits⟩, ho⟩ := h_holds
+    apply spec_of_fieldToBits hd
+    rw [← hbits]
+    simp only [circuit_norm]
+    exact ho
 
   completeness := by
-    circuit_proof_start
-    simp only [circuit_norm, Num2Bits.circuit] at *
-    rcases h_assumptions with ⟨hx, hy⟩
-    have hx_eval : Expression.eval env input_var.1 = input.1 := by
-      simpa using congrArg Prod.fst h_input
-    have hy_eval : Expression.eval env input_var.2 = input.2 := by
-      simpa using congrArg Prod.snd h_input
-    simp only [hx_eval, hy_eval, Prod.mk.eta] at *
-    set out := env.get (i₀ + n + 1) with hout
-    have two_exp_n_small : 2^n < p := by
-      have : 2^n ≤ 2^(n+1) := by gcongr; repeat linarith
-      exact lt_of_le_of_lt this hn
-
-    have heq: ZMod.val ((2 : F p) ^ n) = 2^n := by
-      rw [ZMod.val_pow]
-      rw [ZMod.val_ofNat_of_lt]
-      · simp_all [Fact.out]
-      convert two_exp_n_small
-      rw [ZMod.val_ofNat_of_lt]
-      simp_all [Fact.out]
-
-    have hdiff_lt_basic : ZMod.val (input.1 + 2^n - input.2) < 2^(n+1) := by
-      rw [ZMod.val_sub]
-      · rw [ZMod.val_add_of_lt]
-        · simp only [heq] at *
-          calc
-            ZMod.val input.1 + 2^n - ZMod.val input.2 <  2^n + 2^n := by omega
-            _ = 2^(n + 1) := by rw[pow_succ, mul_two]
-        · have easy_lemma: 2 * 2^n = 2^(n + 1) := by
-            rw [pow_succ, two_mul]
-            omega
-          omega
-      · rw [ZMod.val_add_of_lt]
-        · simp only [heq] at *
-          omega
-        · have easy_lemma: 2 * 2^n = 2^(n + 1) := by
-            rw [pow_succ, two_mul]
-            omega
-          omega
-
-    have h2 := h_env.right
-    refine And.intro ?_ ?_
-    · simpa [sub_eq_add_neg] using hdiff_lt_basic
-    · exact h2
+    circuit_proof_start [Num2Bits.circuit]
+    obtain ⟨hx, hy⟩ := h_assumptions
+    have hx_eval : Expression.eval env input_var.1 = input.1 :=
+      congrArg Prod.fst h_input
+    have hy_eval : Expression.eval env input_var.2 = input.2 :=
+      congrArg Prod.snd h_input
+    simp only [hx_eval, hy_eval] at h_env ⊢
+    exact ⟨val_add_sub_lt hn hx hy, h_env.right⟩
 
 end LessThan
+
+omit [Fact (p > 2)] in
+private lemma val_add_one_of_lt {n : ℕ} {x : F p} (hn : 2^(n+1) < p)
+    (hx : x.val < 2^n) : (x + 1).val = x.val + 1 := by
+  rw [pow_succ, mul_two] at hn
+  rw [ZMod.val_add_of_lt, ZMod.val_one]
+  rw [ZMod.val_one]
+  omega
 
 namespace LessEqThan
 /-
@@ -397,62 +335,31 @@ template LessEqThan(n) {
     lt.out ==> out;
 }
 -/
-def circuit (n : ℕ) (hn : 2^(n+1) < p) : FormalCircuit (F p) fieldPair field where
+omit [Fact (p > 2)] in
+theorem eq_ite {n : ℕ} {x y out : F p} (h : LessThan.Spec n x (y + 1) out)
+    (hn : 2^(n+1) < p) (hx : x.val < 2^n) (hy : y.val < 2^n) :
+    out = if x.val ≤ y.val then 1 else 0 := by
+  have hv := val_add_one_of_lt hn hy
+  have he := h.eq_ite hn hx (by omega)
+  simpa only [hv, Nat.lt_add_one_iff] using he
+
+def circuit (n : ℕ) (hn : 2^(n+1) < p) : GeneralFormalCircuit (F p) fieldPair field where
   main := fun (x, y) =>
     LessThan.circuit n hn (x, y + 1)
 
-  Assumptions := fun (x, y) => x.val < 2^n ∧ y.val < 2^n
-  Spec := fun (x, y) output =>
-    output = (if x.val <= y.val then 1 else 0)
+  ProverAssumptions := fun (x, y) _ _ => x.val < 2^n ∧ y.val < 2^n
+  Spec := fun (x, y) out _ => LessThan.Spec n x (y + 1) out
 
   soundness := by
-    intro i env input (x, y) h_input h_assumptions h_holds
-    obtain ⟨input1, input2⟩ := input
-    simp_all only [circuit_norm, LessThan.circuit, Prod.mk.injEq]
-
-    have two_exp_n_lt_p : 2^n < p := by
-      have : 2^n ≤ 2^(n+1) := by
-        simp [pow_succ]
-      exact lt_of_le_of_lt this hn
-
-    have hy_p : y.val + 1 < p :=
-      lt_of_le_of_lt (Nat.succ_le_of_lt h_assumptions.right) two_exp_n_lt_p
-
-    have hy_val : (y + 1).val = y.val + 1 := by
-      have hy_p' : y.val + (1 : F p).val < p := by
-        simpa [ZMod.val_one] using hy_p
-      simpa [ZMod.val_one] using (ZMod.val_add_of_lt hy_p')
-
-    have hy_le : (y + 1).val ≤ 2^n := by
-      rw [hy_val]
-      exact Nat.succ_le_of_lt h_assumptions.right
-
-    have h_lt := h_holds hy_le
-    simpa [hy_val, Nat.lt_add_one_iff] using h_lt
+    circuit_proof_all [LessThan.circuit]
 
   completeness := by
-    intro i env input h_env (x, y) h_input h_assumptions
-    obtain ⟨input1, input2⟩ := input
-    simp_all only [circuit_norm, LessThan.circuit, Prod.mk.injEq]
+    circuit_proof_start [LessThan.circuit]
+    subst input
+    obtain ⟨hx, hy⟩ := h_assumptions
+    have hv := val_add_one_of_lt hn hy
+    exact ⟨hx, hv.le.trans (Nat.succ_le_of_lt hy)⟩
 
-    have two_exp_n_lt_p : 2^n < p := by
-      have : 2^n ≤ 2^(n+1) := by
-        simp [pow_succ]
-      exact lt_of_le_of_lt this hn
-
-    have hy_p : y.val + 1 < p :=
-      lt_of_le_of_lt (Nat.succ_le_of_lt h_assumptions.right) two_exp_n_lt_p
-
-    have hy_val : (y + 1).val = y.val + 1 := by
-      have hy_p' : y.val + (1 : F p).val < p := by
-        simpa [ZMod.val_one] using hy_p
-      simpa [ZMod.val_one] using (ZMod.val_add_of_lt hy_p')
-
-    have hy_le : (y + 1).val ≤ 2^n := by
-      rw [hy_val]
-      exact Nat.succ_le_of_lt h_assumptions.right
-
-    exact hy_le
 end LessEqThan
 
 namespace GreaterThan
@@ -468,31 +375,28 @@ template GreaterThan(n) {
     lt.out ==> out;
 }
 -/
-def circuit (n : ℕ) (hn : 2^(n+1) < p) : FormalCircuit (F p) fieldPair field where
+omit [Fact (p > 2)] in
+theorem eq_ite {n : ℕ} {x y out : F p} (h : LessThan.Spec n y x out)
+    (hn : 2^(n+1) < p) (hx : x.val < 2^n) (hy : y.val < 2^n) :
+    out = if x.val > y.val then 1 else 0 := by
+  exact h.eq_ite hn hy hx.le
+
+def circuit (n : ℕ) (hn : 2^(n+1) < p) : GeneralFormalCircuit (F p) fieldPair field where
   main := fun (x, y) =>
     LessThan.circuit n hn (y, x)
 
-  Assumptions := fun (x, y) => x.val < 2^n ∧ y.val < 2^n
-
-  Spec := fun (x, y) output =>
-    output = (if x.val > y.val then 1 else 0)
+  ProverAssumptions := fun (x, y) _ _ => x.val < 2^n ∧ y.val < 2^n
+  Spec := fun (x, y) out _ => LessThan.Spec n y x out
 
   soundness := by
-    intro i env input (x, y) h_input h_assumptions h_holds
-    obtain ⟨input1, input2⟩ := input
-    simp_all only [circuit_norm, LessThan.circuit, Prod.mk.injEq]
-
-    have hx_le : x.val ≤ 2^n := Nat.le_of_lt h_assumptions.left
-    have h_lt := h_holds hx_le
-    simpa using h_lt
+    circuit_proof_all [LessThan.circuit]
 
   completeness := by
-    intro i env input h_env (x, y) h_input h_assumptions
-    obtain ⟨input1, input2⟩ := input
-    simp_all only [circuit_norm, LessThan.circuit, Prod.mk.injEq]
+    circuit_proof_start [LessThan.circuit]
+    subst input
+    obtain ⟨hx, hy⟩ := h_assumptions
+    exact ⟨hy, hx.le⟩
 
-    have hx_le : x.val ≤ 2^n := Nat.le_of_lt h_assumptions.left
-    exact hx_le
 end GreaterThan
 
 namespace GreaterEqThan
@@ -508,62 +412,31 @@ template GreaterEqThan(n) {
     lt.out ==> out;
 }
 -/
-def circuit (n : ℕ) (hn : 2^(n+1) < p) : FormalCircuit (F p) fieldPair field where
+omit [Fact (p > 2)] in
+theorem eq_ite {n : ℕ} {x y out : F p} (h : LessThan.Spec n y (x + 1) out)
+    (hn : 2^(n+1) < p) (hx : x.val < 2^n) (hy : y.val < 2^n) :
+    out = if x.val ≥ y.val then 1 else 0 := by
+  have hv := val_add_one_of_lt hn hx
+  have he := h.eq_ite hn hy (by omega)
+  simpa only [hv, Nat.lt_add_one_iff] using he
+
+def circuit (n : ℕ) (hn : 2^(n+1) < p) : GeneralFormalCircuit (F p) fieldPair field where
   main := fun (x, y) =>
     LessThan.circuit n hn (y, x + 1)
 
-  Assumptions := fun (x, y) => x.val < 2^n ∧ y.val < 2^n
-  Spec := fun (x, y) output =>
-    output = (if x.val >= y.val then 1 else 0)
+  ProverAssumptions := fun (x, y) _ _ => x.val < 2^n ∧ y.val < 2^n
+  Spec := fun (x, y) out _ => LessThan.Spec n y (x + 1) out
 
   soundness := by
-    intro i env input (x, y) h_input h_assumptions h_holds
-    obtain ⟨input1, input2⟩ := input
-    simp_all only [circuit_norm, LessThan.circuit, Prod.mk.injEq]
-
-    have two_exp_n_lt_p : 2^n < p := by
-      have : 2^n ≤ 2^(n+1) := by
-        simp [pow_succ]
-      exact lt_of_le_of_lt this hn
-
-    have hx_p : x.val + 1 < p :=
-      lt_of_le_of_lt (Nat.succ_le_of_lt h_assumptions.left) two_exp_n_lt_p
-
-    have hx_val : (x + 1).val = x.val + 1 := by
-      have hx_p' : x.val + (1 : F p).val < p := by
-        simpa [ZMod.val_one] using hx_p
-      simpa [ZMod.val_one] using (ZMod.val_add_of_lt hx_p')
-
-    have hx_le : (x + 1).val ≤ 2^n := by
-      rw [hx_val]
-      exact Nat.succ_le_of_lt h_assumptions.left
-
-    have h_lt := h_holds hx_le
-    simpa [hx_val, Nat.lt_add_one_iff] using h_lt
+    circuit_proof_all [LessThan.circuit]
 
   completeness := by
-    intro i env input h_env (x, y) h_input h_assumptions
-    obtain ⟨input1, input2⟩ := input
-    simp_all only [circuit_norm, LessThan.circuit, Prod.mk.injEq]
+    circuit_proof_start [LessThan.circuit]
+    subst input
+    obtain ⟨hx, hy⟩ := h_assumptions
+    have hv := val_add_one_of_lt hn hx
+    exact ⟨hy, hv.le.trans (Nat.succ_le_of_lt hx)⟩
 
-    have two_exp_n_lt_p : 2^n < p := by
-      have : 2^n ≤ 2^(n+1) := by
-        simp [pow_succ]
-      exact lt_of_le_of_lt this hn
-
-    have hx_p : x.val + 1 < p :=
-      lt_of_le_of_lt (Nat.succ_le_of_lt h_assumptions.left) two_exp_n_lt_p
-
-    have hx_val : (x + 1).val = x.val + 1 := by
-      have hx_p' : x.val + (1 : F p).val < p := by
-        simpa [ZMod.val_one] using hx_p
-      simpa [ZMod.val_one] using (ZMod.val_add_of_lt hx_p')
-
-    have hx_le : (x + 1).val ≤ 2^n := by
-      rw [hx_val]
-      exact Nat.succ_le_of_lt h_assumptions.left
-
-    exact hx_le
 end GreaterEqThan
 
 end Circomlib
