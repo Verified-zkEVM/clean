@@ -141,6 +141,32 @@ fn fibonacci_matches_lean() {
     check_tables(fibonacci::generate::<BabyBear>, &expected::FIBONACCI);
 }
 
+/// At 32 steps the Lean reference contains only real rows. Projection of the
+/// fixed-height witness must recover all of them, including the byte counts.
+#[test]
+fn fixed_fibonacci_projects_to_lean() {
+    use fibonacci::fixed;
+    let expected = &expected::FIBONACCI;
+    let witness = fixed::generate(&field(expected.public_input), &[], 1).unwrap();
+    let heights = fixed::Ensemble::FIXED_HEIGHTS;
+    fixed::Statement::<BabyBear>::new(heights, 1).unwrap();
+    for (component, rows) in witness.tables.iter().enumerate() {
+        assert_eq!(rows.len(), heights[component]);
+        let projected = rows.iter().filter_map(|row| {
+            if component == 2 {
+                return Some(canonical(row));
+            }
+            let (selector, cells) = row.split_last().unwrap();
+            match selector.as_canonical_u64() {
+                0 => None,
+                1 => Some(canonical(cells)),
+                _ => panic!("non-Boolean selector"),
+            }
+        });
+        assert!(projected.eq(expected.tables[component].iter().copied()));
+    }
+}
+
 #[test]
 fn femtocairo_matches_lean() {
     check_air::<femtocairo::Ensemble>(&expected::FEMTOCAIRO);

@@ -127,6 +127,11 @@ structure ComponentProgram (F : Type) [FiniteField F] where
   constraints : List (Expression F)
   interactions : List (AbstractInteraction F)
 
+/-- Complete a padding input or fill to a fixed height with a complete row. -/
+inductive PaddingProgram (F : Type) where
+  | input (cells : Array F)
+  | fixed (height : ℕ) (row : Array F)
+
 /-- A `DemandMode`. -/
 structure DemandProgram (F : Type) [FiniteField F] where
   channel : String
@@ -137,7 +142,7 @@ structure DemandProgram (F : Type) [FiniteField F] where
   input : InputProgram F
   /-- The input column of the multiplicity cell. -/
   multiplicity : Option ℕ
-  padding : Array F
+  padding : PaddingProgram F
 
 /-- How the rows of one component are generated. -/
 inductive ModeProgram (F : Type) [FiniteField F] where
@@ -263,7 +268,9 @@ def lowerGeneration (index : ℕ) (component : Component F) (multiplicity : Opti
       let { channel, trigger, padding, .. } := mode
       return .demand {
         channel := channel.name, trigger, guard, input, multiplicity
-        padding := (toElements padding).toArray }
+        padding := match padding with
+          | .input value => .input (toElements value).toArray
+          | .fixed cap => .fixed cap.height (Array.replicate component.width 0) }
   | .preallocated mode, some multiplicity =>
       unless u64exprWellFormed [] mode.rowIndex do
         throw (.malformedRowOf index)

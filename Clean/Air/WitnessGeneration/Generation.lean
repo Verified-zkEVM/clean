@@ -11,7 +11,15 @@ Component generation specifications (`demand` and `preallocated` modes) and inpu
 component answers channel demand and builds its row inputs.
 -/
 
-namespace Clean.Air.Flat.WitnessGeneration
+namespace Clean.Air.Flat
+
+/-- A public, positive power-of-two height. -/
+structure Capacity where
+  height : ℕ
+  power : ∃ k : ℕ, height = 2 ^ k
+  fits : height < UInt64.size
+
+namespace WitnessGeneration
 
 variable {F : Type}
 
@@ -83,6 +91,12 @@ def evalInput [FiniteField F] {Input : TypeMap} [ProvableType Input]
 def rowEnvironment [FiniteField F] (hint : ProverHint F) : ProverEnvironment F :=
   { get _ := 0, data := .empty F, hint }
 
+/-- Complete a circuit-specific input up to the next power of two, or fill a fixed number
+of slots with complete zero rows. The latter requires a circuit that accepts zero rows without active interactions. -/
+inductive DemandPadding (F : Type) (Input : TypeMap) where
+  | input (value : Input F)
+  | fixed (capacity : Capacity)
+
 /-- Rows created by channel demand. -/
 structure DemandMode (F : Type) [FiniteField F] (Input : TypeMap) [ProvableType Input] where
   {Message : TypeMap} [provableMessage : ProvableType Message]
@@ -98,10 +112,7 @@ structure DemandMode (F : Type) [FiniteField F] (Input : TypeMap) [ProvableType 
   /-- The input of a new row, built from the message it answers. A multiplicity cell starts at the
   demanded count. -/
   input : Var Message F → Witgen.M F (Input (Cell F))
-  /-- The input of the rows appended after balancing, to make the table's height a power of two.
-  Padding rows are completed by the component's witness programs like any other row; if they
-  interact, the generator balances again. -/
-  padding : Input F := 0
+  padding : DemandPadding F Input := .input 0
 
 /-- A fixed number of rows, which answer demand on the channel by counting it in their multiplicity
 cell. The fixed cells of all rows are the component's fixed columns. -/
@@ -199,4 +210,5 @@ def nextPowerOfTwoAux (target : ℕ) : ℕ → ℕ → ℕ
 def nextPowerOfTwo (value : ℕ) : ℕ :=
   nextPowerOfTwoAux (max value 1) value 1
 
-end Clean.Air.Flat.WitnessGeneration
+end WitnessGeneration
+end Clean.Air.Flat

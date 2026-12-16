@@ -196,10 +196,14 @@ def inputToRust (input : InputProgram F) (cells : List (Cell F)) (multiplicity :
 /-- `FIXED_COLUMNS`, the input cells that are fixed columns, and `fn fixed_row(row_index)`, their
 values. -/
 def fixedRowToRust : ModeProgram F → String
-  | .demand _ => "pub const FIXED_COLUMNS: &[usize] = &[];
-pub const FIXED_HEIGHT: usize = 0;
+  | .demand mode =>
+    let height := match mode.padding with
+      | .input _ => 0
+      | .fixed height _ => height
+    s!"pub const FIXED_COLUMNS: &[usize] = &[];
+pub const FIXED_HEIGHT: usize = {height};
 
-pub fn fixed_row<F: WitnessField>(_row_index: u64) -> Vec<F> {
+pub fn fixed_row<F: WitnessField>(_row_index: u64) -> Vec<F> \{
     Vec::new()
 }"
   | .preallocated _ _ rows input _ _ =>
@@ -223,8 +227,10 @@ def completeToRust (witnesses : List (WitnessBlock F)) : String :=
 {lines blocks}
 }"
 
-def paddingToRust (padding : Array F) : String :=
-  s!"vec![{commaSep (padding.toList.map (fieldIn "F"))}]"
+def paddingToRust : PaddingProgram F → String
+  | .input cells => s!"Padding::Input(vec![{commaSep (cells.toList.map (fieldIn "F"))}])"
+  | .fixed _ row => s!"Padding::Fixed \{ height: FIXED_HEIGHT, row: vec![{commaSep
+      (row.toList.map (fieldIn "F"))}] }"
 
 /-- `fn guard(row, data, hint)`, where `row` is the demanded message. -/
 def guardToRust (guard : BExpr F) : String :=

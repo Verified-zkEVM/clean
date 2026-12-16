@@ -104,6 +104,86 @@ fn extracted_fibonacci_air_proves_with_empty_tables() {
     }
 }
 
+/// The same statement and key handle empty, partially filled, and full demand tables.
+#[test]
+fn fixed_profile_keeps_the_same_shape_for_all_runs() {
+    use generated::fixed;
+    let minimum = setup::MINIMUM_TRACE_HEIGHT;
+    let heights = [32, 64, 256];
+    let statement = fixed::Statement::<BabyBear>::new(&heights, minimum).unwrap();
+    let mut key = setup::test_key(7);
+    for (steps, x, y) in [(0, 0, 1), (3, 2, 3), (32, 5, 226)] {
+        let public = [field(steps), field(x), field(y)];
+        let witness = fixed::generate(&public, &[], minimum).unwrap();
+        for table in &witness.tables[..2] {
+            for (i, row) in table.iter().enumerate() {
+                assert_eq!(row.last(), Some(&field(u64::from(i < steps as usize))));
+            }
+        }
+        // The unconditional byte lookup in add8 must also be disabled on padding rows.
+        assert_eq!(
+            witness.tables[2].iter().map(|r| r[1]).sum::<BabyBear>(),
+            field(steps)
+        );
+        let traces = witness.into_traces().unwrap();
+        assert_eq!(
+            traces.iter().map(Matrix::height).collect::<Vec<_>>(),
+            heights
+        );
+        let proof = key.prove(&statement, traces, &public).unwrap();
+        key.verify(&statement, &proof, &public).unwrap();
+    }
+}
+
+/// Removing a required step still violates the Fibonacci channel balance.
+#[cfg(not(debug_assertions))]
+#[test]
+fn disabling_a_required_step_fails_verification() {
+    use generated::fixed;
+    let minimum = setup::MINIMUM_TRACE_HEIGHT;
+    let statement = fixed::Statement::<BabyBear>::new(&[32, 64, 256], minimum).unwrap();
+    let mut key = setup::test_key(7);
+    let public = [field(3), field(2), field(3)];
+    let mut witness = fixed::generate(&public, &[], minimum).unwrap();
+    *witness.tables[0][1].last_mut().unwrap() = field(0);
+    let proof = key
+        .prove(&statement, witness.into_traces().unwrap(), &public)
+        .unwrap();
+    assert!(matches!(
+        key.verify(&statement, &proof, &public),
+        Err(EnsembleVerificationError::Proof(_))
+    ));
+}
+
+#[test]
+fn fixed_profile_rejects_overflow_and_other_shapes() {
+    use generated::fixed;
+    let minimum = setup::MINIMUM_TRACE_HEIGHT;
+    let error = fixed::generate(&[field(33), field(226), field(231)], &[], minimum).unwrap_err();
+    assert!(error.to_string().contains("exceeds its capacity"));
+    assert!(fixed::generate(&[field(0), field(0), field(1)], &[], 64).is_err());
+    for heights in [[0, 0, 256], [16, 64, 256], [32, 128, 256]] {
+        assert!(fixed::Statement::<BabyBear>::new(&heights, minimum).is_err());
+    }
+}
+
+#[test]
+fn disabled_rows_allow_arbitrary_cells_but_selectors_are_boolean() {
+    use generated::fixed::Ensemble;
+    for component in 0..2 {
+        let mut row = vec![field(7); Ensemble::WIDTHS[component]];
+        *row.last_mut().unwrap() = field(0);
+        assert!(Ensemble::constraints(component, &row)
+            .iter()
+            .all(|x| *x == field(0)));
+        assert!(Ensemble::interactions(component, &row)
+            .iter()
+            .all(|i| i.multiplicity == field(0)));
+        *row.last_mut().unwrap() = field(2);
+        assert_ne!(Ensemble::constraints(component, &row)[0], field(0));
+    }
+}
+
 #[test]
 fn extracted_fibonacci_air_proves_and_verifies() {
     let mut key = setup::test_key(7);

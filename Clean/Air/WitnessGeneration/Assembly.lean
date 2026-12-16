@@ -41,19 +41,7 @@ def assembleTables :
           than 2^64 rows")
       else if h : ∀ row ∈ rows, row.size = component.width then
         if hfixed : component.FixedRowsMatch rows then do
-          let table : Table F := {
-            component
-            table := rows
-            -- the table's own rows, replaced by the ensemble's derived data in `generateValid`
-            data := {
-              tables name n :=
-                if name = component.circuit.name then (rows.map (rowPrefix n)).toArray else #[]
-              publicInput := #[] }
-            uniform_width := h
-            length_le := Nat.le_of_not_lt hlength
-            fixed_rows_match := hfixed
-            data_consistent := by simp
-          }
+          let table := Table.ofRows component rows h (Nat.le_of_not_lt hlength) hfixed
           let rest ← assembleTables components states
           return {
             tables := table :: rest.tables

@@ -154,6 +154,14 @@ pub type DemandInput<F> = fn(&[F], &WitnessData<F>, &WitnessData<F>, F) -> Vec<F
 pub type RowOf<F> = fn(&[F], &WitnessData<F>) -> u64;
 
 #[derive(Clone, Debug)]
+pub enum Padding<F> {
+    /// Complete this input like a real row, then balance its interactions.
+    Input(Vec<F>),
+    /// Fill to this exact height with a complete row that has no active interactions.
+    Fixed { height: usize, row: Vec<F> },
+}
+
+#[derive(Clone, Debug)]
 pub struct DemandMode<F> {
     pub channel: &'static str,
     /// Which unanswered messages create rows: pushed more often than pulled, or the opposite.
@@ -164,8 +172,7 @@ pub struct DemandMode<F> {
     /// The input column of the multiplicity cell, which counts repeated demand for a message in
     /// one row. Without one, every occurrence gets its own row.
     pub multiplicity: Option<usize>,
-    /// The input of the rows that pad the component's table to a power-of-two height.
-    pub padding: Vec<F>,
+    pub padding: Padding<F>,
 }
 
 #[derive(Clone, Debug)]
@@ -687,10 +694,13 @@ fn balance<F: WitnessField, P: Program<F>>(
     Err("ensemble witness generation exhausted its fuel".to_string())
 }
 
-/// The padded height of a table: a power of two of at least `minimum_height` rows, or zero for a
-/// demand-generated table without rows. Preallocated tables are never padded.
+/// Only dynamically sized tables can be omitted when empty.
 fn target_height<F>(row_count: usize, mode: &Mode<F>, minimum_height: usize) -> usize {
     match mode {
+        Mode::Demand(DemandMode {
+            padding: Padding::Fixed { height, .. },
+            ..
+        }) => *height,
         Mode::Demand(_) if row_count == 0 => 0,
         Mode::Demand(_) => row_count.max(minimum_height).next_power_of_two(),
         Mode::Preallocated { .. } => row_count,
@@ -711,13 +721,35 @@ fn pad_and_balance<F: WitnessField, P: Program<F>>(
                 continue;
             };
             let height = target_height(table.rows.len(), mode, minimum_height);
-            for _ in table.rows.len()..height {
-                let values = P::complete_row(component, padding, data, hint)?;
-                let row = Row {
-                    input: padding.clone(),
-                    values,
-                };
-                demands.add_interactions(table.push::<P>(component, row));
+            match padding {
+                Padding::Input(input) => {
+                    for _ in table.rows.len()..height {
+                        let values = P::complete_row(component, input, data, hint)?;
+                        let row = Row {
+                            input: input.clone(),
+                            values,
+                        };
+                        demands.add_interactions(table.push::<P>(component, row));
+                    }
+                }
+                Padding::Fixed { row, .. } => {
+                    if height < minimum_height || !height.is_power_of_two() {
+                        return Err(format!(
+                            "invalid fixed height {height} for component '{}' (minimum {minimum_height})",
+                            P::COMPONENT_NAMES[component]
+                        ));
+                    }
+                    if table.rows.len() > height {
+                        return Err(format!(
+                            "component '{}' exceeds its capacity of {height} rows",
+                            P::COMPONENT_NAMES[component]
+                        ));
+                    }
+                    table.rows.resize_with(height, || Row {
+                        input: Vec::new(),
+                        values: row.clone(),
+                    });
+                }
             }
         }
 
