@@ -31,7 +31,7 @@ fn extracted_rust_routes_states_by_opcode() {
     // six `add` steps, padded to eight rows, and four `mul` steps, padded to the minimum height
     assert_eq!(
         witness.tables.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![8, setup::MINIMUM_TRACE_HEIGHT, 16]
+        vec![8, setup::MINIMUM_TRACE_HEIGHT, 32]
     );
 }
 
@@ -123,4 +123,19 @@ fn witness_generation_rejects_states_that_several_tables_accept() {
         error.to_string(),
         "components add, mul all accept a message on channel 'state'"
     );
+}
+
+#[test]
+fn zk_opcode_vm_proves_and_verifies() {
+    use common::zk;
+
+    let public = public_values();
+    let traces = generated::generate(&public, &[], zk::MINIMUM_TRACE_HEIGHT)
+        .unwrap()
+        .into_traces()
+        .unwrap();
+    let heights = traces.iter().map(Matrix::height).collect::<Vec<_>>();
+    let statement = generated::Statement::new(&heights, zk::MINIMUM_TRACE_HEIGHT).unwrap();
+    let proof = zk::key().prove(&statement, traces, &public).unwrap();
+    zk::key().verify(&statement, &proof, &public).unwrap();
 }

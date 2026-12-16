@@ -9,7 +9,7 @@ This crate proves channel-based Clean AIR ensembles with Plonky3.
 5. `src/generated_air.rs` supplies the shared Plonky3 `Air` implementation, builds fixed traces from the generated fixed-row functions, places them at their input columns of each row, and pushes the generated channel interactions to Plonky3's LogUp buses, one bus per channel name. Lean ensembles have unique channel names and declare every channel they use, so balancing each name balances each channel.
 6. `src/ensemble_prover.rs` proves or verifies an opaque generated statement containing every component AIR exactly once in canonical order, followed by a verifier AIR. The verifier AIR makes the verifier's interactions on its first row, selected by a fixed column, from the public input, which are its public values. Its trace has no other content, and the minimum trace height that the statement is constructed with, the smallest that the proof configuration accepts, so verification cost doesn't depend on the prover's trace heights. Proving and verification go through an `EnsembleKey`, set up once for a proof configuration and its minimum trace height: it commits to the fixed columns, and computes the lookups of the AIRs whose height the program fixes, so that each statement only adds the lookups of its demand-generated components.
 
-Statement construction binds component trace heights, exact fixed heights, and the complete component inventory. It also checks the interaction-count bound of Clean's LogUp balance check for every channel, `verifier interactions + Σ(trace height × interactions per row) < field order`, before proving or verification, like Clean's `Ensemble.interactionsFit`. The ensemble must be proven sound under that check, `Balance.logUp`. It balances sums of field multiplicities, a push counting its multiplicity and a pull its negation, so every interaction is a provided LogUp count, and the bound replaces Plonky3's multiplicity height check. Every channel must have one message width. Individual component AIRs cannot be assembled through the public API. Zero-knowledge configurations are rejected: a hiding PCS salts the fixed-column commitments, which the verifier recomputes.
+Statement construction binds component trace heights, exact fixed heights, and the complete component inventory. It also checks the interaction-count bound of Clean's LogUp balance check for every channel, `verifier interactions + Σ(trace height × interactions per row) < field order`, before proving or verification, like Clean's `Ensemble.interactionsFit`. The ensemble must be proven sound under that check, `Balance.logUp`. It balances sums of field multiplicities, a push counting its multiplicity and a pull its negation, so every interaction is a provided LogUp count, and the bound replaces Plonky3's multiplicity height check. Every channel must have one message width. Individual component AIRs cannot be assembled through the public API.
 
 The Fibonacci example is documented in [`Clean/Examples/FibonacciVm/README.md`](../../Clean/Examples/FibonacciVm/README.md). The generated artifacts live in `tests/generated/` and are included by their corresponding Rust tests.
 
@@ -53,3 +53,24 @@ cargo test --locked --release --manifest-path backends/plonky3/Cargo.toml \
 The largest test generates, proves, and verifies a 4,096-step Fibonacci execution and reports witness generation, proving, verification, trace dimensions, and serialized proof size.
 
 The generated ensemble path takes the public input and the flattened private input of the ensemble. The ensemble declares named hint tables as views of the private input, and the generated program builds them for the row programs and `row_of` of preallocated components, the guards of demand components, and the witness programs of all rows to read, exactly as Lean's `prepareHint` does. Clean's `ProverData` is derived from the final component rows. Witness programs may only read cells of preallocated components that channel balancing and padding don't change; extraction rejects other reads.
+
+## Zero-knowledge proofs
+
+Use `EnsembleKey::new_zk` with a hiding PCS on both sides. The statement exposes the public inputs, the fixed columns, the padded height of every component and which components are empty. These heights can reveal information about execution, such as which opcodes ran. The prover and verifier agree on the statement and configuration independently.
+
+```rust
+let make_key = || {
+    EnsembleKey::<_, generated::Ensemble>::new_zk(config, rand::make_rng(), minimum_height)
+        .expect("invalid hiding configuration")
+};
+let mut prover = make_key();
+let verifier = make_key();
+let proof = prover.prove(&statement, traces, &public_values).expect("proving failed");
+verifier.verify(&statement, &proof, &public_values).expect("invalid proof");
+```
+
+The configuration function must keep the public parameters constant and derive all hiding randomness from its RNG argument. Clean calls it once with a public, reproducible seed to commit the fixed columns and once with the caller's private RNG for proving. Use the same RNG algorithm on both sides and supply fresh, unpredictable randomness for each key. The key can prove multiple statements. Each proof draws fresh masks and salts.
+
+See [the test configuration](tests/common/zk.rs) for `HidingFriPcs` with hiding Merkle trees for both base and extension fields. The batch protocol must mask per-AIR LogUp terminals as well as the trace and quotient openings, because each terminal depends on the component's private channel messages and multiplicities. The example uses test-only security parameters.
+
+Pass the same minimum height to witness generation, statement construction and key setup. For hiding FRI, allow at least `2 * (num_queries + 2 * extension_degree)` rows for openings at two points, rounded up to a power of two, and satisfy the FRI folding bound. With two queries and extension degree four, the examples need 32 rows. Preallocated tables must already meet this minimum. Use the actual padded row counts in the statement. Plonky3 doubles the domain for blinding internally.

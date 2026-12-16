@@ -20,13 +20,13 @@ open FlatAirTestData
 open Clean.Air.Flat.WitnessGeneration
 
 def result : Except String (List ℕ × Bool × Bool) :=
-  match femtoCairoGenerate (p := pBabybear) (memorySize := 8) testProgram testProgram_valid
-      memorySize_lt #v[0, 5, 3, 7, 2, 10, 0, 0] publicInput 1000 with
+  match femtoCairoGenerate (p := pBabybear) testProgram testProgram_valid
+      memorySize_lt testMemory publicInput 1000 with
   | .error error => .error (toString error)
   | .ok witness =>
     .ok (witness.tables.map (·.table.length), constraintsHold witness, channelsBalanced witness)
 
-/-- The witness has eight execution rows, the eight-row memory, and the 32-row program. -/
-example : result = .ok ([8, 8, 32], true, true) := by native_decide
+/-- The witness has eight execution rows, a 32-row memory, and a 32-row program. -/
+example : result = .ok ([8, 32, 32], true, true) := by native_decide
 
 end Examples.FemtoCairo.FlatAirTest

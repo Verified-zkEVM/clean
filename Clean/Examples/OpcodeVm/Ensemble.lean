@@ -84,9 +84,9 @@ lemma run_take_succ (program : Program) (acc : F p) {n : ℕ} (h : n < program.l
   simp only [run, List.take_add_one, List.getElem?_eq_getElem h, Option.toList_some,
     List.foldl_append, List.foldl_cons, List.foldl_nil]
 
-/-- The program table has a power-of-two height. -/
+/-- The program table has a power-of-two height of at least 32 for the hiding FRI example. -/
 def programHeight (program : Program) : UInt64 :=
-  (WitnessGeneration.nextPowerOfTwo program.length).toUInt64
+  (WitnessGeneration.nextPowerOfTwo (max 32 program.length)).toUInt64
 
 /-- The instruction at row `i` of the program table. -/
 def programRow (program : Program) (i : U64Expr (F p)) : Instruction (FExpr (F p)) :=

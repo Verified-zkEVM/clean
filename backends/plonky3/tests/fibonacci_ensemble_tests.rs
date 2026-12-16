@@ -7,24 +7,17 @@ mod generated {
 }
 
 use clean_backend::witness_generation::{Interaction, WitnessField, WitnessGenerationError};
-use clean_backend::StarkConfig;
 use clean_backend::{
     EnsembleKey, EnsembleProvingError, EnsembleShapeError, EnsembleVerificationError,
     GeneratedAirSpec, GeneratedEnsemble,
 };
-use common::setup;
+use common::{setup, zk};
 use p3_baby_bear::BabyBear;
-use p3_commit::ExtensionMmcs;
-use p3_field::Field;
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
-use p3_fri::{FriParameters, HidingFriPcs};
 use p3_koala_bear::KoalaBear;
 #[cfg(not(debug_assertions))]
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
-use p3_merkle_tree::MerkleTreeHidingMmcs;
-use rand::rngs::{SmallRng, StdRng};
-use rand::SeedableRng;
 use std::time::Instant;
 
 fn field(value: u64) -> BabyBear {
@@ -239,9 +232,9 @@ fn ensemble_api_reports_shape_errors() {
         })
     ));
     assert!(matches!(
-        EnsembleKey::<_, Spec>::new(zk_test_config(7), setup::MINIMUM_TRACE_HEIGHT),
+        EnsembleKey::<_, Spec>::new(zk::config(rand::make_rng()), zk::MINIMUM_TRACE_HEIGHT),
         Err(EnsembleProvingError::Shape(
-            EnsembleShapeError::ZeroKnowledge
+            EnsembleShapeError::WrongZkMode { expected: false }
         ))
     ));
 
@@ -471,35 +464,72 @@ fn verifier_rejects_traces_of_other_public_values() {
     ));
 }
 
-type HidingValMmcs = MerkleTreeHidingMmcs<
-    <setup::Val as Field>::Packing,
-    <setup::Val as Field>::Packing,
-    setup::MyHash,
-    setup::MyCompress,
-    StdRng,
-    2,
-    8,
-    4,
->;
-type HidingChallengeMmcs = ExtensionMmcs<setup::Val, setup::Challenge, HidingValMmcs>;
-type HidingPcs = HidingFriPcs<setup::Val, setup::Dft, HidingValMmcs, HidingChallengeMmcs, StdRng>;
-type ZkConfig = StarkConfig<HidingPcs, setup::Challenge, setup::Challenger>;
+#[test]
+fn zk_requires_a_hiding_pcs_and_sufficient_rows() {
+    use p3_batch_stark::ProvingError;
+    use p3_fri::HidingFriProverError;
+    use rand::rngs::StdRng;
 
-/// A zero-knowledge configuration, which the backend rejects.
-fn zk_test_config(seed: u64) -> ZkConfig {
-    let mut rng = SmallRng::seed_from_u64(seed);
-    let perm = setup::Perm::new_from_rng_128(&mut rng);
-    let hash = setup::MyHash::new(perm.clone());
-    let compress = setup::MyCompress::new(perm.clone());
-    let val_mmcs = HidingValMmcs::new(hash, compress, 0, StdRng::seed_from_u64(seed));
-    let challenge_mmcs = HidingChallengeMmcs::new(val_mmcs.clone());
-    let fri = FriParameters::new_testing_zk(challenge_mmcs);
-    let pcs = HidingPcs::new(
-        setup::Dft::default(),
-        val_mmcs,
-        fri,
-        4,
-        StdRng::seed_from_u64(seed),
-    );
-    ZkConfig::new(pcs, setup::Challenger::new(perm))
+    assert!(matches!(
+        EnsembleKey::<_, Spec>::new_zk(
+            |_: StdRng| setup::test_config(7),
+            rand::make_rng(),
+            zk::MINIMUM_TRACE_HEIGHT,
+        ),
+        Err(EnsembleProvingError::Shape(
+            EnsembleShapeError::WrongZkMode { expected: true }
+        ))
+    ));
+    assert!(matches!(
+        EnsembleKey::<_, Spec>::new_zk(zk::config, rand::make_rng(), 8),
+        Err(EnsembleProvingError::Proof(ProvingError::Pcs {
+            source: HidingFriProverError::HidingBudgetExceeded { mask_height: 8, .. },
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn zk_keys_support_empty_tables_and_bind_the_public_statement() {
+    let mut prover = zk::key();
+    let verifier = zk::key();
+    for public in [
+        [field(0), field(0), field(1)],
+        [field(32), field(5), field(226)],
+    ] {
+        let traces = generated::generate(&public, &[], zk::MINIMUM_TRACE_HEIGHT)
+            .unwrap()
+            .into_traces()
+            .unwrap();
+        let heights = traces.iter().map(Matrix::height).collect::<Vec<_>>();
+        let statement = generated::Statement::new(&heights, zk::MINIMUM_TRACE_HEIGHT).unwrap();
+        let mut proof = prover.prove(&statement, traces, &public).unwrap();
+        verifier.verify(&statement, &proof, &public).unwrap();
+
+        if public[0] == BabyBear::ZERO {
+            // Only the byte and verifier AIRs remain. Both raw LogUp sums are zero,
+            // so a nonzero terminal here comes entirely from Plonky3's masking.
+            let [Some(bytes), Some(verifier)] = proof.lookup_terminals.as_slice() else {
+                panic!("expected byte and verifier terminals");
+            };
+            assert_ne!(bytes.0, setup::Challenge::ZERO);
+            assert_eq!(bytes.0, -verifier.0);
+        }
+
+        let mut altered = public;
+        altered[1] += BabyBear::ONE;
+        assert!(matches!(
+            verifier.verify(&statement, &proof, &altered),
+            Err(EnsembleVerificationError::Proof(_))
+        ));
+        // The verifier AIR's 32 rows have extended degree 64.
+        assert_eq!(proof.degree_bits.last(), Some(&6));
+        *proof.degree_bits.last_mut().unwrap() = 5;
+        assert!(matches!(
+            verifier.verify(&statement, &proof, &public),
+            Err(EnsembleVerificationError::Shape(
+                EnsembleShapeError::ProofDegreeBits { .. }
+            ))
+        ));
+    }
 }

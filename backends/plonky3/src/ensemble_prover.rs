@@ -25,6 +25,7 @@ use p3_lookup::{InteractionSymbolicBuilder, Lookups};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
 use p3_util::log2_strict_usize;
+use rand_core::{CryptoRng, SeedableRng};
 
 use crate::generated_air::fixed_height_airs;
 use crate::witness_generation::WitnessField;
@@ -90,7 +91,7 @@ where
 {
 }
 
-/// The base-2 logarithms of `heights`, which the configuration must support.
+/// Plonky3's degrees include the extra bit for blinding. Clean statements use base heights.
 fn degree_bits<SC: StarkGenericConfig>(
     config: &SC,
     heights: &[usize],
@@ -99,7 +100,7 @@ fn degree_bits<SC: StarkGenericConfig>(
     heights
         .iter()
         .map(|&height| {
-            let log_height = log2_strict_usize(height);
+            let log_height = log2_strict_usize(height) + config.is_zk();
             if log_height > log_maximum {
                 return Err(EnsembleShapeError::MaximumTraceHeight {
                     log_height,
@@ -143,18 +144,48 @@ where
     P: GeneratedAirSpec,
     GeneratedAir<P>: Air<InteractionSymbolicBuilder<Val<SC>, SC::Challenge>>,
 {
-    /// The key for statements whose verifier AIR has `minimum_height` rows, the smallest trace
-    /// height the configuration accepts. The configuration must not be zero-knowledge.
+    /// A non-hiding key with `minimum_height` rows in the verifier AIR.
+    /// For hiding configurations use [`Self::new_zk`].
     pub fn new(
         config: SC,
         minimum_height: usize,
     ) -> Result<Self, EnsembleProvingError<PcsProverError<SC>>> {
-        // a hiding PCS salts the preprocessed commitments, which the verifier then can't recompute
-        if config.is_zk() != 0 {
+        if SC::Pcs::ZK {
             return Err(EnsembleProvingError::Shape(
-                EnsembleShapeError::ZeroKnowledge,
+                EnsembleShapeError::WrongZkMode { expected: false },
             ));
         }
+        Self::setup(config, minimum_height)
+    }
+
+    /// A hiding key. Public inputs, padded trace heights and empty components remain public.
+    ///
+    /// `make_config` must build the same public parameters every time and draw all PCS and
+    /// commitment randomness from its argument. Both parties reproduce the fixed-column salts
+    /// from a public seed. Only the configuration built from `rng` is used for proofs.
+    ///
+    /// Supply a freshly, unpredictably seeded `rng` for each key. Never reuse its seed.
+    /// Choose `minimum_height` to cover the PCS hiding budget including two-point openings.
+    pub fn new_zk<R: CryptoRng + SeedableRng>(
+        make_config: impl Fn(R) -> SC,
+        rng: R,
+        minimum_height: usize,
+    ) -> Result<Self, EnsembleProvingError<PcsProverError<SC>>> {
+        if !SC::Pcs::ZK {
+            return Err(EnsembleProvingError::Shape(
+                EnsembleShapeError::WrongZkMode { expected: true },
+            ));
+        }
+        let public_rng = R::from_seed(R::Seed::default());
+        let mut key = Self::setup(make_config(public_rng), minimum_height)?;
+        key.config = make_config(rng);
+        Ok(key)
+    }
+
+    fn setup(
+        config: SC,
+        minimum_height: usize,
+    ) -> Result<Self, EnsembleProvingError<PcsProverError<SC>>> {
         let (airs, heights) =
             fixed_height_airs::<P>(minimum_height).map_err(EnsembleProvingError::Shape)?;
         let degree_bits = degree_bits(&config, &heights).map_err(EnsembleProvingError::Shape)?;

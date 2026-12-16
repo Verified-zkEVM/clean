@@ -51,6 +51,7 @@ dependencies = [
  "p3-uni-stark",
  "p3-util",
  "rand",
+ "rand_core",
  "serde_json",
 ]
 
@@ -183,7 +184,7 @@ dependencies = [
 [[package]]
 name = "p3-air"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "hashbrown",
  "p3-field",
@@ -196,7 +197,7 @@ dependencies = [
 [[package]]
 name = "p3-baby-bear"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-field",
  "p3-mds",
@@ -210,7 +211,7 @@ dependencies = [
 [[package]]
 name = "p3-batch-stark"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "hashbrown",
  "p3-air",
@@ -230,7 +231,7 @@ dependencies = [
 [[package]]
 name = "p3-challenger"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-field",
  "p3-keccak",
@@ -244,7 +245,7 @@ dependencies = [
 [[package]]
 name = "p3-commit"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-dft",
@@ -259,7 +260,7 @@ dependencies = [
 [[package]]
 name = "p3-dft"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-field",
@@ -273,7 +274,7 @@ dependencies = [
 [[package]]
 name = "p3-field"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "num-bigint",
@@ -288,7 +289,7 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-challenger",
@@ -309,7 +310,7 @@ dependencies = [
 [[package]]
 name = "p3-keccak"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "cpufeatures",
  "p3-symmetric",
@@ -320,7 +321,7 @@ dependencies = [
 [[package]]
 name = "p3-koala-bear"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-field",
  "p3-mds",
@@ -334,7 +335,7 @@ dependencies = [
 [[package]]
 name = "p3-lookup"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "hashbrown",
  "itertools",
@@ -351,7 +352,7 @@ dependencies = [
 [[package]]
 name = "p3-matrix"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-field",
@@ -365,12 +366,12 @@ dependencies = [
 [[package]]
 name = "p3-maybe-rayon"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 
 [[package]]
 name = "p3-mds"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-dft",
  "p3-field",
@@ -382,7 +383,7 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-commit",
@@ -401,7 +402,7 @@ dependencies = [
 [[package]]
 name = "p3-monty-31"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "num-bigint",
@@ -423,7 +424,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon1"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-field",
  "p3-mds",
@@ -434,7 +435,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon2"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-field",
  "p3-mds",
@@ -447,7 +448,7 @@ dependencies = [
 [[package]]
 name = "p3-security"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "libm",
  "p3-air",
@@ -460,7 +461,7 @@ dependencies = [
 [[package]]
 name = "p3-symmetric"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-field",
@@ -472,7 +473,7 @@ dependencies = [
 [[package]]
 name = "p3-uni-stark"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "itertools",
  "p3-air",
@@ -491,7 +492,7 @@ dependencies = [
 [[package]]
 name = "p3-util"
 version = "0.8.0"
-source = "git+https://github.com/Plonky3/Plonky3?rev=0571a85#0571a851d96b164162fb617a3b1ba5c9b0388d78"
+source = "git+https://github.com/Plonky3/Plonky3?rev=62b2503#62b250308b405e4a03181f0884d55b504d1657f3"
 dependencies = [
  "p3-maybe-rayon",
  "serde",

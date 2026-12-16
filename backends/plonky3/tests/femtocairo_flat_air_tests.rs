@@ -9,7 +9,7 @@ mod generated {
 
 use clean_backend::witness_generation::{Interaction, WitnessField};
 use clean_backend::{EnsembleVerificationError, GeneratedAirSpec, GeneratedEnsemble};
-use common::setup;
+use common::{setup, zk};
 use p3_baby_bear::BabyBear;
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use p3_matrix::Matrix;
@@ -25,7 +25,9 @@ fn public_values() -> Vec<BabyBear> {
 
 /// The prover's memory values, the private input of FemtoCairo witness generation.
 fn memory(values: [u64; 8]) -> Vec<BabyBear> {
-    values.into_iter().map(field).collect()
+    let mut memory = values.into_iter().map(field).collect::<Vec<_>>();
+    memory.resize(Spec::FIXED_HEIGHTS[MEMORY], field(0));
+    memory
 }
 
 #[test]
@@ -40,7 +42,7 @@ fn extracted_femtocairo_witness_uses_committed_memory_data() {
 
     assert_eq!(
         witness.tables.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![8, 8, 32]
+        vec![8, 32, 32]
     );
     assert_eq!(witness.tables[1][5][0], field(5));
     assert_eq!(witness.tables[1][5][1], field(10));
@@ -86,7 +88,7 @@ fn extracted_femtocairo_air_proves_and_verifies() {
 
     assert_eq!(
         traces.iter().map(Matrix::height).collect::<Vec<_>>(),
-        vec![8, 8, 32]
+        vec![8, 32, 32]
     );
     assert_eq!(
         traces.iter().map(Matrix::width).collect::<Vec<_>>(),
@@ -184,6 +186,39 @@ fn verifier_rejects_permuted_memory() {
             .expect("invalid generated AIR shape");
     assert!(matches!(
         key.verify(&statement, &proof, &public_values),
+        Err(EnsembleVerificationError::Proof(_))
+    ));
+}
+
+#[test]
+fn zk_proofs_randomize_private_memory_and_bind_fixed_addresses() {
+    let mut prover = zk::key();
+    let mut verifier = zk::key();
+    let public = public_values();
+    let statement = generated::Statement::new(&[32, 32, 32], zk::MINIMUM_TRACE_HEIGHT).unwrap();
+    let private = memory([0, 5, 3, 7, 2, 10, 0, 99]);
+    let traces = generated::generate(&public, &private, zk::MINIMUM_TRACE_HEIGHT)
+        .unwrap()
+        .into_traces()
+        .unwrap();
+    let first = prover.prove(&statement, traces.clone(), &public).unwrap();
+    let second = prover.prove(&statement, traces.clone(), &public).unwrap();
+    let independent = verifier.prove(&statement, traces, &public).unwrap();
+    for proof in [&first, &second] {
+        verifier.verify(&statement, proof, &public).unwrap();
+    }
+    prover.verify(&statement, &independent, &public).unwrap();
+    assert!(first.commitments.random.is_some());
+    assert_ne!(first.commitments.main, second.commitments.main);
+    assert_ne!(first.commitments.main, independent.commitments.main);
+
+    let permuted = GeneratedEnsemble::<BabyBear, PermutedMemoryAddresses>::new(
+        &[32, 32, 32],
+        zk::MINIMUM_TRACE_HEIGHT,
+    )
+    .unwrap();
+    assert!(matches!(
+        zk::key().verify(&permuted, &first, &public),
         Err(EnsembleVerificationError::Proof(_))
     ));
 }

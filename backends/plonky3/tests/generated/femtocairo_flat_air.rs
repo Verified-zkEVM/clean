@@ -806,7 +806,7 @@ pub mod component_1 {
     pub const WIDTH: usize = 3;
 
     pub const FIXED_COLUMNS: &[usize] = &[0];
-    pub const FIXED_HEIGHT: usize = 8;
+    pub const FIXED_HEIGHT: usize = 32;
 
     pub fn fixed_row<F: WitnessField>(row_index: u64) -> Vec<F> {
         let row: &[F] = &[];
@@ -845,7 +845,7 @@ pub mod component_1 {
         Mode::Preallocated {
             channel: "memory",
             trigger: Direction::Pull,
-            rows: 8,
+            rows: 32,
             row_of: row_of::<F>,
             multiplicity: 2,
         }
@@ -1037,7 +1037,7 @@ clean_backend::ensemble! {
     field_order: 2013265921,
     fuel: 1000,
     public_inputs: 5,
-    prover_inputs: 8,
-    hint_tables: [clean_backend::witness_generation::HintTable { key: "memoryValues", width: 1, offset: 0, rows: 8 }],
+    prover_inputs: 32,
+    hint_tables: [clean_backend::witness_generation::HintTable { key: "memoryValues", width: 1, offset: 0, rows: 32 }],
     components: [component_0, component_1, component_2],
 }

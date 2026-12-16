@@ -53,3 +53,5 @@ pub mod setup {
         EnsembleKey::new(test_config(seed), MINIMUM_TRACE_HEIGHT).expect("invalid key setup")
     }
 }
+
+pub mod zk;

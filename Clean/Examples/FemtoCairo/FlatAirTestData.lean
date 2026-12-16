@@ -33,7 +33,11 @@ theorem testProgram_valid : Spec.ValidProgram testProgram where
     simp [testProgram, ZMod.val_ofNat, ZMod.val_one]
     decide
 
-theorem memorySize_lt : (8 : UInt64).toNat < pBabybear := by decide
+/-- The memory and program tables both have enough rows for the hiding FRI test configuration. -/
+def testMemory : fields 32 (F pBabybear) :=
+  Vector.append #v[0, 5, 3, 7, 2, 10] (Vector.replicate 26 0)
+
+theorem memorySize_lt : (32 : UInt64).toNat < pBabybear := by decide
 
 /-- The program starts at `pc = ap = fp = 0`, and halts after eight steps at `pc = 32` with
 `ap = fp = 0`. -/
