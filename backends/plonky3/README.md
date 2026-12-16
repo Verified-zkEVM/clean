@@ -69,8 +69,12 @@ let proof = prover.prove(&statement, traces, &public_values).expect("proving fai
 verifier.verify(&statement, &proof, &public_values).expect("invalid proof");
 ```
 
-The configuration function must keep the public parameters constant and derive all hiding randomness from its RNG argument. Clean calls it once with a public, reproducible seed to commit the fixed columns and once with the caller's private RNG for proving. Use the same RNG algorithm on both sides and supply fresh, unpredictable randomness for each key. The key can prove multiple statements. Each proof draws fresh masks and salts.
+The configuration function must keep the public parameters constant and derive all hiding randomness from its RNG argument. Clean calls it once with a public, reproducible seed to commit the fixed columns and once with the caller's private RNG for proving. Supply fresh, unpredictable randomness for each key. The key can prove multiple statements. Each proof draws fresh masks and salts.
 
-See [the test configuration](tests/common/zk.rs) for `HidingFriPcs` with hiding Merkle trees for both base and extension fields. The batch protocol must mask per-AIR LogUp terminals as well as the trace and quotient openings, because each terminal depends on the component's private channel messages and multiplicities. The example uses test-only security parameters.
+Both parties must reproduce the same fixed-column salts. The example uses `StdRng`, whose output can vary across platforms and library versions. For interoperable keys, agree on a reproducible RNG algorithm and the exact procedure for deriving the salts.
+
+See [the test configuration](tests/common/zk.rs) for `HidingFriPcs` with hiding Merkle trees for both base and extension fields. The example uses test-only security parameters. Choose the field, FRI parameters and Merkle salt entropy for the application's security target.
+
+Each AIR's LogUp terminal depends on its private channel messages and multiplicities. Plonky3 masks these sums with random offsets that cancel across the batch. The masking is statistical. The mask challenge is uniform in the extension field `EF`. With probability `1 / |EF|` it is zero, so the offsets have no effect. This bound covers only the terminal mask.
 
 Pass the same minimum height to witness generation, statement construction and key setup. For hiding FRI, allow at least `2 * (num_queries + 2 * extension_degree)` rows for openings at two points, rounded up to a power of two, and satisfy the FRI folding bound. With two queries and extension degree four, the examples need 32 rows. Preallocated tables must already meet this minimum. Use the actual padded row counts in the statement. Plonky3 doubles the domain for blinding internally.

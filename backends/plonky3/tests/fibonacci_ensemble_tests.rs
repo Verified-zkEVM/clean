@@ -487,6 +487,27 @@ fn zk_requires_a_hiding_pcs_and_sufficient_rows() {
             ..
         }))
     ));
+
+    // Sixteen rows cover the fixed columns' one opening point. The verifier AIR's
+    // lookup accumulator needs two points, which hiding FRI checks when opening.
+    let mut key = EnsembleKey::<_, Spec>::new_zk(zk::config, rand::make_rng(), 16).unwrap();
+    let public = [field(0), field(0), field(1)];
+    let traces = generated::generate(&public, &[], 16)
+        .unwrap()
+        .into_traces()
+        .unwrap();
+    let statement = generated::Statement::new(&[0, 0, 256], 16).unwrap();
+    assert!(matches!(
+        key.prove(&statement, traces, &public),
+        Err(EnsembleProvingError::Proof(ProvingError::Pcs {
+            source: HidingFriProverError::HidingBudgetExceeded {
+                mask_height: 16,
+                num_opening_points: 2,
+                ..
+            },
+            ..
+        }))
+    ));
 }
 
 #[test]

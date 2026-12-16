@@ -165,7 +165,8 @@ where
     /// from a public seed. Only the configuration built from `rng` is used for proofs.
     ///
     /// Supply a freshly, unpredictably seeded `rng` for each key. Never reuse its seed.
-    /// Choose `minimum_height` to cover the PCS hiding budget including two-point openings.
+    /// Hiding FRI checks one opening point at setup. Choose `minimum_height` to cover the
+    /// two-point lookup openings checked during proving and verification.
     pub fn new_zk<R: CryptoRng + SeedableRng>(
         make_config: impl Fn(R) -> SC,
         rng: R,
