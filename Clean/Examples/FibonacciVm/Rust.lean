@@ -9,11 +9,15 @@ public import Clean.Utils.Primes
 open Clean.Air.Flat
 
 def main : IO Unit := do
-  let exportProgram (policy : Padding) := do
-    match Backends.Plonky3.Print.ensembleToRust (fibonacciEnsemble (p := pBabybear)) policy 100000 with
+  let ens := fibonacciEnsemble (p := pBabybear)
+  let exportProgram (e : FormalEnsemble (ZMod pBabybear) fieldTriple .logUp) := do
+    match Backends.Plonky3.Print.ensembleToRust e 100000 with
     | .ok rust => IO.print rust
     | .error error => throw (IO.userError error)
-  exportProgram .circuit
-  IO.println "pub mod fixed {"
-  exportProgram (.enabled fibonacciProfile)
-  IO.println "}"
+  exportProgram ens
+  if hs : ∀ c ∈ ens.ensemble.tables, Enabled.Supported c then
+    IO.println "pub mod fixed {"
+    exportProgram (ens.enable fibonacciProfile hs)
+    IO.println "}"
+  else
+    throw (IO.userError "Fibonacci rows require in-bounds expressions and channel lookups")

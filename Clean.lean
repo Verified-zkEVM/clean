@@ -55,7 +55,7 @@ public import Clean.Examples.HintExample
 public import Clean.Examples.FemtoCairo.FemtoCairo
 public import Clean.Examples.FemtoCairo.FlatAir
 public import Clean.Air.WitnessGeneration
-public import Clean.Air.Enabled.Generation
+public import Clean.Air.Enabled
 public import Clean.Air.Lookup
 public import Clean.Backends.Plonky3.Print
 public import Clean.Tables.Fibonacci8

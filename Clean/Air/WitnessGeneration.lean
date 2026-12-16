@@ -156,11 +156,12 @@ def generateLoop (data : ProverData F) (hint : ProverHint F) :
           let (states, tally) := applyAnswer states tally index change data
           generateLoop data hint fuel states tally
 
-/-- The padded height of a demand-generated table: a power of two, or zero for a table without
-rows. Preallocated tables are never padded. -/
+/-- A demand table uses its fixed capacity or rounds up its nonempty height to a power of two. -/
 def ComponentState.targetHeight (state : ComponentState F) : ℕ :=
   match state.component.generation with
-  | .demand _ => if state.rows.isEmpty then 0 else nextPowerOfTwo state.rows.size
+  | .demand mode => match mode.padding with
+    | .fixed cap => cap.height
+    | .input _ => if state.rows.isEmpty then 0 else nextPowerOfTwo state.rows.size
   | .preallocated _ => state.rows.size
 
 /-- Pad a demand-generated table to its target height; returns the padded state and the
@@ -170,15 +171,26 @@ def ComponentState.pad (state : ComponentState F) (data : ProverData F) (hint : 
   match state.component.generation with
   | .preallocated _ => (state, [])
   | .demand mode =>
-      let row := completeRow state (toElements mode.padding).toArray data hint
-      let rows := List.replicate (state.targetHeight - state.rows.size) row
-      (rows.foldl (·.pushRow) state, rows.flatMap (rowInteractions state · data))
+      let count := state.targetHeight - state.rows.size
+      match mode.padding with
+      | .input input =>
+        let row := completeRow state (toElements input).toArray data hint
+        let rows := List.replicate count row
+        (rows.foldl (·.pushRow) state, rows.flatMap (rowInteractions state · data))
+      | .fixed _ =>
+        let row : GeneratedRow F := {
+          input := Array.replicate state.component.rowOffset 0
+          values := Array.replicate state.component.width 0 }
+        ({ state with rows := state.rows ++ Array.replicate count row }, [])
 
 /-- Pad, then answer the demand of the padding rows, until no table grows. -/
 def padAndBalance (data : ProverData F) (hint : ProverHint F) (fuel : ℕ) :
     ℕ → Array (ComponentState F) → Except GenerationError (Array (ComponentState F))
   | 0, _ => throw .fuelExhausted
   | rounds + 1, states => do
+      for state in states do
+        if state.rows.size > state.targetHeight then
+          throw (.assembly s!"component '{state.component.circuit.name}' exceeds its capacity")
       let padded := states.map (·.pad data hint)
       let tally := Tally.empty.addInteractions (padded.toList.flatMap (·.2))
       let states ← generateLoop data hint fuel (padded.map (·.1)) tally
@@ -193,10 +205,11 @@ def initialData (states : Array (ComponentState F)) (inputs : Array (List (Array
   (states.zip inputs).toList.map fun (state, inputs) =>
     (state.component.circuit.name, .ofRows inputs.toArray (size state.component.Input))
 
-/-- Balance the real rows before choosing how to pad them. -/
-def generateRows {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel : ℕ)
+/-- Generate an ensemble witness from an ensemble with validated generation, the public input and
+the prover's private input. -/
+def generateValid {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel : ℕ)
     (publicInput : PublicIO F) (proverInput : ens.ProverInput F) :
-    Except GenerationError (Array (ComponentState F) × ProverData F × ProverHint F) := do
+    Except GenerationError (EnsembleWitness ens) := do
   let hint : ProverHint F :=
     readNamedRows (prepareHint ens.hintTables (toElements proverInput).toArray)
   -- preallocate rows, and complete them with the prover data of all preallocated inputs
@@ -214,28 +227,9 @@ def generateRows {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel
     state.rows.toList.flatMap (rowInteractions state · data)
   let tally := Tally.empty.addInteractions (verifier ++ rows)
   let generated ← generateLoop data hint fuel states tally
-  return (generated, data, hint)
-
-/-- Assemble a witness and derive its prover data from the final rows. -/
-def assemble (ens : Ensemble F PublicIO) (publicInput : PublicIO F)
-    (states : Array (ComponentState F)) : Except GenerationError (EnsembleWitness ens) := do
-  let assembled ← assembleTables ens.tables states.toList
-  have hunique : (assembled.tables.map fun table => table.component.circuit.name).Nodup := by
-    simpa [← assembled.map_component, Function.comp_def] using ens.unique_names
-  return {
-    tables := withDerivedData assembled.tables hunique (toElements publicInput).toArray
-    publicInput
-    same_length := by simp [withDerivedData, assembled.same_length]
-    same_circuits := by simp [withDerivedData, assembled.same_circuits]
-    same_data := withDerivedData_data assembled.tables hunique _
-  }
-
-/-- Generate a witness using the padding inputs specified by the components. -/
-def generateValid {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel : ℕ)
-    (publicInput : PublicIO F) (proverInput : ens.ProverInput F) :
-    Except GenerationError (EnsembleWitness ens) := do
-  let (rows, data, hint) ← generateRows valid fuel publicInput proverInput
-  assemble ens publicInput (← padAndBalance data hint fuel fuel rows)
+  let padded ← padAndBalance data hint fuel fuel generated
+  let assembled ← assembleTables ens.tables padded.toList
+  return .ofTables publicInput assembled.tables assembled.map_component
 
 /-- Validate the generation of an ensemble, then generate a witness from the public input and the
 prover's private input. `fuel` bounds the number of generation steps. -/

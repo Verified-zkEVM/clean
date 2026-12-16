@@ -355,8 +355,8 @@ def programToRustFile (program : Program F) : String :=
 under LogUp, the balance check of the Plonky3 backend, over a prime field, whose constants are
 printed as their canonical values, the values that Rust's prime fields compute with. -/
 def ensembleToRust {p : ℕ} [Fact p.Prime] (ensemble : FormalEnsemble (ZMod p) PublicIO .logUp)
-    (policy : Padding) (fuel : ℕ) : Except String String := do
-  let program ← lower ensemble.ensemble policy fuel |>.mapError toString
+    (fuel : ℕ) : Except String String := do
+  let program ← lower ensemble.ensemble fuel |>.mapError toString
   return programToRustFile program
 
 end Backends.Plonky3.Print

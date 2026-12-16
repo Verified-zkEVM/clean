@@ -1,331 +1,252 @@
 module
 
-public import Clean.Air.FlatEnsemble
-public import Clean.Circuit.ExpressionPolynomial
+public import Clean.Air.Enabled.Table
 
 @[expose] public section
 
 /-!
-# Optional enabled rows for flat AIRs
+# Soundness and completeness of enabled AIRs
 
-A demand row gets one extra witness cell. A zero disables every constraint and every channel
-interaction, including auxiliary lookups. A one recovers the original row. Preallocated tables
-retain their fixed cells and their original constraints. There are no adjacent-row constraints,
-so deleting inactive rows works even when they are interleaved with real rows.
+Projection rebuilds the prover data from the active rows. The verifier checks the
+interaction budget on the full physical heights. The source statement uses the projected
+heights, which may be zero even when every physical table is present.
 -/
 
-namespace Clean.Air.Flat
+namespace Clean.Air.Flat.Enabled
+variable {F : Type} [FiniteField F] {PublicIO : TypeMap} [ProvableType PublicIO]
+variable {ens : Ensemble F PublicIO}
 
-/-- Public capacities of demand tables, indexed by component name. -/
-structure Capacity where
-  height : ℕ
-  power : ∃ k : ℕ, height = 2 ^ k
-  fits : height < UInt64.size
+/-- Two properties a balance check needs for padding. -/
+class Compatible (b : Balance F) : Prop where
+  filter : ∀ l, b.Balanced (l.filter nonzero) ↔ b.Balanced l
+  smaller : ∀ {m n}, m ≤ n → b.fits n → b.fits m
 
-abbrev CapacityProfile := String → Capacity
+lemma balanceOf_filter (is : List (Interaction F)) (msg : Array F) :
+    balanceOf (is.filter nonzero) msg = balanceOf is msg := by
+  induction is with
+  | nil => rfl
+  | cons i is ih =>
+    by_cases h : i.mult = 0
+    · cases hd : i.direction <;>
+        simp [nonzero, h, balanceOf_cons, Interaction.signedMult, hd, ih]
+    · simp [List.filter_cons, nonzero, h, balanceOf_cons, ih]
 
-/-- A protocol chooses its padding policy in Lean, before extraction. -/
-inductive Padding where
-  | circuit
-  | enabled (profile : CapacityProfile)
+instance [ComputableRingChar F] : Compatible (Balance.logUp (F := F)) where
+  filter l := by simp [Balance.logUp, LogUpBalanced, balanceOf_filter]
+  smaller h hn := decide_eq_true (lt_of_le_of_lt h (of_decide_eq_true hn))
 
-namespace Enabled
-variable {F : Type} [FiniteField F]
-
-def demand (c : Component F) : Bool :=
-  match c.generation with
-  | .demand _ => true
-  | .preallocated _ => false
-
-def height (profile : CapacityProfile) (c : Component F) : ℕ :=
-  match c.generation with
-  | .demand _ => (profile c.circuit.name).height
-  | .preallocated mode => mode.height.toNat
-
-def width (c : Component F) := if demand c then c.width + 1 else c.width
-
-def selector (c : Component F) : Expression F := .var ⟨c.width⟩
-
-def constraints (c : Component F) : List (Expression F) :=
-  if demand c then
-    let e := selector c
-    e.mul (e - .const 1) :: c.rowOperations.constraints.map (e.mul ·)
-  else c.rowOperations.constraints
-
-def interactions (c : Component F) : List (AbstractInteraction F) :=
-  if demand c then
-    c.rowOperations.interactions.map fun i => { i with mult := (selector c).mul i.mult }
-  else c.rowOperations.interactions
-
-/-- Gating changes multiplicities but preserves the public channel inventory per row. -/
-lemma interaction_count (c : Component F) (name : String) :
-    (interactions c).countP (·.channel.name == name) =
-      c.operations.interactions.countP (·.channel.name == name) := by
-  rw [Component.interactions_eq]
-  unfold interactions
-  split
-  · rw [List.countP_map]
-    rfl
-  · rfl
-
-/-- The same restrictions as for extraction. In particular the fresh column must not alias
-a variable in the original AIR. -/
-def Supported (c : Component F) : Prop :=
-  c.rowOperations.lookups.isEmpty ∧
-  (∀ e ∈ c.rowOperations.constraints, e.WithinWidth c.width) ∧
-  (∀ i ∈ c.rowOperations.interactions, i.mult.WithinWidth c.width ∧
-    ∀ e ∈ i.msg.toList, e.WithinWidth c.width)
-
-instance (c : Component F) : Decidable (Supported c) := by
-  unfold Supported
-  infer_instance
-
-def env (row : Array F) := Environment.fromArray row (.empty F)
-
-def active (c : Component F) (row : Array F) : Bool :=
-  !demand c || (selector c).eval (env row) == 1
-
-def strip (c : Component F) (row : Array F) := if demand c then row.pop else row
-
-def projectRows (c : Component F) (rows : List (Array F)) :=
-  (rows.filter (active c)).map (strip c)
-
-def rowConstraints (c : Component F) (row : Array F) : Prop :=
-  ∀ e ∈ constraints c, e.eval (env row) = 0
-
-def rowInteractions (c : Component F) (row : Array F) :=
-  (interactions c).map (AbstractInteraction.eval (env row))
-
-variable {c : Component F} {row : Array F}
-
-lemma eval_strip (hw : row.size = width c) (data : ProverData F)
-    {e : Expression F} (he : e.WithinWidth c.width) :
-    e.eval (env row) = e.eval (.fromArray (strip c row) data) := by
-  induction e with
-  | const => rfl
-  | var v =>
-    change v.index < c.width at he
-    by_cases hd : demand c
-    · simp [width, hd] at hw
-      have h : v.index < row.pop.size := by simp [hw, he]
-      have h' : v.index < row.size := by omega
-      simp [strip, hd, Expression.eval, env, Array.getElem?_eq_getElem h,
-        Array.getElem?_eq_getElem h']
-    · simp [strip, hd, Expression.eval, env]
-  | add a b ha hb | mul a b ha hb =>
-    simp only [Expression.WithinWidth] at he
-    simp only [Expression.eval, ha he.1, hb he.2]
-
-lemma rowConstraints_iff (hs : Supported c) (hw : row.size = width c) (data : ProverData F) :
-    rowConstraints c row ↔
-      (demand c → IsBool ((selector c).eval (env row))) ∧
-      (active c row → c.operations.ConstraintsHold (.fromArray (strip c row) data)) := by
-  rw [Component.constraintsHold_iff]
-  simp only [Operations.ConstraintsHold, List.isEmpty_iff.mp hs.1, List.not_mem_nil, false_implies,
-    implies_true, and_true]
-  have congr : (∀ e ∈ c.rowOperations.constraints, e.eval (env row) = 0) ↔
-      (∀ e ∈ c.rowOperations.constraints, e.eval (.fromArray (strip c row) data) = 0) :=
-    forall_congr' fun e => forall_congr' fun he => by rw [eval_strip hw data (hs.2.1 e he)]
-  rw [← congr]
-  by_cases hd : demand c
-  · simp only [rowConstraints, constraints, hd, ite_true, List.forall_mem_cons, List.forall_mem_map,
-      eval_sub, Expression.eval, mul_eq_zero, sub_eq_zero,
-      active, Bool.not_true, Bool.false_or, beq_iff_eq, IsBool, true_implies]
-    grind
-  · simp [rowConstraints, constraints, active, hd]
-
-def nonzero (i : Interaction F) : Bool := i.mult != 0
-
-lemma rowInteractions_eq (hs : Supported c) (hw : row.size = width c) (data : ProverData F)
-    (hc : rowConstraints c row) :
-    (rowInteractions c row).filter nonzero =
-      if active c row then
-        (c.operations.interactionValues (.fromArray (strip c row) data)).filter nonzero
-      else [] := by
-  rw [Component.interactionsValues_eq]
-  have agree (i : AbstractInteraction F) (hi : i ∈ c.rowOperations.interactions) :
-      i.eval (env row) = i.eval (.fromArray (strip c row) data) := by
-    obtain ⟨hm, hmsg⟩ := hs.2.2 i hi
-    simp only [AbstractInteraction.eval, eval_strip hw data hm]
-    congr 1
-    apply Array.ext (by simp)
-    intro j hj _
-    simp only [Vector.size_toArray] at hj
-    simp only [Vector.getElem_toArray, Vector.getElem_map]
-    exact eval_strip hw data (hmsg _ (by simp [Vector.getElem_mem]))
-  have eq := List.map_congr_left agree
-  by_cases hd : demand c
-  · rcases (rowConstraints_iff hs hw data |>.mp hc).1 hd with h | h
-    · simp [rowInteractions, interactions, hd, active, h, List.filter_eq_nil_iff,
-        nonzero, AbstractInteraction.eval, eval_mul]
-    · simp only [rowInteractions, interactions, hd, ite_true, List.map_map, active, h,
-        beq_self_eq_true, Bool.or_true, Operations.interactionValues, ← eq]
+instance : Compatible (Balance.multiset (F := F)) where
+  filter l := by
+    have msgs (d : Channel.Direction) : activeMessages (l.filter nonzero) d = activeMessages l d := by
+      unfold activeMessages
+      rw [List.filter_filter]
       congr 1
-      apply List.map_congr_left
+      apply List.filter_congr
       intro i _
-      simp [AbstractInteraction.eval, eval_mul, h]
-  · simp [rowInteractions, interactions, hd, active, Operations.interactionValues, eq]
+      simp [nonzero]
+    simp only [Balance.multiset, msgs, List.mem_filter, nonzero, bne_iff_ne, and_imp, IsBool]
+    grind
+  smaller _ _ := rfl
 
-/-- A physical table. The fixed-row condition is vacuous for demand tables. -/
-structure Trace (F : Type) [FiniteField F] where
-  component : Component F
-  rows : List (Array F)
-  uniform : ∀ row ∈ rows, row.size = width component
-  length_le : rows.length ≤ UInt64.size
-  fixed : component.FixedRowsMatch rows
+/-- The bounds include the preallocated heights, already exact in a source witness. -/
+def Fits (ens : Ensemble F PublicIO) (p : CapacityProfile) (sizes : List ℕ) :=
+  List.Forall₂ (· ≤ ·) sizes (heights ens p)
 
-lemma projectRows_preallocated (hd : ¬ demand c) (rows : List (Array F)) :
-    projectRows c rows = rows := by
-  have ha : active c = fun _ => true := by funext r; simp [active, hd]
-  have hs : strip c = id := by funext r; simp [strip, hd]
-  simp [projectRows, ha, hs]
-
-namespace Trace
-
-def project (t : Trace F) : Table F where
-  component := t.component
-  table := projectRows t.component t.rows
-  data := {
-    tables _ n := ((projectRows t.component t.rows).map (rowPrefix n)).toArray
-    publicInput := #[] }
-  uniform_width := by
-    simp only [projectRows, List.forall_mem_map, List.mem_filter, and_imp]
-    intro row hr _
-    by_cases h : demand t.component <;> simp [strip, h, t.uniform row hr, width]
-  length_le := by
-    rw [projectRows, List.length_map]
-    exact (List.length_filter_le _ _).trans t.length_le
-  fixed_rows_match := by
-    by_cases hd : demand t.component
-    · cases hg : t.component.generation <;> simp_all [Component.FixedRowsMatch, demand]
-    · rw [projectRows_preallocated hd]
-      exact t.fixed
-  data_consistent := rfl
-
-def Constraints (t : Trace F) := ∀ row ∈ t.rows, rowConstraints t.component row
-
-def values (t : Trace F) := t.rows.flatMap (rowInteractions t.component)
-
-def Boolean (t : Trace F) :=
-  ∀ row ∈ t.rows, demand t.component → IsBool ((selector t.component).eval (env row))
-
-lemma constraints_iff (t : Trace F) (hs : Supported t.component) (data : ProverData F) :
-    t.Constraints ↔ t.Boolean ∧
-      ∀ row ∈ t.project.table, t.component.operations.ConstraintsHold (.fromArray row data) := by
-  simp only [Constraints, Boolean, project, projectRows, List.forall_mem_map, List.mem_filter,
-    and_imp, ← forall_and]
-  exact forall_congr' fun row => forall_congr' fun hr => rowConstraints_iff hs (t.uniform row hr) data
-
-lemma values_eq (t : Trace F) (hs : Supported t.component) (hc : t.Constraints)
-    (data : ProverData F) :
-    t.values.filter nonzero =
-      (t.project.table.flatMap fun row =>
-        t.component.operations.interactionValues (.fromArray row data)).filter nonzero := by
-  simp only [values, project, projectRows, List.flatMap_map, List.filter_flatMap]
-  generalize he : t.rows = rows
-  have hw := t.uniform
-  unfold Constraints at hc
-  rw [he] at hw hc
-  clear he
-  induction rows with
+lemma fits_iff (p : CapacityProfile) (w : EnsembleWitness ens) :
+    Fits ens p w.heights ↔ ∀ t ∈ w.tables, t.table.length ≤ height p t.component := by
+  rw [Fits, heights, ← w.tables_map_component, EnsembleWitness.heights, List.map_map]
+  induction w.tables with
   | nil => simp
-  | cons row rows ih =>
-    simp only [List.forall_mem_cons] at hw hc
-    rw [List.flatMap_cons, rowInteractions_eq hs hw.1 data hc.1, ih hc.2 hw.2]
-    cases h : active t.component row <;> simp [h]
+  | cons t ts ih => simp [ih]
 
-def dummy (c : Component F) : Array F := (Array.replicate c.width 0).push 0
+lemma count_le {sizes caps : List ℕ} (h : List.Forall₂ (· ≤ ·) sizes caps) (name : String) :
+    ens.interactionCount name sizes ≤ ens.interactionCount name caps := by
+  unfold Ensemble.interactionCount
+  apply Nat.add_le_add_left
+  generalize ens.tables = cs
+  induction h generalizing cs with
+  | nil => simp
+  | cons h _ ih =>
+    cases cs with
+    | nil => simp
+    | cons c cs =>
+      simp only [List.zipWith_cons_cons, List.sum_cons]
+      exact Nat.add_le_add (Nat.mul_le_mul_right _ h) (ih cs)
 
-/-- Pad to a public capacity. A too-small capacity never truncates the source witness. -/
-def padRows (p : CapacityProfile) (c : Component F) (rows : List (Array F)) :=
-  if demand c then
-    rows.map (·.push 1) ++ List.replicate (height p c - rows.length) (dummy c)
-  else rows
+variable {p : CapacityProfile}
 
-def pad (p : CapacityProfile) (t : Table F) : Trace F where
-  component := t.component
-  rows := padRows p t.component t.table
-  uniform := by
-    by_cases hd : demand t.component
-    · simp [padRows, dummy, hd, width, List.mem_replicate, or_imp]
-      grind [Table.uniform_width, Array.size_push, Array.size_replicate]
-    · simp only [padRows, hd, width]
-      exact t.uniform_width
-  length_le := by
-    have h := t.length_le
-    cases hg : t.component.generation with
-    | preallocated => simp [padRows, demand, hg, h]
-    | demand =>
-      have := (p t.component.circuit.name).fits
-      simp only [padRows, demand, height, hg, ite_true, List.length_append, List.length_map,
-        List.length_replicate]
-      omega
-  fixed := by
-    have h := t.fixed_rows_match
-    cases hg : t.component.generation <;>
-      simp_all [Component.FixedRowsMatch, padRows, demand]
+lemma project (hs : ∀ c ∈ ens.tables, Supported c) (v : EnsembleWitness (ens.enable p))
+    (hc : v.Constraints) :
+    ∃ w : EnsembleWitness ens, w.publicInput = v.publicInput ∧
+      List.Forall₂ (Related p) w.tables v.tables := by
+  have aux (cs : List (Component F)) (bs : List (Table F))
+      (hs : ∀ c ∈ cs, Supported c) (hc : ∀ b ∈ bs, b.Constraints)
+      (hm : bs.map (·.component) = cs.map (·.enable p)) :
+      ∃ ts : List (Table F), ts.map (·.component) = cs ∧ List.Forall₂ (Related p) ts bs := by
+    induction cs generalizing bs with
+    | nil => simp at hm; subst bs; exact ⟨[], rfl, .nil⟩
+    | cons c cs ih =>
+      cases bs with
+      | nil => simp at hm
+      | cons b bs =>
+        simp only [List.map_cons, List.cons.injEq, List.forall_mem_cons] at hm hs hc
+        obtain ⟨a, ha, rel⟩ := project_table hm.1 hs.1 hc.1
+        obtain ⟨ts, ht, rest⟩ := ih bs hs.2 hc.2 hm.2
+        exact ⟨a :: ts, by simp [ha, ht], .cons rel rest⟩
+  obtain ⟨ts, same, rel⟩ := aux ens.tables v.tables hs hc v.tables_map_component
+  refine ⟨.ofTables v.publicInput ts same, rfl, ?_⟩
+  simp [List.forall₂_iff_get, EnsembleWitness.ofTables, withDerivedData, Related] at rel ⊢
+  exact rel
 
-lemma selector_push {x : F} (h : row.size = c.width) :
-    (selector c).eval (env (row.push x)) = x := by
-  simp [selector, env, Expression.eval, ← h]
+lemma pad (w : EnsembleWitness ens) (fit : Fits ens p w.heights) :
+    ∃ v : EnsembleWitness (ens.enable p), v.publicInput = w.publicInput ∧
+      List.Forall₂ (Related p) w.tables v.tables := by
+  have aux (ts : List (Table F)) (bound : ∀ a ∈ ts, a.table.length ≤ height p a.component) :
+      ∃ bs : List (Table F), bs.map (·.component) = ts.map (fun t => t.component.enable p) ∧
+        List.Forall₂ (Related p) ts bs := by
+    induction ts with
+    | nil => exact ⟨[], rfl, .nil⟩
+    | cons a ts ih =>
+      rw [List.forall_mem_cons] at bound
+      obtain ⟨b, rel⟩ := pad_table bound.1
+      obtain ⟨bs, ht, rest⟩ := ih bound.2
+      exact ⟨b :: bs, by simp [rel.1, ht], .cons rel rest⟩
+  obtain ⟨bs, same, rel⟩ := aux w.tables ((fits_iff p w).mp fit)
+  have he : bs.map (·.component) = (ens.enable p).tables := by
+    change _ = ens.tables.map (·.enable p)
+    rw [← w.tables_map_component, List.map_map]
+    exact same
+  refine ⟨.ofTables w.publicInput bs he, rfl, ?_⟩
+  simp [List.forall₂_iff_get, EnsembleWitness.ofTables, withDerivedData, Related] at rel ⊢
+  exact rel
 
-lemma pad_boolean (p : CapacityProfile) (t : Table F) : (pad p t).Boolean := by
-  intro row hr hd
-  change demand t.component = true at hd
-  simp only [pad, padRows, dummy, hd, ite_true, List.mem_append, List.mem_map, List.mem_replicate] at hr
-  rcases hr with ⟨r, hr, rfl⟩ | ⟨_, rfl⟩
-  · exact Or.inr (selector_push (t.uniform_width r hr))
-  · exact Or.inl (selector_push (c := t.component) (by simp))
+variable {w : EnsembleWitness ens} {v : EnsembleWitness (ens.enable p)}
 
-lemma project_pad (p : CapacityProfile) (t : Table F) :
-    (pad p t).project.table = t.table := by
-  change projectRows t.component (padRows p t.component t.table) = _
-  by_cases hd : demand t.component
-  · have real : (t.table.map (·.push 1)).filter (active t.component) = t.table.map (·.push 1) := by
-      apply List.filter_eq_self.mpr
-      simp only [List.forall_mem_map]
-      intro row hr
-      simp [active, selector_push (t.uniform_width row hr)]
-    have inactive : active t.component (dummy t.component) = false := by
-      have hw : (Array.replicate t.component.width (0 : F)).size = t.component.width := by simp
-      simp [active, hd, dummy, selector_push hw]
-    simp [projectRows, padRows, hd, List.filter_append, real, inactive,
-      Function.comp_def, strip]
-  · simp [projectRows_preallocated hd, padRows, hd]
+lemma shape (rel : List.Forall₂ (Related p) w.tables v.tables) :
+    v.heights = heights ens p ∧ Fits ens p w.heights := by
+  rw [fits_iff, heights, ← w.tables_map_component, List.map_map, EnsembleWitness.heights]
+  generalize w.tables = ts, v.tables = bs at rel ⊢
+  induction rel with
+  | nil => simp
+  | @cons a b as bs h _ ih =>
+    have hf := b.fixed_rows_match
+    rw [h.1, fixed_enable] at hf
+    have le : a.table.length ≤ height p a.component := by
+      rw [h.2.1, ← hf.1, projectRows, List.length_map]
+      exact List.length_filter_le _ _
+    simp [hf.1, le, ih.1]
+    exact ih.2
 
-end Trace
+lemma constraints_iff (hs : ∀ c ∈ ens.tables, Supported c)
+    (rel : List.Forall₂ (Related p) w.tables v.tables) : v.Constraints ↔ w.Constraints := by
+  rw [← w.tables_map_component, List.forall_mem_map] at hs
+  unfold EnsembleWitness.Constraints
+  generalize w.tables = ts, v.tables = bs at rel hs ⊢
+  induction rel with
+  | nil => simp
+  | cons h _ ih =>
+    rw [List.forall_mem_cons] at hs
+    rw [List.forall_mem_cons, List.forall_mem_cons, h.constraints_iff hs.1, ih hs.2]
 
-end Enabled
+lemma interactions_eq (hs : ∀ c ∈ ens.tables, Supported c)
+    (rel : List.Forall₂ (Related p) w.tables v.tables)
+    (hx : w.publicInput = v.publicInput) (hc : v.Constraints) :
+    v.interactions.filter nonzero = w.interactions.filter nonzero := by
+  unfold EnsembleWitness.interactions
+  rw [List.filter_append, List.filter_append]
+  congr 1
+  · have eq : Expression.eval v.data.publicEnvironment = Expression.eval w.data.publicEnvironment := by
+      funext e
+      induction e <;> simp_all only [Expression.eval]
+      simp [EnsembleWitness.data, deriveProverData, hx]
+    change (ens.verifierOperations.interactionValues _).filter _ = _
+    congr 1
+    apply List.map_congr_left
+    intro i _
+    simp [AbstractInteraction.eval, eq]
+  · rw [← w.tables_map_component, List.forall_mem_map] at hs
+    unfold EnsembleWitness.Constraints at hc
+    generalize w.tables = ts, v.tables = bs at rel hs hc ⊢
+    induction rel with
+    | nil => rfl
+    | cons h _ ih =>
+      rw [List.forall_mem_cons] at hs hc
+      rw [List.flatMap_cons, List.flatMap_cons, List.filter_append, List.filter_append,
+        h.values_eq hs.1 hc.1, ih hs.2 hc.2]
 
-variable {F : Type} [FiniteField F]
+variable {b : Balance F} [Compatible b]
 
-/-- Either complete a padding input with the usual witness code, or fill to a fixed height
-with a complete, interaction-free row. -/
-inductive PaddingProgram (F : Type) where
-  | input (cells : Array F)
-  | fixed (height : ℕ) (row : Array F)
+lemma balanced_iff (hs : ∀ c ∈ ens.tables, Supported c)
+    (rel : List.Forall₂ (Related p) w.tables v.tables)
+    (hx : w.publicInput = v.publicInput) (hc : v.Constraints) :
+    v.Balanced b ↔ w.Balanced b := by
+  apply forall_congr'
+  intro ch
+  apply forall_congr'
+  intro hch
+  rw [EnsembleWitness.interactionsWith_eq_filter_name (witness := v) hch,
+    EnsembleWitness.interactionsWith_eq_filter_name (witness := w) hch,
+    ← Compatible.filter, List.filter_comm, interactions_eq hs rel hx hc, List.filter_comm,
+    Compatible.filter]
 
-/-- The row AIR and witness code after choosing the layout in Clean. -/
-structure RowLayout (F : Type) where
-  width : ℕ
-  /-- Witness operations appended after the circuit completes a real row. -/
-  extraWitnesses : List (FlatOperation F)
-  constraints : List (Expression F)
-  interactions : List (AbstractInteraction F)
+omit [Compatible b] in
+lemma interactionsFit_enable (ens : Ensemble F PublicIO) (p : CapacityProfile) (sizes : List ℕ) :
+    (ens.enable p).interactionsFit b sizes = ens.interactionsFit b sizes := by
+  simp only [Ensemble.interactionsFit, Ensemble.interactionCount, Ensemble.enable,
+    List.zipWith_map_left, interaction_count]
 
-def Padding.layout (policy : Padding) (c : Component F) : RowLayout F :=
-  let ops := c.rowOperations
-  match policy with
-  | .circuit => ⟨c.width, [], ops.constraints, ops.interactions⟩
-  | .enabled _ =>
-    let one : FlatOperation F := .witness 1 (.ir [] (.lit #v[.const 1]))
-    let extra := if Enabled.demand c then [one] else []
-    ⟨Enabled.width c, extra, Enabled.constraints c, Enabled.interactions c⟩
+/-- The transformed statement fixes the public heights, charges all slots to the budget, and
+accepts exactly when some source witness fits the profile. -/
+theorem statement_iff (hs : ∀ c ∈ ens.tables, Supported c) (p : CapacityProfile)
+    (x : PublicIO F) (sizes : List ℕ) :
+    (ens.enable p).Statement b x sizes ↔ sizes = heights ens p ∧
+      ens.interactionsFit b (heights ens p) ∧
+      ∃ active, Fits ens p active ∧ ens.Statement b x active := by
+  rw [Ensemble.Statement, interactionsFit_enable]
+  constructor
+  · rintro ⟨budget, v, hx, rfl, hc, hb⟩
+    obtain ⟨w, hw, rel⟩ := project hs v hc
+    obtain ⟨he, fit⟩ := shape rel
+    rw [he] at budget
+    refine ⟨he, budget, w.heights, fit, ?_, w, hw.trans hx, rfl,
+      (constraints_iff hs rel).mp hc, (balanced_iff hs rel hw hc).mp hb⟩
+    simp only [Ensemble.interactionsFit, List.all_eq_true] at budget ⊢
+    exact fun ch hch => Compatible.smaller (b := b) (count_le fit _) (budget ch hch)
+  · rintro ⟨rfl, budget, active, fit, _, w, hx, rfl, hc, hb⟩
+    obtain ⟨v, hv, rel⟩ := pad w fit
+    have valid := (constraints_iff hs rel).mpr hc
+    exact ⟨budget, v, hv.trans hx, (shape rel).1, valid, (balanced_iff hs rel hv.symm valid).mpr hb⟩
 
-def Padding.program (policy : Padding) (c : Component F) (input : c.Input F) :
-    PaddingProgram F :=
-  match policy with
-  | .circuit => .input (toElements input).toArray
-  | .enabled p => .fixed (Enabled.height p c) (Enabled.Trace.dummy c)
+variable {A : PublicIO F → List ℕ → Prop} {S : PublicIO F → Prop}
+
+/-- A height-dependent source assumption must hold for all possible active heights. -/
+theorem soundness (hs : ∀ c ∈ ens.tables, Supported c) (sound : ens.Soundness b A S) :
+    (ens.enable p).Soundness b (fun x _ => ∀ sizes, Fits ens p sizes → A x sizes) S := by
+  intro x sizes ha h
+  obtain ⟨_, _, active, fit, statement⟩ := (statement_iff hs p x sizes).mp h
+  exact sound x active (ha active fit) statement
+
+/-- Completeness requires a source witness within the chosen profile and a valid budget
+for the entire padded interaction count. -/
+theorem completeness (hs : ∀ c ∈ ens.tables, Supported c)
+    (budget : ens.interactionsFit b (heights ens p))
+    (complete : ens.Completeness b (fun _ => Fits ens p) S) :
+    (ens.enable p).Completeness b (fun _ sizes => sizes = heights ens p) S :=
+  fun x hx => ⟨_, rfl, (statement_iff hs p x _).mpr ⟨rfl, budget, complete x hx⟩⟩
+
+end Clean.Air.Flat.Enabled
+
+namespace Clean.Air.Flat
+variable {F : Type} [FiniteField F] {PublicIO : TypeMap} [ProvableType PublicIO]
+variable {b : Balance F} [Enabled.Compatible b]
+
+/-- Retain the specification of a formal ensemble with public capacities. -/
+def FormalEnsemble.enable (ens : FormalEnsemble F PublicIO b) (p : CapacityProfile)
+    (hs : ∀ c ∈ ens.ensemble.tables, Enabled.Supported c) : FormalEnsemble F PublicIO b where
+  ensemble := ens.ensemble.enable p
+  Assumptions x _ := ∀ sizes, Enabled.Fits ens.ensemble p sizes → ens.Assumptions x sizes
+  Spec := ens.Spec
+  soundness := Enabled.soundness hs ens.soundness
+  ProverAssumptions := ens.ProverAssumptions
 
 end Clean.Air.Flat

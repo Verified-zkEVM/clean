@@ -55,14 +55,12 @@ example :
 
 /-- Physical heights, projected heights and checks on the actual padded rows. -/
 def fixedResult (steps : ℕ) : Except String (List ℕ × List ℕ × Bool × Bool) :=
-  match Enabled.generate fibonacciEnsemble.ensemble .logUp fibonacciProfile 1000
-      (publicInput steps) () with
+  let ens := (fibonacciEnsemble (p := pBabybear)).ensemble
+  match generate (ens.enable fibonacciProfile) 1000 (publicInput steps) () with
   | .error error => .error (toString error)
   | .ok w =>
-    let valid := w.traces.all fun t => t.rows.all fun row =>
-      (Enabled.constraints t.component).all fun e => e.eval (Enabled.env row) == 0
-    .ok (w.traces.map (·.rows.length), w.project.heights, valid,
-      (Tally.empty.addInteractions w.interactions).isEmpty)
+    let active := List.zipWith (fun c t => (Enabled.projectRows c t.table).length) ens.tables w.tables
+    .ok (w.heights, active, constraintsHold w, channelsBalanced w)
 
 example : fixedResult 0 = .ok ([32, 64, 256], [0, 0, 256], true, true) := by native_decide
 example : fixedResult 3 = .ok ([32, 64, 256], [3, 3, 256], true, true) := by native_decide

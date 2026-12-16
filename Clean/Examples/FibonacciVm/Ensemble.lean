@@ -7,7 +7,8 @@ module
 
 public import Clean.Air.Vm
 public import Clean.Air.Lookup
-public import Clean.Air.Enabled.Generation
+public import Clean.Air.Enabled
+public import Clean.Air.WitnessGeneration
 public import Clean.Gadgets.Addition8.Theorems
 
 open Clean

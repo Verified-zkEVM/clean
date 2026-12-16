@@ -46,17 +46,21 @@ def rowPrefix (n : ℕ) (row : Array F) : Vector F n :=
 
 namespace Component
 
-/-- The rows of a preallocated component: one per row index, agreeing with its fixed cells. -/
+/-- Rows have the prescribed height, if any, and agree with all preallocated fixed cells. -/
 def FixedRowsMatch (component : Component F) (rows : List (Array F)) : Prop :=
   match component.generation with
-  | .demand _ => True
+  | .demand mode => match mode.padding with
+    | .input _ => True
+    | .fixed cap => rows.length = cap.height
   | .preallocated mode => rows.length = mode.height.toNat ∧ ∀ i (hi : i < rows.length),
       mode.FixedAt (UInt64.ofNat i) (fromElements (rowPrefix (size component.Input) rows[i]))
 
 instance (component : Component F) (rows : List (Array F)) :
     Decidable (component.FixedRowsMatch rows) := by
   unfold FixedRowsMatch
-  split <;> infer_instance
+  split
+  · split <;> infer_instance
+  · infer_instance
 
 def operations (component : Component F) : Operations F :=
   component.circuit.instantiate.operations 0
@@ -190,12 +194,25 @@ structure Table (F : Type) [FiniteField F] where
   uniform_width : ∀ row ∈ table, row.size = component.width
   /-- Row indices are `u64` values. -/
   length_le : table.length ≤ UInt64.size
-  /-- The rows of a preallocated component agree with its fixed cells. -/
+  /-- The rows respect the component's fixed height and cells. -/
   fixed_rows_match : component.FixedRowsMatch table
   /-- The prover data contains the table's inputs: its rows under the component's name, cut off at
   the input width. -/
   data_consistent : data.tables component.circuit.name (size component.Input) =
     (table.map (rowPrefix (size component.Input))).toArray
+
+/-- Build a table with its own inputs as prover data. Assembly derives the shared data. -/
+def Table.ofRows (c : Component F) (rows : List (Array F))
+    (hw : ∀ r ∈ rows, r.size = c.width) (hl : rows.length ≤ UInt64.size)
+    (hf : c.FixedRowsMatch rows) : Table F where
+  component := c
+  table := rows
+  data := { tables name n := if name = c.circuit.name then (rows.map (rowPrefix n)).toArray else #[]
+            publicInput := #[] }
+  uniform_width := hw
+  length_le := hl
+  fixed_rows_match := hf
+  data_consistent := by simp
 
 /-- The table's rows cut off, or padded with zeros, at `n` elements. -/
 def Table.rowPrefixes (table : Table F) (n : ℕ) : Array (Vector F n) :=

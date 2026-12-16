@@ -184,6 +184,22 @@ end Ensemble
 namespace EnsembleWitness
 variable {ens : Ensemble F PublicIO}
 
+/-- Assemble tables in ensemble order, deriving the shared prover data from their rows. -/
+def ofTables (publicInput : PublicIO F) (tables : List (Table F))
+    (same : tables.map (·.component) = ens.tables) : EnsembleWitness ens :=
+  have unique : (tables.map fun t => t.component.circuit.name).Nodup := by
+    have h := ens.unique_names
+    rw [← same, List.map_map] at h
+    exact h
+  { publicInput
+    tables := withDerivedData tables unique (toElements publicInput).toArray
+    same_length := by simp [← same, withDerivedData]
+    same_circuits := by
+      intro i hi
+      have h := List.getElem_of_eq same.symm hi
+      simp [withDerivedData, h]
+    same_data := withDerivedData_data _ _ _ }
+
 @[circuit_norm]
 lemma tables_map_component (witness : EnsembleWitness ens) :
     witness.tables.map (·.component) = ens.tables := by
