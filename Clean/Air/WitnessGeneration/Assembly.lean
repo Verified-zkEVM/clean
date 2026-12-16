@@ -44,7 +44,7 @@ def assembleTables :
           let table : Table F := {
             component
             table := rows
-            -- the table's own rows, replaced by the ensemble's derived data in `generateValid`
+            -- the table's own rows, replaced by the ensemble's derived data in `assemble`
             data := {
               tables name n :=
                 if name = component.circuit.name then (rows.map (rowPrefix n)).toArray else #[]

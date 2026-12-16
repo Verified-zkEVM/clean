@@ -1,6 +1,7 @@
 module
 
 public import Clean.Air.WitnessGeneration
+public import Clean.Air.Enabled
 
 open Clean
 
@@ -137,7 +138,7 @@ structure DemandProgram (F : Type) [FiniteField F] where
   input : InputProgram F
   /-- The input column of the multiplicity cell. -/
   multiplicity : Option ℕ
-  padding : Array F
+  padding : PaddingProgram F
 
 /-- How the rows of one component are generated. -/
 inductive ModeProgram (F : Type) [FiniteField F] where
@@ -228,13 +229,11 @@ def lowerInputProgram {Input : TypeMap} [ProvableType Input] (index : ℕ)
   then .ok { steps, cells, well_formed := h }
   else .error (.malformedInputProgram index)
 
-def lowerComponent (index : ℕ) (component : Component F) :
+def lowerComponent (policy : Padding) (index : ℕ) (component : Component F) :
     Except LoweringError (ComponentProgram F) := do
   let operations := component.rowOperations
   unless operations.lookups.isEmpty do
     throw (.legacyLookup index)
-  let flat := operations.toFlat
-  let witnesses ← lowerWitnesses index flat
   let constraints := operations.constraints
   let interactions := operations.interactions
   let expressions := constraints ++ interactions.flatMap fun interaction =>
@@ -242,16 +241,17 @@ def lowerComponent (index : ℕ) (component : Component F) :
   match expressionsBadVariable component.width expressions with
   | some cellIndex => throw (.componentVariable index cellIndex component.width)
   | none => pure ()
+  let layout := policy.layout component
   return {
     name := component.circuit.name
     inputWidth := component.rowOffset
-    width := component.width
-    witnesses
-    constraints
-    interactions
+    width := layout.width
+    witnesses := ← lowerWitnesses index (operations.toFlat ++ layout.extraWitnesses)
+    constraints := layout.constraints
+    interactions := layout.interactions
   }
 
-def lowerGeneration (index : ℕ) (component : Component F) (multiplicity : Option ℕ) :
+def lowerGeneration (policy : Padding) (index : ℕ) (component : Component F) (multiplicity : Option ℕ) :
     Except LoweringError (ModeProgram F) := do
   let (cells, steps) := component.generation.cells
   let input ← lowerInputProgram index cells steps
@@ -263,7 +263,7 @@ def lowerGeneration (index : ℕ) (component : Component F) (multiplicity : Opti
       let { channel, trigger, padding, .. } := mode
       return .demand {
         channel := channel.name, trigger, guard, input, multiplicity
-        padding := (toElements padding).toArray }
+        padding := policy.program component padding }
   | .preallocated mode, some multiplicity =>
       unless u64exprWellFormed [] mode.rowIndex do
         throw (.malformedRowOf index)
@@ -274,15 +274,16 @@ def lowerGeneration (index : ℕ) (component : Component F) (multiplicity : Opti
 
 /-- Validate the generation of an ensemble, and lower it to an extraction program. `fuel` bounds the
 number of witness generation steps. -/
-def lower (ensemble : Ensemble F PublicIO) (fuel : ℕ) : Except LoweringError (Program F) := do
+def lower (ensemble : Ensemble F PublicIO) (policy : Padding) (fuel : ℕ) :
+    Except LoweringError (Program F) := do
   if ensemble.tables.isEmpty then throw .noComponents
   match validateGeneration ensemble with
   | .error error => throw (.validation error)
   | .ok valid =>
     let components ← ensemble.tables.zipIdx.mapM fun (component, index) =>
-      lowerComponent index component
+      lowerComponent policy index component
     let modes ← (ensemble.tables.zip valid.multiplicities).zipIdx.mapM
-      fun ((component, multiplicity), index) => lowerGeneration index component multiplicity
+      fun ((component, multiplicity), index) => lowerGeneration policy index component multiplicity
     let verifierOperations := ensemble.verifierOperations.toFlat
     let verifierInteractions := FlatOperation.interactions verifierOperations
     let verifierExpressions := verifierInteractions.flatMap fun interaction =>

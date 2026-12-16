@@ -53,4 +53,20 @@ example :
     ens.interactionsFit .logUp [32, 32, 256] := by
   native_decide
 
+/-- Physical heights, projected heights and checks on the actual padded rows. -/
+def fixedResult (steps : ℕ) : Except String (List ℕ × List ℕ × Bool × Bool) :=
+  match Enabled.generate fibonacciEnsemble.ensemble .logUp fibonacciProfile 1000
+      (publicInput steps) () with
+  | .error error => .error (toString error)
+  | .ok w =>
+    let valid := w.traces.all fun t => t.rows.all fun row =>
+      (Enabled.constraints t.component).all fun e => e.eval (Enabled.env row) == 0
+    .ok (w.traces.map (·.rows.length), w.project.heights, valid,
+      (Tally.empty.addInteractions w.interactions).isEmpty)
+
+example : fixedResult 0 = .ok ([32, 64, 256], [0, 0, 256], true, true) := by native_decide
+example : fixedResult 3 = .ok ([32, 64, 256], [3, 3, 256], true, true) := by native_decide
+example : fixedResult 32 = .ok ([32, 64, 256], [32, 32, 256], true, true) := by native_decide
+example : fixedResult 33 = .error "component 'fibonacci' exceeds its capacity" := by native_decide
+
 end Clean.Air.Flat.WitnessGenerationTest

@@ -7,7 +7,7 @@ module
 
 public import Clean.Air.Vm
 public import Clean.Air.Lookup
-public import Clean.Air.WitnessGeneration
+public import Clean.Air.Enabled.Generation
 public import Clean.Gadgets.Addition8.Theorems
 
 open Clean
@@ -248,6 +248,11 @@ def fibonacciEnsemble := SoundEnsemble.empty (F p) fieldTriple .logUp
     (fun (n, x, y) => ∃ k : ℕ, (x.val, y.val) = fibonacci k ∧ k % p = n.val)
     (by simp [circuit_norm, fibonacciVm, bytes])
     (by simp [circuit_norm, fibonacciVm, fibonacciVerifier])
+
+/-- Fixed public capacities for both demand tables, including the zero-step execution. -/
+def fibonacciProfile : CapacityProfile
+  | "fibonacci" => ⟨32, ⟨5, rfl⟩, by decide⟩
+  | _ => ⟨64, ⟨6, rfl⟩, by decide⟩
 
 /-- Generate a complete ensemble witness from the claimed public final state. -/
 def fibonacciGenerate (publicInput : fieldTriple (F p)) (fuel : ℕ) :

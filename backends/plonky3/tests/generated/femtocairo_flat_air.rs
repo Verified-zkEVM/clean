@@ -781,12 +781,12 @@ pub mod component_0 {
             guard: guard::<F>,
             input: input::<F>,
             multiplicity: None,
-            padding: vec![
+            padding: Padding::Input(vec![
                 F::from_u64(0u64),
                 F::from_u64(0u64),
                 F::from_u64(0u64),
                 F::from_u64(0u64),
-            ],
+            ]),
         })
     }
 

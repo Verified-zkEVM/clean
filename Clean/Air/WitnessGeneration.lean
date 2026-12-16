@@ -193,11 +193,10 @@ def initialData (states : Array (ComponentState F)) (inputs : Array (List (Array
   (states.zip inputs).toList.map fun (state, inputs) =>
     (state.component.circuit.name, .ofRows inputs.toArray (size state.component.Input))
 
-/-- Generate an ensemble witness from an ensemble with validated generation, the public input and
-the prover's private input. -/
-def generateValid {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel : ℕ)
+/-- Balance the real rows before choosing how to pad them. -/
+def generateRows {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel : ℕ)
     (publicInput : PublicIO F) (proverInput : ens.ProverInput F) :
-    Except GenerationError (EnsembleWitness ens) := do
+    Except GenerationError (Array (ComponentState F) × ProverData F × ProverHint F) := do
   let hint : ProverHint F :=
     readNamedRows (prepareHint ens.hintTables (toElements proverInput).toArray)
   -- preallocate rows, and complete them with the prover data of all preallocated inputs
@@ -215,8 +214,12 @@ def generateValid {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fue
     state.rows.toList.flatMap (rowInteractions state · data)
   let tally := Tally.empty.addInteractions (verifier ++ rows)
   let generated ← generateLoop data hint fuel states tally
-  let padded ← padAndBalance data hint fuel fuel generated
-  let assembled ← assembleTables ens.tables padded.toList
+  return (generated, data, hint)
+
+/-- Assemble a witness and derive its prover data from the final rows. -/
+def assemble (ens : Ensemble F PublicIO) (publicInput : PublicIO F)
+    (states : Array (ComponentState F)) : Except GenerationError (EnsembleWitness ens) := do
+  let assembled ← assembleTables ens.tables states.toList
   have hunique : (assembled.tables.map fun table => table.component.circuit.name).Nodup := by
     simpa [← assembled.map_component, Function.comp_def] using ens.unique_names
   return {
@@ -226,6 +229,13 @@ def generateValid {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fue
     same_circuits := by simp [withDerivedData, assembled.same_circuits]
     same_data := withDerivedData_data assembled.tables hunique _
   }
+
+/-- Generate a witness using the padding inputs specified by the components. -/
+def generateValid {ens : Ensemble F PublicIO} (valid : ValidGeneration ens) (fuel : ℕ)
+    (publicInput : PublicIO F) (proverInput : ens.ProverInput F) :
+    Except GenerationError (EnsembleWitness ens) := do
+  let (rows, data, hint) ← generateRows valid fuel publicInput proverInput
+  assemble ens publicInput (← padAndBalance data hint fuel fuel rows)
 
 /-- Validate the generation of an ensemble, then generate a witness from the public input and the
 prover's private input. `fuel` bounds the number of generation steps. -/

@@ -62,6 +62,32 @@ The prover's private input is declared by the `Ensemble`: its type, and the hint
 
 The generator currently makes assumptions that come from our examples rather than from the idea, listed in the module doc of `WitnessGeneration.lean`. None of them is fundamental.
 
+### Choosing public capacities
+
+A protocol can choose between the component's own padding inputs (`.circuit`) and a fixed shape (`.enabled profile`) when extracting the same ensemble. A `CapacityProfile` assigns a positive power of two to each demand component by name. Preallocated components keep their own heights. For example, the Fibonacci VM can use the following profile.
+
+```lean
+open Clean Clean.Air.Flat
+
+def profile : CapacityProfile
+  | "fibonacci" => ⟨32, ⟨5, rfl⟩, by decide⟩
+  | _ => ⟨64, ⟨6, rfl⟩, by decide⟩
+
+def ens := fibonacciEnsemble (p := pBabybear)
+
+def generateFixed (input : fieldTriple (F pBabybear)) :=
+  Enabled.generate ens.ensemble .logUp profile 1000 input ()
+
+def exportFixed :=
+  Backends.Plonky3.Print.ensembleToRust ens (.enabled profile) 1000
+```
+
+With this profile, zero and 32 steps both give heights `[32, 64, 256]`. A 33rd step exceeds the first table's capacity and generation fails. Choose the profile independently of the private execution. Its capacities are public, and selecting a larger profile on overflow can disclose which runs need it. Fixed heights only address what the trace dimensions reveal. Hiding the contents, including the selectors, requires a zero-knowledge proof system. The Fibonacci example itself publishes the step count.
+
+[Enabled.lean](Enabled.lean) appends a private cell `e` to each demand row, constrains `e * (e - 1) = 0`, and multiplies each constraint and each channel multiplicity by `e`. This adds one column and can raise the degree by one. Real rows have `e = 1`. After balancing, the generator fills the remaining slots with zero rows, including in otherwise empty tables. Those rows require no circuit witness computation and create no demand.
+
+[Enabled.statement_iff](Enabled/Statement.lean) proves that a padded statement holds exactly when the interaction budget covers all slots and an original witness exists within the capacities. The proof covers LogUp and multiset balance for channel-based components with in-bounds expressions. Projection deletes disabled rows in any position and rebuilds the prover data. Use `Enabled.soundness` with assumptions valid for all possible active heights, and `Enabled.completeness` with a source completeness proof that supplies a witness within the capacities. The theorems concern the AIR relation. They do not establish termination of the generator, correctness of the Rust printer, or cryptographic privacy.
+
 ## Relation To Clean/Table
 
 `Clean/Table` is the older table infrastructure. Its `InductiveTable` interface models classic AIRs where a row transition may directly relate adjacent rows, by putting the output of one VM step in the same relative position as the input of the next step. `Clean.Air.Flat` instead models the modern one-row style: each component checks a single row in isolation, and all cross-row or cross-component structure is mediated by channels. The two layers are currently independent, but `Clean.Air` is intended to become the common home for AIR-style infrastructure, including future support for the older inductive table style now living under `Clean/Table`.
