@@ -42,7 +42,7 @@ Make sure to install the `lean4` extension for VSCode!
 
 ### Using Clean as a dependency
 
-Every Lean toolchain bump on `main` creates a release tagged with the toolchain version, e.g. `v4.34.1`. Newer `main` commits on the same toolchain are released by hand as `v4.34.1-patch1`, `v4.34.1-patch2`, etc. Each release carries a prebuilt `Clean` library, which Lake downloads instead of compiling Clean when your project pins the release tag:
+Every Lean toolchain bump on `main` creates a release tagged with the toolchain version, e.g. `v4.34.1`. Newer `main` commits on the same toolchain are released by hand as `v4.34.1-patch1`, `v4.34.1-patch2`, etc. Each release carries the prebuilt `Clean` and `Halo2` libraries, which Lake downloads instead of compiling Clean when your project pins the release tag:
 
 ```lean
 require Clean from git "https://github.com/Verified-zkEVM/clean" @ "v4.34.1"

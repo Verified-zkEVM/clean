@@ -1,8 +1,8 @@
 module
 
 public import Lean
-public import Clean.Tables.Fibonacci8
-public import Clean.Tables.Fibonacci32Inductive
+public import Clean.Examples.Tables.Fibonacci8
+public import Clean.Examples.Tables.Fibonacci32Inductive
 public import Clean.Table.Json
 
 @[expose] public section

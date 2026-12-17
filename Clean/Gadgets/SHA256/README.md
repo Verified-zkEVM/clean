@@ -22,7 +22,6 @@ constraints, so the design is compatible with R1CS-style backends.
 
 - `BitwiseOps.lean`: shared word, state, block, and schedule types; pure helpers
   for constants, bit interpretation, rotations, shifts, and normalization.
-- `And32.lean`: bitwise 32-bit AND.
 - `Xor32.lean`: bitwise 32-bit XOR.
 - `Add32.lean`: 32-bit addition modulo `2^32`.
 - `Ch32.lean`: SHA-256 choice function.

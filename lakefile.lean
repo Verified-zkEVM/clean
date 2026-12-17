@@ -6,8 +6,8 @@ package Clean where
     ⟨`pp.unicode.fun, true⟩, -- pretty-prints `fun a ↦ b`
     ⟨`autoImplicit, false⟩,
     ⟨`relaxedAutoImplicit, false⟩]
-  -- consumers that pin a release tag download the prebuilt `Clean` library attached to that
-  -- release (see `.github/workflows/release-tag.yml`) instead of compiling it
+  -- consumers that pin a release tag download the prebuilt `Clean` and `Halo2` libraries
+  -- attached to that release (see `.github/workflows/release-tag.yml`) instead of compiling them
   preferReleaseBuild := true
   releaseRepo := "https://github.com/Verified-zkEVM/clean"
   -- one archive for all platforms, see `platformIndependent` below
@@ -25,9 +25,19 @@ lean_lib Clean where
 
 @[default_target]
 lean_lib Halo2 where
-  roots := #[`Clean.Halo2]
+  -- modules that `Clean.Halo2` does not import are roots of their own, so that the release archive
+  -- contains them
+  roots := #[`Clean.Halo2, `Clean.Halo2.CircuitTypeDeriving, `Clean.Halo2.Keygen.PdqsortCertify,
+    `Clean.Halo2.Keygen.PdqsortEvaluation, `Clean.Halo2.Keygen.SelectorBitsets,
+    `Clean.Halo2.Keygen.FloorPlanner.V1Evaluation]
   requiresModuleSystem := true
   platformIndependent := true
+
+-- examples are built in CI but are not part of the library that consumers download
+@[default_target]
+lean_lib CleanExamples where
+  globs := #[.submodules `Clean.Examples]
+  requiresModuleSystem := true
 
 lean_lib CleanTests where
   roots := #[`Clean.Test, `Clean.Specs.BLAKE3.ChunkProcessingTests]
