@@ -22,6 +22,8 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           build-args: "--wfail"
+      - name: Check that every module is reachable from a target
+        run: lake run checkCoverage
       - name: Build Halo2
         run: lake build --wfail Halo2
       - name: Build tests

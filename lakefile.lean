@@ -61,3 +61,34 @@ require CompElliptic from git
 
 require "leanprover-community" / "mathlib" @ git "v4.35.0"
 require CompPoly from git "https://github.com/Verified-zkEVM/CompPoly.git" @ "v4.35.0"
+
+/-- Fails if a Lean file under `Clean/` is not reachable from any library or executable of this
+package. CI never builds such a file, so it can break unnoticed. -/
+script checkCoverage do
+  let pkg ← getRootPackage
+  let mut todo : Array Module := pkg.leanExes.map (·.root)
+  for lib in pkg.leanLibs do
+    todo := todo ++ (← lib.getModuleArray)
+  let mut reached : Lean.NameSet := {}
+  while h : 0 < todo.size do
+    let mod := todo[todo.size - 1]
+    todo := todo.pop
+    if reached.contains mod.name then continue
+    reached := reached.insert mod.name
+    let header ← Lean.parseImports' (← IO.FS.readFile mod.leanFile) mod.leanFile.toString
+    for imp in header.imports do
+      if let some dep := pkg.findModule? imp.module then
+        todo := todo.push dep
+  let files := (← (pkg.dir / "Clean").walkDir).filter (·.extension == some "lean")
+  let mut unreached := #[]
+  for file in files.qsort (·.toString < ·.toString) do
+    let name ← Lean.moduleNameOfFileName file pkg.dir
+    unless reached.contains name do
+      unreached := unreached.push name
+  if unreached.isEmpty then
+    IO.println s!"all {files.size} modules under Clean/ are reachable from a target"
+    return 0
+  IO.eprintln "modules that no library or executable reaches:"
+  for name in unreached do
+    IO.eprintln s!"  {name}"
+  return 1
