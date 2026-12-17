@@ -3,7 +3,6 @@ module
 public import Clean.Circuit
 public import Clean.Circuit.Simplify
 public import Clean.Circuit.SimplifyFormal
-public import Clean.Circuit.Loops
 public import Clean.Circuit.StructuralLemmas
 public import Clean.Circuit.WitnessGeneration
 public import Clean.Circuit.WitnessExport
