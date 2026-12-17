@@ -49,3 +49,9 @@ We do not modify the default `[simp]` set. Instead, add simplification lemmas to
 - ❌ `@[simp] lemma my_simp_lemma : ...`
 
 Use `simp only [circuit_norm]` to apply circuit-specific simplifications.
+
+### 5. Module Organization
+
+`Clean.lean` imports the `Clean.Circuit` prelude and one aggregator per area (`Clean.Gadgets`, `Clean.Circomlib`, `Clean.Specs`, ...). An aggregator imports the entry point of each gadget, circuit or spec in its area, and its auxiliary modules come in transitively. Modules inside the library import the modules they need: `Clean.Circuit` is fine, an aggregator never is.
+
+Every file under `Clean/` must be reachable from a library or executable in `lakefile.lean`; `lake run checkCoverage` checks this in CI. Examples live under `Clean/Examples/` and are picked up by the `CleanExamples` glob.

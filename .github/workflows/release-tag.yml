@@ -34,7 +34,7 @@ jobs:
         do-release: true
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Attach the prebuilt `Clean` library to the release. Consumers that pin the release tag
+  # Attach the prebuilt `Clean` and `Halo2` libraries to the release. Consumers that pin the release tag
   # download it instead of compiling Clean, through `preferReleaseBuild` in `lakefile.lean`.
   publish-oleans:
     name: Publish prebuilt oleans
@@ -87,12 +87,12 @@ jobs:
           use-github-cache: false
           use-mathlib-cache: true
 
-      # `lake upload` packs the whole build directory, so build only the `Clean` library into an
-      # empty one: executables and tests would add platform-specific native code to the archive
-      - name: Build the library
+      # `lake upload` packs the whole build directory, so build only the consumer libraries into an
+      # empty one: examples, executables and tests would add size and platform-specific native code
+      - name: Build the libraries
         run: |
           rm -rf .lake/build
-          lake build --no-cache Clean
+          lake build --no-cache Clean Halo2
 
       - name: Pack and attach the archive
         env:

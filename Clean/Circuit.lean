@@ -12,3 +12,4 @@ public import Clean.Gadgets.Conditional
 public import Clean.Circuit.ExpressionPolynomial
 
 public import Clean.Circuit.ProvableOptional
+public import Clean.Circuit.Loops
