@@ -23,7 +23,7 @@ lean_lib Clean where
   -- validate on every platform
   platformIndependent := true
 
-@[default_target]
+-- not a default target: day-to-day work on the core library does not need it
 lean_lib Halo2 where
   roots := #[`Clean.Halo2]
   requiresModuleSystem := true

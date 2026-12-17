@@ -36,6 +36,8 @@ Clone this repo, and test that everything works by building:
 lake build
 ```
 
+This builds the core library and the examples. The Halo2 library is built separately with `lake build Halo2`.
+
 After that, we recommend open the repo in VSCode to get immediate inline feedback from the compiler while writing theorems.
 
 Make sure to install the `lean4` extension for VSCode!
