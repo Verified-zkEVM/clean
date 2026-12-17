@@ -32,5 +32,6 @@ public import Clean.Halo2.Tactics.CircuitProofStart2
 public import Clean.Halo2.Tactics.SubcircuitRw
 public import Clean.Halo2.Tactics.AbstractOutputs
 public import Clean.Halo2.Tactics.CircuitProofStart
+public import Clean.Halo2.CircuitTypeDeriving
 
 @[expose] public section

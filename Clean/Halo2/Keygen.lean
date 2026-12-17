@@ -5,7 +5,11 @@ public import Clean.Halo2.Keygen.CompressSelectors
 public import Clean.Halo2.Keygen.FloorPlanner.ConstantAllocation
 public import Clean.Halo2.Keygen.FloorPlanner.Simple
 public import Clean.Halo2.Keygen.FloorPlanner.V1SortCorrectness
+public import Clean.Halo2.Keygen.FloorPlanner.V1Evaluation
 public import Clean.Halo2.Keygen.PdqsortCorrectness
+public import Clean.Halo2.Keygen.PdqsortEvaluation
+public import Clean.Halo2.Keygen.PdqsortCertify
+public import Clean.Halo2.Keygen.SelectorBitsets
 public import Clean.Halo2.Keygen.PlannerTrace
 public import Clean.Halo2.Keygen.Projection
 public import Clean.Halo2.Keygen.PinnedCs

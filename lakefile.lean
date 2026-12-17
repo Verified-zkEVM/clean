@@ -25,11 +25,7 @@ lean_lib Clean where
 
 @[default_target]
 lean_lib Halo2 where
-  -- modules that `Clean.Halo2` does not import are roots of their own, so that the release archive
-  -- contains them
-  roots := #[`Clean.Halo2, `Clean.Halo2.CircuitTypeDeriving, `Clean.Halo2.Keygen.PdqsortCertify,
-    `Clean.Halo2.Keygen.PdqsortEvaluation, `Clean.Halo2.Keygen.SelectorBitsets,
-    `Clean.Halo2.Keygen.FloorPlanner.V1Evaluation]
+  roots := #[`Clean.Halo2]
   requiresModuleSystem := true
   platformIndependent := true
 
