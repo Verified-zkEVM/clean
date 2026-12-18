@@ -1,11 +1,8 @@
 module
 
-public import Std.Tactic.BVDecide
 public import Mathlib.Analysis.Normed.Ring.Lemmas
 public import Clean.Utils.Field
 public import Mathlib.Data.Nat.Bitwise
-public import Std.Tactic.BVDecide
-public meta import Std.Tactic.BVDecide.Reflect
 
 @[expose] public section
 def not64 (a : ℕ) : ℕ := a ^^^ 0xffffffffffffffff
@@ -93,16 +90,91 @@ lemma and_xor_sum (x0 x1 y0 y1 : ℕ) (hx0 : x0 < 2^8) (hy0 : y0 < 2^8) :
   congr; symm
   exact and_mul_two_pow
 
+private theorem div_two_testBit (z i : ℕ) : (z / 2).testBit i = z.testBit (i + 1) := by
+  have hz : z / 2 = z >>> 1 := by simp [Nat.shiftRight_eq_div_pow]
+  rw [hz, Nat.testBit_shiftRight]
+  exact congrArg z.testBit (Nat.add_comm 1 i)
+
+private theorem and_div_two (x y : ℕ) : (x &&& y) / 2 = (x / 2) &&& (y / 2) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  simp [div_two_testBit, Nat.testBit_and]
+
+private theorem or_div_two (x y : ℕ) : (x ||| y) / 2 = (x / 2) ||| (y / 2) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  simp [div_two_testBit, Nat.testBit_or]
+
+private theorem xor_div_two (x y : ℕ) : (x ^^^ y) / 2 = (x / 2) ^^^ (y / 2) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  simp [div_two_testBit, Nat.testBit_xor]
+
+private theorem decomp_two (z : ℕ) : z = 2 * (z / 2) + (if z.testBit 0 then 1 else 0) := by
+  have hm : z % 2 = if z.testBit 0 then 1 else 0 := by
+    rw [Nat.testBit_zero]
+    by_cases h : z % 2 = 1
+    · simp [h]
+    · simp [h]
+      omega
+  omega
+
+theorem two_mul_and_add_xor (x y : ℕ) : 2 * (x &&& y) + (x ^^^ y) = x + y := by
+  induction x using Nat.strongRecOn generalizing y with
+  | ind x ih =>
+    by_cases hx0 : x = 0
+    · subst hx0; simp
+    · have ih_step := ih (x / 2) (Nat.div_lt_self (Nat.pos_of_ne_zero hx0) (by decide)) (y / 2)
+      conv =>
+        lhs
+        rw [decomp_two (x &&& y), decomp_two (x ^^^ y), and_div_two, xor_div_two,
+          Nat.testBit_and, Nat.testBit_xor]
+      conv =>
+        rhs
+        rw [decomp_two x, decomp_two y]
+      cases x.testBit 0 <;> cases y.testBit 0 <;> simp <;> omega
+
+theorem two_mul_or_eq_add_add_xor (x y : ℕ) : 2 * (x ||| y) = x + y + (x ^^^ y) := by
+  induction x using Nat.strongRecOn generalizing y with
+  | ind x ih =>
+    by_cases hx0 : x = 0
+    · subst hx0; simp; omega
+    · have ih_step := ih (x / 2) (Nat.div_lt_self (Nat.pos_of_ne_zero hx0) (by decide)) (y / 2)
+      conv =>
+        lhs
+        rw [decomp_two (x ||| y), or_div_two, Nat.testBit_or]
+      conv =>
+        rhs
+        arg 1
+        rw [decomp_two x, decomp_two y]
+      conv =>
+        rhs
+        arg 2
+        rw [decomp_two (x ^^^ y), xor_div_two, Nat.testBit_xor]
+      cases x.testBit 0 <;> cases y.testBit 0 <;> simp <;> omega
+
 theorem not64_eq_sub {x : ℕ} (x_lt : x < 2^64) :
     not64 x = 2^64 - 1 - x := by
   rw [not64]
-  have h_u64 : (x.toUInt64 ^^^ 0xffffffffffffffff).toNat = (0xffffffffffffffff - x.toUInt64).toNat := by
-    apply congrArg UInt64.toNat
-    bv_decide
-  rw [UInt64.toNat_xor, UInt64.toNat_sub_of_le, Nat.toUInt64, UInt64.toNat_ofNat_of_lt' x_lt] at h_u64
-  exact h_u64
-  rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat_of_lt' x_lt]
-  exact Nat.le_pred_of_lt x_lt
+  change x ^^^ (2 ^ 64 - 1) = 2 ^ 64 - 1 - x
+  have h_disj : x &&& (x ^^^ (2 ^ 64 - 1)) = 0 := by
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_and, Nat.testBit_xor, Nat.zero_testBit]
+    by_cases hi : i < 64
+    · rw [Nat.testBit_two_pow_sub_one, decide_eq_true hi]
+      cases x.testBit i <;> rfl
+    · have hpow : 2 ^ 64 ≤ 2 ^ i := Nat.pow_le_pow_right (by decide) (by omega)
+      have hx_false : x.testBit i = false := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le x_lt hpow)
+      simp [hx_false]
+  have h_xor_self : x ^^^ (x ^^^ (2 ^ 64 - 1)) = 2 ^ 64 - 1 := by
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_xor]
+    cases x.testBit i <;> cases (2 ^ 64 - 1).testBit i <;> rfl
+  have h_sum := two_mul_and_add_xor x (x ^^^ (2 ^ 64 - 1))
+  rw [h_disj, h_xor_self] at h_sum
+  omega
 
 -- Bitwise AND theorems
 

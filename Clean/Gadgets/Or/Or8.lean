@@ -2,6 +2,7 @@ module
 
 public import Clean.Circuit
 public import Clean.Gadgets.Xor.ByteXorTable
+import Clean.Utils.Bitwise
 
 @[expose] public section
 
@@ -36,33 +37,9 @@ def main (input : Var Inputs (F p)) : Circuit (F p) (Expression (F p)) := do
 -- OR / XOR identity that justifies the circuit
 private theorem or_times_two_sub_xor {x y : ℕ} (hx : x < 256) (hy : y < 256) :
     2 * (x ||| y) = x + y + (x ^^^ y) := by
-  -- proof strategy: prove a UInt16 version of the identity using `bv_decide`,
-  -- and show that the UInt16 identity is the same as the Nat version since everything is small enough
-  let x16 := x.toUInt16
-  let y16 := y.toUInt16
-  have h_u16 : (2 * (x16 ||| y16)).toNat = (x16 + y16 + (x16 ^^^ y16)).toNat := by
-    apply congrArg UInt16.toNat
-    bv_decide
-
-  have hx16 : x.toUInt16.toNat = x := UInt16.toNat_ofNat_of_lt (by linarith)
-  have hy16 : y.toUInt16.toNat = y := UInt16.toNat_ofNat_of_lt (by linarith)
-  have h_or_byte : x ||| y < 256 := Nat.or_lt_two_pow (n:=8) hx hy
-  have h_xor_byte : x ^^^ y < 256 := Nat.xor_lt_two_pow (n:=8) hx hy
-
-  have h_mod_2_to_16 : (2 * (x ||| y)) % 2^16 = (x + y + (x ^^^ y)) % 2^16 := by
-    conv_lhs => rw [←hx16, ←hy16]
-    conv_rhs => rw [←hx16, ←hy16]
-    simp only [x16, y16] at h_u16
-    simp only [← UInt16.toNat_or]
-    norm_num at h_u16 ⊢
-    rw [Nat.mod_eq_of_lt (show x < 65536 by omega), Nat.mod_eq_of_lt (show y < 65536 by omega)]
-      at h_u16 ⊢
-    exact h_u16
-
-  have h_lhs : 2 * (x ||| y) < 2^16 := by linarith
-  have h_rhs : x + y + (x ^^^ y) < 2^16 := by linarith
-  rw [Nat.mod_eq_of_lt h_lhs, Nat.mod_eq_of_lt h_rhs] at h_mod_2_to_16
-  exact h_mod_2_to_16
+  have _ := hx
+  have _ := hy
+  exact two_mul_or_eq_add_add_xor x y
 
 private theorem or_times_two_sub_xor' {x y : ℕ} (hx : x < 256) (hy : y < 256) :
     2 * (x ||| y) - x - y = (x ^^^ y) := by
