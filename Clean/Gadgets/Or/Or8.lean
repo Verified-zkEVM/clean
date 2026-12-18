@@ -34,22 +34,14 @@ def main (input : Var Inputs (F p)) : Circuit (F p) (Expression (F p)) := do
   lookup ByteXorTable (input.x, input.y, xor)
   return or
 
--- OR / XOR identity that justifies the circuit
-private theorem or_times_two_sub_xor {x y : ℕ} (hx : x < 256) (hy : y < 256) :
-    2 * (x ||| y) = x + y + (x ^^^ y) := by
-  have _ := hx
-  have _ := hy
-  exact two_mul_or_eq_add_add_xor x y
-
-private theorem or_times_two_sub_xor' {x y : ℕ} (hx : x < 256) (hy : y < 256) :
+-- OR / XOR identities from `two_mul_or_eq_add_add_xor`
+private theorem or_times_two_sub_xor' {x y : ℕ} :
     2 * (x ||| y) - x - y = (x ^^^ y) := by
-  have := or_times_two_sub_xor hx hy
+  have := two_mul_or_eq_add_add_xor x y
   omega
 
--- corollaries that we also need
-
-private theorem two_or_ge_add {x y : ℕ} (hx : x < 256) (hy : y < 256) : 2 * (x ||| y) ≥ x + y := by
-  have h := or_times_two_sub_xor hx hy
+private theorem two_or_ge_add {x y : ℕ} : 2 * (x ||| y) ≥ x + y := by
+  have h := two_mul_or_eq_add_add_xor x y
   linarith
 
 -- some helper lemmas about 2
@@ -81,7 +73,7 @@ theorem soundness : Soundness (Input:=Inputs) (Output:=field) (F p) main Assumpt
       have sum_bound : (x + y).val + xor.val < p := by
         rw [x_y_val, h_xor]
         have : x.val + y.val + (x.val ^^^ y.val) ≤ 2 * 255 := by
-          have h := or_times_two_sub_xor hx_byte hy_byte
+          have h := two_mul_or_eq_add_add_xor x.val y.val
           have or_le : x.val ||| y.val ≤ 255 := by
             have : x.val ||| y.val < 256 := Nat.or_lt_two_pow (n:=8) hx_byte hy_byte
             omega
@@ -92,7 +84,7 @@ theorem soundness : Soundness (Input:=Inputs) (Output:=field) (F p) main Assumpt
       rw [ZMod.val_add_of_lt sum_bound, x_y_val, h_xor]
 
     have two_or : (2*w).val = 2*(x.val ||| y.val) := by
-      rw [two_or_field, x_y_xor_val, or_times_two_sub_xor hx_byte hy_byte]
+      rw [two_or_field, x_y_xor_val, two_mul_or_eq_add_add_xor x.val y.val]
     have two_mul_val : (2*w).val = 2*w.val := FieldUtils.mul_nat_val_of_dvd 2
       (by linarith [p_large_enough.elim]) two_or
     rw [two_mul_val] at two_or
@@ -125,7 +117,7 @@ theorem completeness : Completeness (Input:=Inputs) (Output:=field) (F p) main A
 
   have two_or_ge : (2*w).val ≥ (input_x + input_y).val := by
     rw [two_or_val, x_y_val]
-    exact two_or_ge_add hx_byte hy_byte
+    exact two_or_ge_add
 
   simp only [w]
   rw [← or_times_two_sub_xor']
@@ -148,8 +140,6 @@ theorem completeness : Completeness (Input:=Inputs) (Output:=field) (F p) main A
       · calc
           _ ≤ ZMod.val (input_x + input_y) := by linarith
           _ ≤ _ := by omega
-  · omega
-  · omega
 
 def circuit : FormalCircuit (F p) Inputs field :=
   { main, elaborated, Assumptions, Spec, soundness, completeness }

@@ -34,20 +34,13 @@ def main (input : Var Inputs (F p)) : Circuit (F p) (Expression (F p)) := do
   lookup ByteXorTable (input.x, input.y, xor)
   return and
 
--- AND / XOR identity that justifies the circuit
+-- corollaries from `two_mul_and_add_xor`
 
-theorem and_times_two_add_xor {x y : ℕ} (hx : x < 256) (hy : y < 256) : 2 * (x &&& y) + (x ^^^ y) = x + y := by
-  have _ := hx
-  have _ := hy
-  exact two_mul_and_add_xor x y
+theorem xor_le_add {x y : ℕ} : x ^^^ y ≤ x + y := by
+  rw [←two_mul_and_add_xor x y]; linarith
 
--- corollaries that we also need
-
-theorem xor_le_add {x y : ℕ} (hx : x < 256) (hy : y < 256) : x ^^^ y ≤ x + y := by
-  rw [←and_times_two_add_xor hx hy]; linarith
-
-theorem two_and_le_add {x y : ℕ} (hx : x < 256) (hy : y < 256) : 2 * (x &&& y) ≤ x + y := by
-  rw [←and_times_two_add_xor hx hy]; linarith
+theorem two_and_le_add {x y : ℕ} : 2 * (x &&& y) ≤ x + y := by
+  rw [←two_mul_and_add_xor x y]; linarith
 
 -- some helper lemmas about 2
 lemma val_two : (2 : F p).val = 2 := val_lt_p 2 (by linarith [p_large_enough.elim])
@@ -75,12 +68,12 @@ theorem soundness : Soundness (Input:=Inputs) (Output:=field) (F p) main Assumpt
   have x_y_val : (x + y).val = x.val + y.val := by field_to_nat
   have z_lt : z.val ≤ (x + y).val := by
     rw [h_xor, x_y_val]
-    exact xor_le_add hx_byte hy_byte
+    exact xor_le_add
   have x_y_z_val : (x + y - z).val = x.val + y.val - z.val := by
     rw [ZMod.val_sub z_lt, x_y_val]
 
   have two_and : (2*w).val = 2*(x.val &&& y.val) := by
-    rw [two_and_field, x_y_z_val, h_xor, ←and_times_two_add_xor hx_byte hy_byte, Nat.add_sub_cancel]
+    rw [two_and_field, x_y_z_val, h_xor, ←two_mul_and_add_xor x.val y.val, Nat.add_sub_cancel]
 
   clear two_and_field x_y_val x_y_z_val h_xor z_lt
 
@@ -115,10 +108,10 @@ theorem completeness : Completeness (Input:=Inputs) (Output:=field) (F p) main A
   have x_y_val : (x + y).val = x.val + y.val := by field_to_nat
   have two_and_lt : (2*w).val ≤ (x + y).val := by
     rw [two_and_val, x_y_val]
-    exact two_and_le_add hx_byte hy_byte
+    exact two_and_le_add
 
   rw [ZMod.val_sub two_and_lt, x_y_val, two_and_val,
-    ←and_times_two_add_xor hx_byte hy_byte, add_comm, Nat.add_sub_cancel]
+    ←two_mul_and_add_xor x.val y.val, add_comm, Nat.add_sub_cancel]
 
 def circuit : FormalCircuit (F p) Inputs field :=
   { main, elaborated, Assumptions, Spec, soundness, completeness }
