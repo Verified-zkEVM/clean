@@ -96,9 +96,8 @@ def fibonacciCase : Except String String :=
 open Examples.FemtoCairo FlatAirTestData in
 def femtoCairoCase : Except String String :=
   let ens := FlatAir.formalEnsemble testProgram testProgram_valid memorySize_lt
-  let memory : fields 8 Fb := #v[0, 5, 3, 7, 2, 10, 0, 0]
-  expectedToRust "FEMTOCAIRO" ens.ensemble publicInput memory
-    (FlatAir.femtoCairoGenerate testProgram testProgram_valid memorySize_lt memory publicInput
+  expectedToRust "FEMTOCAIRO" ens.ensemble publicInput testMemory
+    (FlatAir.femtoCairoGenerate testProgram testProgram_valid memorySize_lt testMemory publicInput
       1000)
 
 def opcodeVmCase : Except String String :=

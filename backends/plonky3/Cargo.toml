@@ -5,22 +5,23 @@ edition = "2021"
 
 [dependencies]
 # Plonky3 dependencies pinned to one revision.
-p3-air = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-batch-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-challenger = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-commit = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-matrix = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-lookup = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-uni-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-util = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
+p3-air = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-batch-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-challenger = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-commit = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-matrix = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-lookup = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-uni-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-util = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+rand_core = "0.10"
 
 [dev-dependencies]
-p3-baby-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-koala-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-dft = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-merkle-tree = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
-p3-symmetric = { git = "https://github.com/Plonky3/Plonky3", rev = "0571a85" }
+p3-baby-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-koala-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-dft = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-merkle-tree = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
+p3-symmetric = { git = "https://github.com/Plonky3/Plonky3", rev = "62b2503" }
 rand = "0.10"
 serde_json = "1.0"

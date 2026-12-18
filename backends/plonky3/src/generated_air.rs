@@ -51,7 +51,7 @@ pub enum EnsembleShapeError {
         component: usize,
         height: usize,
     },
-    /// A trace height exceeds the largest the PCS supports.
+    /// The extended trace height (including any blinding rows) exceeds the PCS limit.
     MaximumTraceHeight {
         log_height: usize,
         log_maximum: usize,
@@ -76,8 +76,10 @@ pub enum EnsembleShapeError {
     },
     /// Computing the lookups of the statement's demand-generated components failed.
     Setup,
-    /// The configuration is zero-knowledge, which the backend doesn't support.
-    ZeroKnowledge,
+    /// The PCS hiding mode differs from the requested key mode.
+    WrongZkMode {
+        expected: bool,
+    },
     /// Two interactions on a channel have messages of different widths.
     ChannelWidth {
         channel: &'static str,

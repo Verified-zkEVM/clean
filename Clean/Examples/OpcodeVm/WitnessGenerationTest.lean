@@ -23,9 +23,9 @@ def result (final : F pBabybear) : Except String (List ℕ × Bool × Bool) :=
 
 /--
 Each state goes to the table of the opcode at its `pc`: six rows in the `add` table, padded to
-eight, and four in the `mul` table. The program table has sixteen rows.
+eight, and four in the `mul` table. The program table has 32 rows.
 -/
-example : result (run exampleProgram 2) = .ok ([8, 4, 16], true, true) := by native_decide
+example : result (run exampleProgram 2) = .ok ([8, 4, 32], true, true) := by native_decide
 
 /-- A wrong final accumulator leaves the final state unanswered. -/
 example :

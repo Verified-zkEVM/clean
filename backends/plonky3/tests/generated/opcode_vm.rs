@@ -228,7 +228,7 @@ pub mod component_2 {
     pub const WIDTH: usize = 4;
 
     pub const FIXED_COLUMNS: &[usize] = &[0, 1, 2];
-    pub const FIXED_HEIGHT: usize = 16;
+    pub const FIXED_HEIGHT: usize = 32;
 
     pub fn fixed_row<F: WitnessField>(row_index: u64) -> Vec<F> {
         let row: &[F] = &[];
@@ -301,7 +301,7 @@ pub mod component_2 {
         Mode::Preallocated {
             channel: "program",
             trigger: Direction::Pull,
-            rows: 16,
+            rows: 32,
             row_of: row_of::<F>,
             multiplicity: 3,
         }
