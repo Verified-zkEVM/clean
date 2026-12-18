@@ -693,6 +693,201 @@ partial def collectUnfoldableCircuitDecls
     | _ => return decls
   go e decls
 
+/-- Unfold non-`Circuit` circuit-bundle wrappers *in place* at active metadata projection sites
+(at most one definitional step per active site), without adding bundle names to a global
+`SimpTheorems` set and without descending into unreduced scrutinees (such as `if`/`match` branches,
+constructors, proof terms, or child `.main` bodies).
+
+Because unfolding is scoped strictly to each active projection site rather than broadcast globally
+through `dsimp`, unfolding a leaf bundle inside one active call (e.g. a chained `concat`/`weakenSpec`
+subcircuit) cannot unfold unrelated occurrences of the same bundle inside unreduced branches
+elsewhere in the same expression. -/
+partial def unfoldActiveBundleHeadsOnce
+    (e : Expr) (noUnfold : Array Name) (bundleTypes : Array Name) :
+    MetaM (Expr × Array Name) := do
+  let env ← getEnv
+  let summaryProjs : List Name := [``Circuit.output, ``Circuit.localLength, ``Circuit.operations]
+  let formalBaseAccessors : List Name :=
+    [`Clean.FormalCircuitBase.localLength,
+     `Clean.FormalCircuitBase.output,
+     `Clean.FormalCircuitBase.channelsWithGuarantees]
+  let isMetadataStruct (structName : Name) : Bool :=
+    structName == ``ElaboratedCircuit ||
+    structName == ``ExplicitCircuit ||
+    structName == ``ExplicitCircuits ||
+    bundleTypes.contains structName
+  let projStruct? (fnName : Name) : Option (Name × Nat) :=
+    match env.getProjectionFnInfo? fnName with
+    | some info =>
+      match env.find? info.ctorName with
+      | some (.ctorInfo ci) => some (ci.induct, info.numParams)
+      | _ => none
+    | none => none
+  let formalBaseArgPos? (fnName : Name) : Option Nat :=
+    if !formalBaseAccessors.contains fnName then none
+    else match env.find? fnName with
+      | some info =>
+        let rec scan (ty : Expr) (idx : Nat) : Option Nat :=
+          match ty with
+          | .forallE _ dom body _ =>
+            if (resultTypeHead? dom).any bundleTypes.contains then some idx
+            else scan body (idx + 1)
+          | .mdata _ b => scan b idx
+          | _ => none
+        scan info.type 0
+      | none => none
+  let metadataAppProj? (t : Expr) : Option (Name × Nat) :=
+    if let .const fnName _ := t.getAppFn.consumeMData then
+      let args := t.getAppArgs
+      if let some (structName, numParams) := projStruct? fnName then
+        if isMetadataStruct structName && numParams < args.size then
+          some (structName, numParams)
+        else none
+      else if let some pos := formalBaseArgPos? fnName then
+        if pos < args.size then some (`Clean.FormalCircuitBase, pos) else none
+      else none
+    else none
+  let isMetadataProj (t : Expr) : Bool :=
+    let t := t.consumeMData
+    match t with
+    | .proj structName _ _ => isMetadataStruct structName
+    | _ => (metadataAppProj? t).isSome
+  -- Replace `oldBase` with `newBase` only if `t` is a metadata projection chain whose innermost
+  -- scrutinee is syntactically equal to `oldBase` (keeps `ElaboratedCircuit`'s `main` parameter
+  -- syntactically synchronized when its sibling `self` scrutinee unfolds).
+  let rec syncMetadataChain (t oldBase newBase : Expr) : Expr :=
+    let t0 := t.consumeMData
+    if t0 == oldBase then newBase
+    else match t0 with
+      | .proj structName idx b =>
+        if isMetadataStruct structName then
+          let b' := syncMetadataChain b oldBase newBase
+          if b' == b then t else .proj structName idx b'
+        else t
+      | _ =>
+        if let some (_, pos) := metadataAppProj? t0 then
+          let fn := t0.getAppFn
+          let args := t0.getAppArgs
+          let s := args[pos]!
+          let s' := syncMetadataChain s oldBase newBase
+          if s' == s then t else mkAppN fn (args.set! pos s')
+        else t
+  let unfoldBundleHead? (s : Expr) : MetaM (Option (Expr × Name)) := do
+    let s0 := s.consumeMData
+    let .const declName _ := s0.getAppFn.consumeMData | return none
+    if env.isProjectionFn declName then return none
+    unless ← isUnfoldableCircuitDecl declName (some noUnfold) (some bundleTypes) do
+      return none
+    let some u ← withTransparency .default <| unfoldDefinition? s0 | return none
+    let u := u.headBeta
+    if u.getAppFn.consumeMData.isConstOf declName then return none
+    return some (u, declName)
+  let unfoldedRef ← IO.mkRef (#[] : Array Name)
+  let recordUnfolded (declName : Name) : MetaM Unit :=
+    unfoldedRef.modify fun acc => if acc.contains declName then acc else acc.push declName
+  -- Single DAG-preserving memoization cache shared across the entire pass (including recursive
+  -- visits of non-scrutinee projection arguments), so shared subcircuits like `BLAKE3.G` stay O(N).
+  let cacheRef ← IO.mkRef ({} : Std.HashMap ExprStructEq Expr)
+  let rec unfoldChain (visitArg : Expr → MetaM Expr) (t : Expr) :
+      MetaM (Expr × Option (Expr × Expr)) := do
+    let t0 := t.consumeMData
+    match t0 with
+    | .proj structName idx b =>
+      if isMetadataStruct structName then
+        if isMetadataProj b then
+          let (b', repl?) ← unfoldChain visitArg b
+          return (if b' == b then t else .proj structName idx b', repl?)
+        else if let some (u, declName) ← unfoldBundleHead? b then
+          recordUnfolded declName
+          return (.proj structName idx u, some (b.consumeMData, u))
+        else
+          return (t, none)
+      else
+        return (t, none)
+    | _ =>
+      let some (structName, pos) := metadataAppProj? t0 | return (t, none)
+      let fn := t0.getAppFn
+      let mut args := t0.getAppArgs
+      let scrutinee := args[pos]!
+      let (scrutinee', repl?) ←
+        if isMetadataProj scrutinee then
+          unfoldChain visitArg scrutinee
+        else if let some (u, declName) ← unfoldBundleHead? scrutinee then
+          recordUnfolded declName
+          pure (u, some (scrutinee.consumeMData, u))
+        else
+          pure (scrutinee, none)
+      let mut changed := scrutinee' != scrutinee
+      if changed then
+        args := args.set! pos scrutinee'
+      if structName == ``ElaboratedCircuit && 6 < pos then
+        if let some (oldBase, newBase) := repl? then
+          let mainArg := args[6]!
+          let mainArg' := syncMetadataChain mainArg oldBase newBase
+          if mainArg' != mainArg then
+            args := args.set! 6 mainArg'
+            changed := true
+      for i in [pos + 1 : args.size] do
+        let arg := args[i]!
+        let arg' ← visitArg arg
+        if arg' != arg then
+          args := args.set! i arg'
+          changed := true
+      return (if changed then mkAppN fn args else t, repl?)
+  let rec visit (expr : Expr) : MetaM Expr := do
+    let key : ExprStructEq := expr
+    if let some cached := (← cacheRef.get).get? key then
+      return cached
+    let res ← do
+      let expr0 := expr.consumeMData
+      let isSummary :=
+        if let .const fnName _ := expr0.getAppFn.consumeMData then
+          summaryProjs.contains fnName
+        else false
+      if expr0.isForall || isSummary then
+        pure expr
+      else if isMetadataProj expr0 then
+        let (expr', _) ← unfoldChain visit expr0
+        pure expr'
+      else
+        match expr with
+        | .app .. =>
+          let fn := expr.getAppFn
+          let args := expr.getAppArgs
+          let fn' ← visit fn
+          let mut changed := fn' != fn
+          let mut args' := args
+          for i in [0 : args.size] do
+            let a := args[i]!
+            let a' ← visit a
+            if a' != a then
+              args' := args'.set! i a'
+              changed := true
+          pure (if changed then mkAppN fn' args' else expr)
+        | .lam .. =>
+          lambdaTelescope expr fun xs body => do
+            let body' ← visit body
+            if body' == body then pure expr else mkLambdaFVars xs body'
+        | .letE n t v b _ =>
+          let v' ← visit v
+          withLetDecl n t v' fun fvar => do
+            let body := b.instantiate1 fvar
+            let body' ← visit body
+            if v' == v && body' == body then pure expr
+            else mkLetFVars #[fvar] body' (usedLetOnly := false)
+        | .mdata m b =>
+          let b' ← visit b
+          pure (if b' == b then expr else .mdata m b')
+        | .proj s idx b =>
+          let b' ← visit b
+          pure (if b' == b then expr else .proj s idx b')
+        | _ => pure expr
+    cacheRef.modify (·.insert key res)
+    return res
+  let e' ← visit e
+  let unfolded ← unfoldedRef.get
+  return (e', unfolded)
+
 /-- The `@[explicit_circuit_constructor]` lemma whose conclusion `ExplicitCircuit <c>` keys on
 `head` (the head constant of `<c>`), if any. -/
 def explicitConstructorFor? (head : Name) : MetaM (Option Name) := do
@@ -880,13 +1075,19 @@ selected fields before constructing the final record:
 * `localLength`
 * `output`
 * `channelsWithGuarantees`
-* `channelsWithRequirements`
 
-Normalization is deliberately targeted.  It first performs one `dsimp` pass using
-`explicit_circuit_norm` plus unfoldable circuit-family definitions found in the current metadata
-expression.  Then it runs a `simp` pass using the same extensible `explicit_circuit_norm` theorem and
-simproc sets.  This gives users a single place to add safe metadata-normalization rules while
-avoiding broad `Meta.reduce`/`whnf` on large circuits.
+Normalization is deliberately targeted and asymmetric across metadata fields.  All `dsimp`/`simp`
+passes share a single `[explicit_circuit_norm]` context at `.instances` transparency (never adding
+user bundle or `.main` definitions to a global `SimpTheorems` unfold set), while non-`Circuit`
+bundle wrappers are unfolded *in place* only at active metadata projection sites
+(`unfoldActiveBundleHeadsOnce`), stopping at `Circuit.{output,localLength,operations}` boundaries
+and never descending into unreduced scrutinees (such as branches, constructors, or proof terms).
+`output` performs at most one shallow site-unfold step so subcircuit chains preserve their
+abstraction boundaries (while reducing any residual nested `localLength` subterms in offset
+expressions), whereas `localLength` and `channelsWithGuarantees` iterate site-scoped unfolding and
+`dsimp` to a fixpoint (bounded to 32 iterations).  Each field finishes with `simp` at `.instances`
+transparency using `explicit_circuit_norm`, avoiding broad `Meta.reduce`/`whnf` and preventing
+default-transparency inlining of plain `.main` definitions.
 
 The generated `localLength_eq` and `output_eq` proofs reuse the normalization proofs produced while
 constructing the stored fields.  Structural consistency and channel-lawfulness proofs are delegated
@@ -942,32 +1143,16 @@ elab "elaborate_circuit" : tactic => withMainContext do
     ext.getTheorems
   let congrThms ← getSimpCongrTheorems
 
-  -- Read the unfold-eligibility label sets once and pass them to `isUnfoldableCircuitDecl` below:
-  -- `collectUnfoldable` checks it per `Expr` node, so we avoid re-reading the attributes each time.
+  -- Read the unfold-eligibility label sets once and pass them to `unfoldActiveBundleHeadsOnce`.
   let unfoldTypeHeads ← labelled `explicit_circuit_unfold_type
+  let bundleTypeHeads := unfoldTypeHeads.filter (· != ``Circuit)
   let noUnfoldHeads ← labelled `explicit_circuit_no_unfold
 
-  -- Build a `dsimp` context from `[explicit_circuit_norm]` plus the user
-  -- declarations found in the inferred explicit proof and the target circuit.
-  let mkDsimpCtx (decls : Array Name) : MetaM Simp.Context := do
-    let mut thms := explicitThms
-    for decl in decls do
-      thms ← thms.addDeclToUnfold decl
-    -- `instances := true`: since Lean 4.29, simp/dsimp no longer visit instance arguments or
-    -- unfold class projections applied to instances by default; without this, child metadata
-    -- like `ElaboratedCircuit.localLength <sub>.main …` stays stuck (e.g. Keccak ThetaC).
-    Simp.mkContext { zeta := true, beta := true, proj := true, iota := true, instances := true }
-      (simpTheorems := #[thms]) congrThms
-
-  -- Normalize the inferred explicit metadata once with the common unfold set.  The
-  -- field projections below read from this pre-normalized term, avoiding four
-  -- repeated reductions of the same explicit proof.
-  let commonDecls ← collectUnfoldableCircuitDecls explicit
-    (← collectUnfoldableCircuitDecls main #[] (some noUnfoldHeads) (some unfoldTypeHeads))
-    (some noUnfoldHeads) (some unfoldTypeHeads)
-  let commonDsimpCtx ← mkDsimpCtx commonDecls
-  let explicitMetadata := (← dsimp explicit commonDsimpCtx).1
-
+  -- Shared `dsimp`/`simp` context from `[explicit_circuit_norm]` only (no global user bundle
+  -- or `.main` unfold entries).
+  -- `instances := true`: since Lean 4.29, simp/dsimp no longer visit instance arguments or
+  -- unfold class projections applied to instances by default; without this, child metadata
+  -- like `ElaboratedCircuit.localLength <sub>.main …` stays stuck (e.g. Keccak ThetaC).
   let simpCtx ← Simp.mkContext { zeta := true, beta := true, proj := true, iota := true, instances := true }
     (simpTheorems := #[explicitThms]) congrThms
   let simpProcs ← do
@@ -975,23 +1160,25 @@ elab "elaborate_circuit" : tactic => withMainContext do
       | throwError "unknown simproc attribute explicit_circuit_norm"
     pure #[(← ext.getSimprocs)]
 
-  -- Finish normalizing each metadata projection with the same targeted rules.  The
-  -- common unfold set is also used for the debug output, which is copyable Lean
-  -- syntax, e.g.
-  --   dsimp only [explicit_circuit_norm, Foo.main, Bar.circuit]
-  -- so a failing or slow normalization step can be replayed in a source file.
-  let normalizeExplicit (label : String) (e : Expr) : TacticM Expr := do
-    let debug := (← getOptions).getBool `debug.elaborateCircuit false
-    if debug then
-      let declNames := String.intercalate ", " (commonDecls.toList.map fun decl => toString decl)
-      let simpArgs := if declNames.isEmpty then "explicit_circuit_norm" else s!"explicit_circuit_norm, {declNames}"
-      logInfo m!"elaborate_circuit {label}:
-  dsimp only [{simpArgs}]"
-    return (← dsimp e commonDsimpCtx).1
+  -- Normalize the inferred explicit metadata once with `[explicit_circuit_norm]` so the field
+  -- projections below do not repeat whole-proof normalization.  Bundle wrappers stay folded here
+  -- and are unfolded in place at each active metadata projection site below.
+  let explicitMetadata := (← withTransparency .instances <| dsimp explicit simpCtx).1
 
-  let normalizeExplicitSimp (label : String) (e : Expr) : TacticM (Expr × Expr) := do
-    let e' ← normalizeExplicit label e
-    let r ← Lean.Meta.simp e' simpCtx simpProcs
+  let logDebug (label : String) (unfolded : Array Name) : TacticM Unit := do
+    if (← getOptions).getBool `debug.elaborateCircuit false then
+      let declNames := String.intercalate ", " (unfolded.toList.map fun decl => toString decl)
+      let details :=
+        if declNames.isEmpty then "dsimp only [explicit_circuit_norm]"
+        else s!"dsimp only [explicit_circuit_norm] + site-unfold [{declNames}]"
+      logInfo m!"elaborate_circuit {label}:
+  {details}"
+
+  -- Run field-level `simp` at `.instances` transparency so `@[reducible]` definitions and
+  -- `@[instance_reducible]` instances reduce, while plain semireducible circuit `.main` defs
+  -- behind `Circuit.output` stay opaque rather than being inlined via default-transparency `whnf`.
+  let finishSimp (e e' : Expr) : TacticM (Expr × Expr) := do
+    let r ← withTransparency .instances <| Lean.Meta.simp e' simpCtx simpProcs
     let simpProof ← match r.1.proof? with
       | some proof => pure proof
       | none => mkEqRefl e'
@@ -1002,28 +1189,89 @@ elab "elaborate_circuit" : tactic => withMainContext do
       #[type, e, e', r.1.expr, dsimpProof, simpProof]
     return (r.1.expr, proof)
 
+  let localLengthHeads : List Name :=
+    [``ElaboratedCircuit.localLength, `Clean.FormalCircuitBase.localLength,
+     ``ExplicitCircuits.localLength, ``ExplicitCircuit.localLength]
+
+  let isLocalLengthSubterm (sub : Expr) : Bool :=
+    match sub.getAppFn.consumeMData with
+    | .const fnName _ => localLengthHeads.contains fnName
+    | .proj structName idx _ => structName == ``ElaboratedCircuit && idx == 0
+    | _ => false
+
+  let hasLocalLengthSubterm (e : Expr) : Bool :=
+    (e.find? fun sub =>
+      match sub with
+      | .const n _ => localLengthHeads.contains n
+      | .proj structName idx _ => structName == ``ElaboratedCircuit && idx == 0
+      | _ => false).isSome
+
+  -- Bounded (≤ 32 iterations) transitive fixpoint alternating site-scoped bundle unfolding
+  -- (`unfoldActiveBundleHeadsOnce`) with `[explicit_circuit_norm]` `dsimp`.
+  let dsimpDeepLoop (e : Expr) : TacticM (Expr × Array Name) := do
+    let mut e' := (← withTransparency .instances <| dsimp e simpCtx).1
+    let mut unfolded : Array Name := #[]
+    for _ in [0:32] do
+      let (eNext, stepUnfolded) ← unfoldActiveBundleHeadsOnce e' noUnfoldHeads bundleTypeHeads
+      if stepUnfolded.isEmpty then break
+      for n in stepUnfolded do
+        if !unfolded.contains n then unfolded := unfolded.push n
+      e' := (← withTransparency .instances <| dsimp eNext simpCtx).1
+    return (e', unfolded)
+
+  -- Shallow field normalization (for `output`): run at most one site-scoped bundle unfold step so
+  -- subcircuit chains preserve their abstraction boundary, then reduce any residual nested
+  -- `localLength` subterms in offset expressions via `dsimpDeepLoop` without deep-unfolding `output`.
+  let normalizeExplicitShallow (label : String) (e : Expr) : TacticM (Expr × Expr) := do
+    let mut e' := (← withTransparency .instances <| dsimp e simpCtx).1
+    let (eNext, shallowUnfolded) ← unfoldActiveBundleHeadsOnce e' noUnfoldHeads bundleTypeHeads
+    if !shallowUnfolded.isEmpty then
+      e' := (← withTransparency .instances <| dsimp eNext simpCtx).1
+    logDebug label shallowUnfolded
+    if hasLocalLengthSubterm e' then
+      let nestedUnfoldedRef ← IO.mkRef (#[] : Array Name)
+      e' ← Meta.transform e' (pre := fun sub => do
+        if isLocalLengthSubterm sub then
+          let (reduced, subUnfolded) ← dsimpDeepLoop sub
+          if !subUnfolded.isEmpty then
+            nestedUnfoldedRef.modify fun acc =>
+              subUnfolded.foldl (fun a n => if a.contains n then a else a.push n) acc
+          return .done reduced
+        return .continue)
+      let nestedUnfolded ← nestedUnfoldedRef.get
+      if !nestedUnfolded.isEmpty then
+        logDebug s!"{label} (nested localLength)" nestedUnfolded
+    finishSimp e e'
+
+  -- Transitive field normalization (for `localLength` and `channelsWithGuarantees`).
+  let normalizeExplicitDeep (label : String) (e : Expr) : TacticM (Expr × Expr) := do
+    let (e', unfolded) ← dsimpDeepLoop e
+    logDebug label unfolded
+    finishSimp e e'
+
   -- Store a simplified elaborated `localLength`.  We start from
   --   explicit.localLength input 0
   -- because an `ElaboratedCircuit` local length should not depend on the offset.
   -- The normalizer also returns a proof from the explicit metadata expression to
   -- the stored expression; keep it so the field proof does not normalize again.
-  let (localLengthFun, localLengthNormProof) ← withLocalDeclD `input varInputType fun input => do
+  let (localLengthFun, localLengthNormProof) ←
+      withLocalDeclD `input varInputType fun input => do
     let zero := mkNatLit 0
     let ll ←
       mkAppOptM ``ExplicitCircuits.localLength #[none, none, none, none, main, explicitMetadata, input, zero]
-    let (ll, proof) ← normalizeExplicitSimp "localLength" ll
+    let (ll, proof) ← normalizeExplicitDeep "localLength" ll
     let localLengthFun ← mkLambdaFVars #[input] ll
     let localLengthNormProof ← mkLambdaFVars #[input] proof
     return (localLengthFun, localLengthNormProof)
 
   -- Store a simplified elaborated `output`.  Unlike `localLength`, output is a
-  -- function of both the input variables and the current offset.  Again, keep the
-  -- normalization proof for the corresponding `output_eq` field.
+  -- function of both the input variables and the current offset.  Keep unfolding
+  -- shallow so subcircuit chains preserve their abstraction boundary.
   let (outputFun, outputNormProof) ← withLocalDeclD `input varInputType fun input => do
     withLocalDeclD `offset natType fun offset => do
       let out ←
         mkAppOptM ``ExplicitCircuits.output #[none, none, none, none, main, explicitMetadata, input, offset]
-      let (out, proof) ← normalizeExplicitSimp "output" out
+      let (out, proof) ← normalizeExplicitShallow "output" out
       let outputFun ← mkLambdaFVars #[input, offset] out
       let outputNormProof ← mkLambdaFVars #[input, offset] proof
       return (outputFun, outputNormProof)
@@ -1080,7 +1328,7 @@ elab "elaborate_circuit" : tactic => withMainContext do
     withLocalDeclD `offset natType fun offset => do
       let ch ← mkAppOptM ``ExplicitCircuits.channelsWithGuarantees
         #[none, none, none, none, main, explicitMetadata, input, offset]
-      let (ch, proof) ← normalizeExplicitSimp "channelsWithGuarantees" ch
+      let (ch, proof) ← normalizeExplicitDeep "channelsWithGuarantees" ch
       let channelsWithGuaranteesFun ← mkLambdaFVars #[input, offset] ch
       let channelsWithGuaranteesNormProof ← mkLambdaFVars #[input, offset] proof
       return (channelsWithGuaranteesFun, channelsWithGuaranteesNormProof)
@@ -1237,7 +1485,7 @@ def elaborateCircuitWith (dataStx : TSyntax `term) (dataEqStx? : Option (TSyntax
       derived, inlineDataVal, inlineDataEqVal]
   Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing
   let withData ← instantiateMVars withData
-  let val := (← dsimp withData dsimpCtx).1
+  let val := (← withTransparency .instances <| dsimp withData dsimpCtx).1
   goal.assign val
   replaceMainGoal []
 

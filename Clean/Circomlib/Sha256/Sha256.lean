@@ -205,10 +205,6 @@ private lemma initOut_eq (i₀ : ℕ) :
       initOutExpr i₀ := rfl
 
 omit [Fact (p > 2)] in
-private lemma constWord_elaborated_localLength (c : ℕ) (hc : c < 2 ^ 32) :
-    (ConstWord.circuit (p := p) c hc).elaborated.localLength () = 32 := rfl
-
-omit [Fact (p > 2)] in
 private lemma constWord_elaborated_output (c : ℕ) (hc : c < 2 ^ 32) (n : ℕ) :
     (ConstWord.circuit (p := p) c hc).elaborated.output () n =
       Vector.mapRange 32 fun i => var { index := n + i } := rfl
@@ -238,7 +234,7 @@ instance elaborated (hp : 2 ^ 35 < p) (nBits : ℕ) :
     localLength _ := 256 + numBlocks nBits * 54504
     output _ i₀ := outVar i₀ (numBlocks nBits)
   } using by
-    simp only [circuit_norm, constWord_elaborated_localLength, constWord_elaborated_output]
+    simp only [circuit_norm, constWord_elaborated_output]
     constructor
     · have hnb : 0 < numBlocks nBits := Nat.succ_pos _
       simp only [hnb, ↓reduceIte]
@@ -735,29 +731,13 @@ def Spec (input : Inputs (F p)) (output : F p) (_ : ProverData (F p)) : Prop :=
   input.a.val < 2 ^ 216 ∧ input.b.val < 2 ^ 216 ∧
   output.val = sha256_2 input.a.val input.b.val
 
-omit [Fact (p > 2)] in
-private lemma h_elaborated_localLength (x : Fin 8) :
-    (ConstWord.circuit (p := p) Specs.SHA256.H0[x] (h0_lt_two_pow_32 x)).elaborated.localLength () = 32 := rfl
-
 @[reducible]
 instance elaborated (hp : 2 ^ 216 < p) :
     ElaboratedCircuit (F p) Inputs field (main hp) := by
   elaborate_circuit_with {
-    localLength _ := 55193
     output _ i₀ := var { index := i₀ + 55192 }
   } using by
-    refine ⟨?_, ?_, ?_⟩
-    · intro _; dsimp only
-      have h55 : 216 + (216 + (32 + (32 + (32 + (32 + (32 + (32 + (32 + (32 + 54505))))))))) = 55193 := by omega
-      rw [← h55, h_elaborated_localLength 0, h_elaborated_localLength 1, h_elaborated_localLength 2,
-        h_elaborated_localLength 3, h_elaborated_localLength 4, h_elaborated_localLength 5,
-        h_elaborated_localLength 6, h_elaborated_localLength 7]
-    · intro _ i₀; dsimp only
-      have h55 : i₀ + 216 + 216 + 32 + 32 + 32 + 32 + 32 + 32 + 32 + 32 + 54504 = i₀ + 55192 := by omega
-      rw [← h55, varFromOffset_field, h_elaborated_localLength 0, h_elaborated_localLength 1,
-        h_elaborated_localLength 2, h_elaborated_localLength 3, h_elaborated_localLength 4,
-        h_elaborated_localLength 5, h_elaborated_localLength 6, h_elaborated_localLength 7]
-    · simp only [circuit_norm]
+    simp +arith only [circuit_norm]
 
 omit [Fact (p > 2)] in
 private lemma num2Bits_spec (n : ℕ) (hn : 2 ^ n < p) (x : F p) (bits : fields n (F p))

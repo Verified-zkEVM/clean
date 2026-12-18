@@ -397,33 +397,8 @@ def main (input : Var Inputs (F p)) : Circuit (F p) (Var BLAKE3State (F p)) := d
   -- Apply 7 rounds with message permutation between rounds (except the last)
   sevenRoundsApplyStyle ⟨state, input.block_words⟩
 
-/-- Keep the large composed output behind an opaque name in parent proof types. -/
-def applyRoundsOutput (input : Var Inputs (F p)) (i₀ : ℕ) : Var BLAKE3State (F p) :=
-  sevenRoundsFinal.output
-    ⟨initializeStateVector input, input.block_words⟩ i₀
-
-lemma applyRoundsOutput_eq (input : Var Inputs (F p)) (i₀ : ℕ) :
-    applyRoundsOutput input i₀ = sevenRoundsApplyStyle.output
-      ⟨initializeStateVector input, input.block_words⟩ i₀ := by
-  rfl
-
--- TODO AUTOELAB the generated instance without here is not fully reduced, it contains
--- nested definitions like `sevenRoundsFinal` which we have to unfold in the soundness
--- proof, which makes the proof much more brittle and expensive. See https://github.com/Verified-zkEVM/clean/issues/394
--- that said -- full unfolding is also kind of bad for outputs here because it's a long chain of `Round.main ...`
--- that's why we override the output.
 instance elaborated : ElaboratedCircuit (F p) Inputs BLAKE3State main := by
-  elaborate_circuit_with {
-    localLength _ := 5376
-    output input i₀ := applyRoundsOutput input i₀
-    channelsWithGuarantees := []
-  } using by
-    -- get rid of output with less unfolding
-    simp +instances only [circuit_norm, applyRoundsOutput]
-    -- localLength and channelsWithGuarantees need full unfolding down to `roundWithPermute` / `Round.circuit`
-    simp +instances only [circuit_norm, sevenRoundsFinal, sixRoundsApplyStyle,
-      sixRoundsWithPermute, fourRoundsWithPermute, twoRoundsWithPermute, roundWithPermute,
-      Round.circuit]
+  elaborate_circuit
 
 def Assumptions (input : Inputs (F p)) :=
   let { chaining_value, block_words, counter_high, counter_low, block_len, flags } := input
@@ -609,7 +584,6 @@ theorem soundness : Soundness (F p) main Assumptions Spec := by
 
   and_intros
   · -- Show out.value = applyRounds ...
-    rw [applyRoundsOutput_eq]
     dsimp only [input_var_full, input_full] at h_semantic
     rw [h_input.2.1] at h_semantic
     exact h_value.trans h_semantic
