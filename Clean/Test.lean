@@ -13,6 +13,7 @@ public import Clean.Backends.Circom.TestWasmCompile
 public import Clean.Backends.Circom.TestWasmSemantics
 public import Clean.Backends.Circom.TestR1CSSoundness
 public import Clean.Backends.Circom.TestOptimize
+public import Clean.Backends.Plonky3.Test.ChannelNames
 public import Clean.Utils.Test.TestSimplify
 public import Clean.Utils.Test.TestExpressionPolynomial
 public import Clean.Examples.FibonacciVm.WitnessGenerationTest

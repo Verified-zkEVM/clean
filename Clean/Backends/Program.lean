@@ -157,12 +157,18 @@ structure Program (F : Type) [FiniteField F] where
   verifierInteractions : List (AbstractInteraction F)
   modes : List (ModeProgram F)
   fuel : ℕ
+  /-- Printing keeps only the channel name. Check the full channels of the emitted interactions
+  against one set of declarations before their predicates are erased. -/
+  unique_channel_names : ∃ channels : List (RawChannel F), (channels.map (·.name)).Nodup ∧
+    (∀ component ∈ components, component.interactions.map (·.channel) ⊆ channels) ∧
+    verifierInteractions.map (·.channel) ⊆ channels
 
 /-! ## Lowering a flat Clean ensemble to an extraction program -/
 
 inductive LoweringError where
   | validation (error : ValidationError)
   | noComponents
+  | duplicateChannelName (name : String)
   | nativeWitness (component operation : ℕ)
   | malformedWitnessLocals (component operation : ℕ)
   | malformedInputProgram (component : ℕ)
@@ -177,6 +183,7 @@ instance : ToString LoweringError where
   toString
     | .validation error => toString error
     | .noComponents => "the ensemble has no components"
+    | .duplicateChannelName name => s!"duplicate channel name '{name}'"
     | .nativeWitness component operation =>
         s!"component {component} witness operation {operation} is a native Lean closure"
     | .malformedWitnessLocals component operation =>
@@ -193,6 +200,15 @@ instance : ToString LoweringError where
         s!"component {component} expression reads cell {index}, but its width is {width}"
     | .verifierVariable index width =>
         s!"verifier interaction reads public cell {index}, but the public input width is {width}"
+
+/-- Report a conflicting bus name on a list of declarations, even before building an
+`Ensemble`. An ensemble already proves uniqueness. `Program.unique_channel_names` extends
+this guarantee to the interactions printed by the backend. -/
+def validateChannelNames (channels : List (RawChannel F)) : Except LoweringError Unit := do
+  let mut seen : Std.HashSet String := {}
+  for channel in channels do
+    if seen.contains channel.name then throw (.duplicateChannelName channel.name)
+    seen := seen.insert channel.name
 
 def expressionBadVariable (width : ℕ) : Expression F → Option ℕ
   | .var cell => if cell.index < width then none else some cell.index
@@ -228,8 +244,11 @@ def lowerInputProgram {Input : TypeMap} [ProvableType Input] (index : ℕ)
   then .ok { steps, cells, well_formed := h }
   else .error (.malformedInputProgram index)
 
-def lowerComponent (index : ℕ) (component : Component F) :
-    Except LoweringError (ComponentProgram F) := do
+/-- Carry the channel membership proof through lowering, including subcircuit interactions. -/
+def lowerDeclaredComponent (index : ℕ) (component : Component F)
+    {channels : List (RawChannel F)}
+    (declared : component.circuit.channels ⊆ channels) :
+    Except LoweringError { c : ComponentProgram F // c.interactions.map (·.channel) ⊆ channels } := do
   let operations := component.rowOperations
   unless operations.lookups.isEmpty do
     throw (.legacyLookup index)
@@ -242,33 +261,37 @@ def lowerComponent (index : ℕ) (component : Component F) :
   match expressionsBadVariable component.width expressions with
   | some cellIndex => throw (.componentVariable index cellIndex component.width)
   | none => pure ()
-  return {
+  return ⟨{
     name := component.circuit.name
     inputWidth := component.rowOffset
     width := component.width
     witnesses
     constraints
     interactions
-  }
+  }, List.Subset.trans (component.circuit.channels_subset component.rowInputVar component.rowOffset)
+    declared⟩
+
+def lowerComponent (index : ℕ) (component : Component F) :
+    Except LoweringError (ComponentProgram F) :=
+  (lowerDeclaredComponent index component (List.Subset.refl _)).map Subtype.val
 
 def lowerGeneration (index : ℕ) (component : Component F) (multiplicity : Option ℕ) :
     Except LoweringError (ModeProgram F) := do
   let (cells, steps) := component.generation.cells
   let input ← lowerInputProgram index cells steps
+  let channel := component.generation.channelName
   match component.generation, multiplicity with
   | .demand mode, multiplicity =>
       let guard := mode.guardCondition
       unless bexprWellFormed [] guard do
         throw (.malformedGuard index)
-      let { channel, trigger, padding, .. } := mode
       return .demand {
-        channel := channel.name, trigger, guard, input, multiplicity
-        padding := (toElements padding).toArray }
+        channel, trigger := mode.trigger, guard, input, multiplicity
+        padding := (toElements mode.padding).toArray }
   | .preallocated mode, some multiplicity =>
       unless u64exprWellFormed [] mode.rowIndex do
         throw (.malformedRowOf index)
-      return .preallocated mode.channel.name mode.trigger mode.height input mode.rowIndex
-        multiplicity
+      return .preallocated channel mode.trigger mode.height input mode.rowIndex multiplicity
   | .preallocated _, none =>
       throw (.validation (.multiplicityCells component.circuit.name 0))
 
@@ -276,15 +299,15 @@ def lowerGeneration (index : ℕ) (component : Component F) (multiplicity : Opti
 number of witness generation steps. -/
 def lower (ensemble : Ensemble F PublicIO) (fuel : ℕ) : Except LoweringError (Program F) := do
   if ensemble.tables.isEmpty then throw .noComponents
+  validateChannelNames ensemble.channels
   match validateGeneration ensemble with
   | .error error => throw (.validation error)
   | .ok valid =>
-    let components ← ensemble.tables.zipIdx.mapM fun (component, index) =>
-      lowerComponent index component
+    let components ← ensemble.tables.attach.zipIdx.mapM fun (component, index) =>
+      lowerDeclaredComponent index component.val (ensemble.tables_channels _ component.property)
     let modes ← (ensemble.tables.zip valid.multiplicities).zipIdx.mapM
       fun ((component, multiplicity), index) => lowerGeneration index component multiplicity
-    let verifierOperations := ensemble.verifierOperations.toFlat
-    let verifierInteractions := FlatOperation.interactions verifierOperations
+    let verifierInteractions := ensemble.verifier.interactions
     let verifierExpressions := verifierInteractions.flatMap fun interaction =>
       interaction.mult :: interaction.msg.toList
     match expressionsBadVariable (size PublicIO) verifierExpressions with
@@ -294,10 +317,17 @@ def lower (ensemble : Ensemble F PublicIO) (fuel : ℕ) : Except LoweringError (
       publicInputWidth := size PublicIO
       proverInputWidth := size ensemble.ProverInput
       hintTables := ensemble.hintTables
-      components
+      components := components.map Subtype.val
       verifierInteractions
       modes
       fuel
+      unique_channel_names := by
+        refine ⟨ensemble.channels, ensemble.unique_channel_names, ?_, ?_⟩
+        · rw [List.forall_mem_map]
+          exact fun component _ => component.property
+        · intro channel h
+          obtain ⟨interaction, hi, rfl⟩ := List.mem_map.mp h
+          exact ensemble.verifier_channels (Verifier.Operations.channel_mem_of_mem_interactions hi)
     }
 
 end Backends
