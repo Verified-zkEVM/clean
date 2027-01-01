@@ -175,21 +175,9 @@ The witness length from flat and nested operations is the same
 -/
 lemma localLength_toFlat {ops : Operations F} :
     localLength ops.toFlat = ops.localLength := by
-  induction ops using Operations.induct with
-  | empty => trivial
-  | witness _ _ ops ih | assert _ ops ih | lookup _ ops ih  | subcircuit _ ops ih | interact _ ops ih =>
-    dsimp only [Operations.toFlat, Operations.localLength]
-    generalize ops.toFlat = flat_ops at *
-    generalize Operations.localLength ops = n at *
-    induction flat_ops using localLength.induct generalizing n with
-    | case1 => simp_all [localLength, add_comm, Subcircuit.localLength_eq]
-    | case2 m' _ ops' ih' =>
-      dsimp only [localLength, witness] at *
-      specialize ih' (n - m') (by rw [←ih]; omega)
-      simp_all +arith only [localLength_append, localLength]
-      try omega
-    | case3 ops _ ih' | case4 ops _ ih' | case5 _ ops ih' =>
-      simp_all only [localLength_append, forall_eq', localLength]
+  induction ops using Operations.induct <;>
+    simp_all only [Operations.toFlat, Operations.localLength, localLength,
+      localLength_append, Subcircuit.localLength_eq]
 
 /--
 The witnesses created from flat and nested operations are the same
@@ -202,7 +190,7 @@ lemma localWitnesses_toFlat {ops : Operations F} {env} :
     simp only [Operations.toFlat, Operations.localLength, Operations.localWitnesses, Vector.toArray_append]
     rw [←ih]
     try rw [localWitnesses_append]
-    try simp only [localLength, localWitnesses, Vector.toArray_append, Subcircuit.witnesses, Vector.toArray_cast]
+    simp only [localLength, localWitnesses, Vector.toArray_append, Subcircuit.witnesses, Vector.toArray_cast]
 end FlatOperation
 
 namespace ProverEnvironment

@@ -167,9 +167,8 @@ lemma forAllNoOffset_iff_forall_mem {condition : Condition F} {ops : List (FlatO
     (∀ i ∈ interactions ops, condition.interact i) ∧
     (∀ t ∈ witnessOperations ops, condition.witness t.1 t.2) := by
   simp only [forAllNoOffset, List.forall_iff_forall_mem]
-  induction ops using FlatOperation.induct <;> (
-    simp_all [constraints, lookups, interactions, witnessOperations]
-    try tauto)
+  induction ops using FlatOperation.induct <;>
+    simp_all [constraints, lookups, interactions, witnessOperations] <;> tauto
 
 def ConstraintsHold (eval : Environment F) :=
   forAllNoOffset {
@@ -532,7 +531,7 @@ lemma forall_constraints_iff {ops : Operations F} {motive : Expression F → Pro
     (∀ s ∈ subcircuits ops, ∀ e ∈ FlatOperation.constraints s.2.ops.toFlat, motive e) := by
   induction ops using induct; all_goals
   simp only [constraints, shallowConstraints, subcircuits, List.mem_append, List.mem_cons, or_imp, forall_and, forall_eq]
-  try tauto
+  tauto
 
 lemma forall_lookups_iff {ops : Operations F} {motive : Lookup F → Prop} :
   (∀ l ∈ lookups ops, motive l) ↔
@@ -540,7 +539,7 @@ lemma forall_lookups_iff {ops : Operations F} {motive : Lookup F → Prop} :
     (∀ s ∈ subcircuits ops, ∀ l ∈ FlatOperation.lookups s.2.ops.toFlat, motive l) := by
   induction ops using induct; all_goals
   simp only [lookups, shallowLookups, subcircuits, List.mem_append, List.mem_cons, or_imp, forall_and, forall_eq]
-  try tauto
+  tauto
 
 lemma forall_interactions_iff {ops : Operations F} {motive : AbstractInteraction F → Prop} :
   (∀ i ∈ interactions ops, motive i) ↔
@@ -548,7 +547,7 @@ lemma forall_interactions_iff {ops : Operations F} {motive : AbstractInteraction
     (∀ s ∈ subcircuits ops, ∀ i ∈ FlatOperation.interactions s.2.ops.toFlat, motive i) := by
   induction ops using induct; all_goals
   simp only [interactions, shallowInteractions, subcircuits, List.mem_append, List.mem_cons, or_imp, forall_and, forall_eq]
-  try tauto
+  tauto
 
 lemma forall_witnessOperations_iff {ops : Operations F} {motive : WitnessOperation F → Prop} :
   (∀ t ∈ witnessOperations ops, motive t) ↔
@@ -556,7 +555,7 @@ lemma forall_witnessOperations_iff {ops : Operations F} {motive : WitnessOperati
     (∀ s ∈ subcircuits ops, ∀ t ∈ FlatOperation.witnessOperations s.2.ops.toFlat, motive t) := by
   induction ops using induct; all_goals
   simp only [witnessOperations, shallowWitnessOperations, subcircuits, List.mem_append, List.mem_cons, or_imp, forall_and, forall_eq]
-  try tauto
+  tauto
 end Operations
 
 -- generic folding over `Operations` resulting in a proposition
@@ -822,9 +821,8 @@ def FullGuarantees (env : Environment F) (ops : Operations F) : Prop :=
 
 lemma mem_interactions_of_mem_shallowInteractions {i : AbstractInteraction F} {ops : Operations F} :
     i ∈ ops.shallowInteractions → i ∈ ops.interactions := by
-  induction ops using induct <;> (
-    simp_all [shallowInteractions, interactions]
-    try tauto)
+  induction ops using induct <;> simp_all [shallowInteractions, interactions]
+  tauto
 
 lemma guarantees_of_fullGuarantees {env : Environment F} {ops : Operations F} :
     ops.FullGuarantees env → ops.Guarantees env := by

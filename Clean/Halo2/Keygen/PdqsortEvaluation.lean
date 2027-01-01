@@ -93,7 +93,8 @@ theorem partitionP_eq_partitionPFactored
     (values : Array T) (pivotIndex : ℕ) (isLess : T → T → Bool) :
     partitionP values pivotIndex isLess =
       partitionPFactored values pivotIndex isLess := by
-  rfl
+  simp only [partitionP, partitionPFactored, preparePartition, finishPartition,
+    Id.run_bind, Id.run_pure, pure_bind]
 
 def initialBlockLoopState (values : Array T) : BlockLoopState T := {
   v := values

@@ -268,20 +268,8 @@ theorem normalized_iff {x : U64 (F p)} :
     x.Normalized ↔ ∀ i (_ : i < 8), x.toLimbs[i].val < 256 := by
   rcases x with ⟨ x0, x1, x2, x3, x4, x5, x6, x7 ⟩
   simp only [toLimbs, Normalized, toElements, Vector.getElem_mk, List.getElem_toArray]
-  constructor
-  · intro h i hi
-    repeat (rcases hi with _ | hi; try simp [*])
-  · intro h
-    let h0 := h 0 (by decide)
-    let h1 := h 1 (by decide)
-    let h2 := h 2 (by decide)
-    let h3 := h 3 (by decide)
-    let h4 := h 4 (by decide)
-    let h5 := h 5 (by decide)
-    let h6 := h 6 (by decide)
-    let h7 := h 7 (by decide)
-    simp only [List.getElem_cons_zero, List.getElem_cons_succ] at h0 h1 h2 h3 h4 h5 h6 h7
-    simp_all
+  simp only [Nat.forall_lt_succ_left', List.getElem_cons_zero, List.getElem_cons_succ,
+    Nat.not_lt_zero, IsEmpty.forall_iff, forall_const, and_true]
 
 lemma toLimbs_map {α β : Type} (x : U64 α) (f : α → β) :
     toLimbs (map x f) = (toLimbs x).map f := by

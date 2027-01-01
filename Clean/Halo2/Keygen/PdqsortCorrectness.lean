@@ -361,7 +361,7 @@ theorem HeapFrom.root_max
     (hheap : HeapFrom values bound 0) (hindex : index < bound) :
     values index ≤ values 0 := by
   induction index using Nat.strong_induction_on with
-  | h index inductionHypothesis =>
+  | ind index inductionHypothesis =>
       by_cases hzero : index = 0
       · subst index
         exact Nat.le_refl _
@@ -685,14 +685,7 @@ private theorem extraction_reverse_sorted
       · subst count
         simp only [ge_iff_le, Nat.reduceLeDiff, List.range_zero,
           List.reverse_nil, List.foldl_nil]
-        have hleftSorted : KeySorted key (array.toList.take 1) := by
-          rw [KeySorted, List.sortedLE_iff_pairwise,
-            List.pairwise_map, List.pairwise_iff_get]
-          intro left right horder
-          have hleft := left.isLt
-          have hright := right.isLt
-          simp only [List.length_take] at hleft hright
-          omega
+        have hleftSorted := KeySorted.take_one key array.toList
         have hresult := KeySorted.append key (array.toList.take 1)
           (array.toList.drop 1) hleftSorted hinvariant.2.1
           hinvariant.2.2

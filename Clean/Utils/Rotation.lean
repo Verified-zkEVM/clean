@@ -412,11 +412,10 @@ lemma two_power_val {p : ℕ} {offset : Fin 8} [p_large_enough: Fact (p > 2^16 +
 
 lemma mul_mod256_off {offset : ℕ} (ho : offset < 8) (x i : ℕ) (h : i > 0):
     (x * 256^i) % 2^offset = 0 := by
-  rw [Nat.mul_mod, Nat.pow_mod]
-  repeat (
-    rcases ho with _ | ho
-    try simp only [zero_add, Nat.reducePow, Nat.reduceMod, Nat.zero_pow h, Nat.zero_mod, mul_zero]
-  )
+  apply Nat.mod_eq_zero_of_dvd
+  apply dvd_mul_of_dvd_right
+  rw [show 256 = 2^8 by decide, ← pow_mul]
+  exact Nat.pow_dvd_pow _ (by omega)
 
 lemma Nat.pow_minus_one_mul {x y : ℕ} (hy : y > 0) : x ^ y = x * x ^ (y - 1) := by
   nth_rw 2 [←Nat.pow_one x]

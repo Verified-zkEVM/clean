@@ -100,7 +100,7 @@ attribute [keygen_norm]
   false_imp_iff true_imp_iff eq_self_iff_true Nat.one_ne_zero Nat.zero_ne_one
   false_implies implies_true forall_true_iff
   forall_eq forall_eq_or_imp imp_self or_imp
-  ite_self if_true if_false Bool.false_eq_true
+  ite_self ite_true ite_false Bool.false_eq_true
   Cell.of_column AssignedCell.of_cell
   output_assignAdvice output_assignRegion output_cellAt
   RegionCircuit.output_bind RegionCircuit.output_pure

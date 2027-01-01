@@ -263,7 +263,7 @@ private lemma maj_bit {a b c : F p} (ha : IsBool a) (hb : IsBool b) (hc : IsBool
     IsBool z ∧ (z = 1 ↔ (a = 1 ∧ b = 1) ∨ (a = 1 ∧ c = 1) ∨ (b = 1 ∧ c = 1)) := by
   rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;> rcases hc with rfl | rfl <;>
     simp [IsBool]
-  all_goals ring_nf; simp
+  ring_nf; simp
 
 omit [Fact (p > 2)] in
 private lemma xor3_bit {a b c : F p} (ha : IsBool a) (hb : IsBool b) (hc : IsBool c) :

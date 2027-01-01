@@ -611,7 +611,7 @@ attribute [explicit_circuit_norm] ElaboratedCircuit.localLength ElaboratedCircui
 
 -- simplification of terms coming from `bind` aggregation e.g. 8 + 0 + 1 + ...
 attribute [explicit_circuit_norm] size Nat.add_zero Nat.zero_add Nat.mul_zero Nat.zero_mul
-  Nat.mul_one Nat.one_mul Nat.sub_zero dif_pos dif_neg if_pos if_neg
+  Nat.mul_one Nat.one_mul Nat.sub_zero dite_eq_left dite_eq_right ite_eq_left ite_eq_right
   -- lists reduction, for channels
   List.nil_append List.append_nil
   List.cons_append

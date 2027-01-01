@@ -392,7 +392,7 @@ theorem fromElements_toElements {F} : (cs : List WithProvableType) → (xs : Pro
     componentsFromElements cs (componentsToElements cs xs) = xs
   | [], .nil => rfl
   | c :: cs, .cons a as => by
-    rw [componentsFromElements, componentsToElements,
+    simp only [componentsFromElements, componentsToElements,
       Vector.cast_take_append_of_eq_length, Vector.cast_drop_append_of_eq_length,
       ProvableType.fromElements_toElements, fromElements_toElements]
 

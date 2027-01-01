@@ -415,7 +415,7 @@ theorem guarantees_of_requirements_of_requirements_of_guarantees
     intro msg'
     have pushes_eq : pushes' = (pushes.set j pushes[i]).eraseIdx i := by
       simp [pushes', List.eraseIdx_set, j']
-      split_ifs <;> (simp_all; try omega)
+      split_ifs <;> simp_all <;> omega
     simp only [pulls', pushes_eq]
     rw [List.countP_eraseIdx (by linarith)]
     rw [List.countP_eraseIdx (by simp_all), List.countP_set (len_pushes ▸ hj), push_j_msg]

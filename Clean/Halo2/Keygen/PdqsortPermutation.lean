@@ -582,14 +582,7 @@ theorem insertionSort_sorted (array : Array T) (key : T → ℕ) :
       simp [insertionSort, hempty]
     rw [hresult, hnil]
     exact KeySorted.nil key
-  · have hprefix : KeySorted key (array.toList.take 1) := by
-      rw [KeySorted, List.sortedLE_iff_pairwise,
-        List.pairwise_map, List.pairwise_iff_get]
-      intro left right horder
-      have hleft := left.isLt
-      have hright := right.isLt
-      simp only [List.length_take] at hleft hright
-      omega
+  · have hprefix := KeySorted.take_one key array.toList
     have hsorted := insertion_range_sorted key (array.size - 1) 1 array
       (by omega) hprefix
     rw [show 1 + (array.size - 1) = array.size by omega] at hsorted
@@ -1926,15 +1919,7 @@ theorem partialInsertionSort_sorted
       refine ⟨rfl, ?_, by simp⟩
       intro _
       refine ⟨by omega, by omega, ?_⟩
-      have hsingle : KeySorted key (array.toList.take 1) := by
-        rw [KeySorted, List.sortedLE_iff_pairwise,
-          List.pairwise_map, List.pairwise_iff_get]
-        intro left right horder
-        have hleft := left.isLt
-        have hright := right.isLt
-        simp only [List.length_take] at hleft hright
-        omega
-      exact hsingle
+      exact KeySorted.take_one key array.toList
     have hloop := list_forIn_invariant
       (List.range' 0 5) body Inv ⟨1, none, array⟩
       (fun outer houter state next hinvariant hstep => by
@@ -3772,35 +3757,6 @@ private theorem partitionEqual_branch_perm
       _ _ (List.Perm.refl _) htail
   exact hassembled.trans hresult
 
-private theorem partitionP_branch_perm
-    (contracts : DriverContracts T)
-    (v : Array T) (pivot : ℕ) (isLess : T → T → Bool)
-    (hpivot : pivot < v.size)
-    (left' right' : Array T)
-    (hleft :
-      List.Perm left'.toList
-        ((partitionP v pivot isLess).2.extract 0
-          (partitionP v pivot isLess).1.1).toList)
-    (hright :
-      List.Perm right'.toList
-        ((partitionP v pivot isLess).2.extract
-          ((partitionP v pivot isLess).1.1 + 1)
-          (partitionP v pivot isLess).2.size).toList) :
-    let result := partitionP v pivot isLess
-    List.Perm
-      (left' ++ #[result.2[result.1.1]!] ++ right').toList
-      v.toList := by
-  let result := partitionP v pivot isLess
-  have hmid := contracts.partitionP_bound v pivot isLess hpivot
-  have hresult := contracts.partitionP_perm v pivot isLess hpivot
-  have hassembled :
-      List.Perm
-        (left' ++ #[result.2[result.1.1]!] ++ right').toList
-        result.2.toList := by
-    exact perm_pivot_decomposition result.2 result.1.1 hmid
-      left' right' hleft hright
-  exact hassembled.trans hresult
-
 private theorem recursePartition_perm
     (contracts : DriverContracts T)
     (rec : Array T → Option T → ℕ → Bool → Bool → Array T)
@@ -3814,20 +3770,13 @@ private theorem recursePartition_perm
       (recursePartition rec v isLess pred limit len pivot).toList
       v.toList := by
   unfold recursePartition
-  generalize hresult : partitionP v pivot isLess = result
+  have hmid := contracts.partitionP_bound v pivot isLess hpivot
+  have hperm := contracts.partitionP_perm v pivot isLess hpivot
+  generalize partitionP v pivot isLess = result at hmid hperm ⊢
   rcases result with ⟨⟨mid, wasP⟩, v4⟩
-  dsimp only
-  have hbranch :=
-    partitionP_branch_perm contracts v pivot isLess hpivot
-  rw [hresult] at hbranch
-  dsimp only at hbranch
-  split
-  · apply hbranch
-    · exact hrec _ _ _ _ _
-    · exact hrec _ _ _ _ _
-  · apply hbranch
-    · exact hrec _ _ _ _ _
-    · exact hrec _ _ _ _ _
+  dsimp only at hmid hperm ⊢
+  split <;> refine (perm_pivot_decomposition v4 mid hmid _ _ ?_ ?_).trans hperm <;>
+    exact hrec _ _ _ _ _
 
 private theorem recursePred_perm
     (contracts : DriverContracts T)

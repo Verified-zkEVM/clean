@@ -413,7 +413,7 @@ lemma diff_finset_nonempty_of_ne {m : ℕ} (x y : ℕ) (hx : x < 2^(2 * m)) (hy 
     (h_ne : x ≠ y) (diff_finset : Finset (Fin m))
     (h_def : diff_finset = { i : Fin m | (x >>> (i.val * 2)) % 4 ≠ (y >>> (i.val * 2)) % 4 }.toFinset) :
     diff_finset.Nonempty := by
-  rw [Finset.nonempty_iff_ne_empty]
+  rw [← Finset.ne_empty_iff_nonempty]
   intro h_empty
   have h_all_eq : ∀ i : Fin m, (x >>> (i.val * 2)) % 4 = (y >>> (i.val * 2)) % 4 := by
     intro i
@@ -713,7 +713,7 @@ lemma sum_sub_pow_eq {k : ℕ} (t : Finset (Fin k)) :
       Finset.sum_le_sum (fun i _ =>
         Nat.pow_le_pow_right (by omega) (Nat.le_of_lt (Nat.lt_trans i.isLt (Nat.lt_succ_self k))))
     have h_sum_eq : s.sum (fun _ => 2^(k + 1)) = s.card * 2^(k + 1) := by
-      simp [Finset.sum_const, smul_eq_mul]
+      simp [Finset.sum_const]
     have h_sum_le : s.sum (fun i => 2^i.val) ≤ s.card * 2^(k + 1) :=
       Nat.le_trans h_sum_bound (Nat.le_of_eq h_sum_eq)
     have h_mul : (s.card + 1) * 2^(k + 1) = s.card * 2^(k + 1) + 2^(k + 1) := by ring

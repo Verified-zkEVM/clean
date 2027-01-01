@@ -242,7 +242,7 @@ theorem eqvGen_of_sameCycle_build : ∀ (cs : List (α × α)) {x y : α},
       have hab_link : Relation.EqvGen (fun u v => (u, v) ∈ (a, b) :: rest) a b :=
         Relation.EqvGen.rel a b List.mem_cons_self
       have E : Equivalence (Relation.EqvGen (fun u v => (u, v) ∈ (a, b) :: rest)) :=
-        Relation.EqvGen.is_equivalence _
+        Relation.EqvGen.equivalence _
       change (step (build rest) (a, b)).SameCycle x y at h
       unfold step at h
       by_cases hsc : (build rest).SameCycle a b

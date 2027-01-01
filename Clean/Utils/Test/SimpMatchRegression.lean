@@ -5,7 +5,7 @@ module
 /-!
 Minimal reproducer for a Lean 4.29 simplification regression.
 
-In Lean 4.28, `simp only [fromComponents, comps] at h` turns `h` into a
+In Lean 4.28, `simp only [fromComponents] at h` turns `h` into a
 constructor equality. In Lean 4.29, it leaves a dependent `HList` match that is
 definitionally equal to that constructor equality.
 -/
@@ -47,7 +47,7 @@ example {M : TypeMap} [ProvableType M] {F : Type}
     (selector : F) (ifTrue ifFalse : M F) (input : Inputs M F)
     (h : fromComponents (.cons selector (.cons ifTrue (.cons ifFalse .nil))) = input) :
     True := by
-  simp only [fromComponents, comps] at h
+  simp only [fromComponents] at h
   rcases input with ⟨inputSelector, inputIfTrue, inputIfFalse⟩
   -- Lean 4.29 leaves a match here. This proves it is definitionally the
   -- constructor equality that Lean 4.28 exposed directly.

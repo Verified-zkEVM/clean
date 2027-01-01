@@ -40,7 +40,7 @@ private lemma denseRounds_induction {t : ℕ} (params : Params p t)
       intro i hi
       have hi' := hRound (i + 1) (by omega)
       convert hi' using 2
-      all_goals ring
+      ring
 
 namespace ApplyFullRounds
 

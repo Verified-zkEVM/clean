@@ -59,8 +59,8 @@ lean_exe export_differential_rust where
 require CompElliptic from git
   "https://github.com/mitschabaude-bot/CompElliptic.git" @ "68211e1113172c77ae7c61c70f1048fd82684b0c"
 
-require "leanprover-community" / "mathlib" @ git "v4.35.0"
-require CompPoly from git "https://github.com/Verified-zkEVM/CompPoly.git" @ "v4.35.0"
+require "leanprover-community" / "mathlib" @ git "v4.37.0"
+require CompPoly from git "https://github.com/Verified-zkEVM/CompPoly" @ "565d0759ea4a8e6541f833fa170937f22390bf00"
 
 /-- Fails if a Lean file under `Clean/` is not reachable from any library or executable of this
 package. CI never builds such a file, so it can break unnoticed. -/
