@@ -206,7 +206,7 @@ theorem EnabledLookup.inputValues_eq
     rfl
   simp only [substValuation, hmap]
   rw [hsingle, TopLevelCircuit.environment_fixed, top.fixedValue_eq_fixedRows_getD]
-  rw [Int.natMod, ← Int.natCast_mod, Int.toNat_natCast, Nat.mod_eq_of_lt hrow]
+  rw [Int.natMod, ← Int.natCast_emod, Int.toNat_natCast, Nat.mod_eq_of_lt hrow]
   simpa only [TopLevelCircuit.placement_apply, EnabledLookup.selectorValue] using hvalue
 
 end Halo2

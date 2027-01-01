@@ -723,7 +723,7 @@ instance instClosureGateWithoutSelector (name : String)
   cases VirtualCells.record body with
   | mk constraints calls =>
     dsimp only
-    cases constraints.findSome? (firstSelector ·.2) <;> (try dsimp only) <;> infer_instance
+    cases constraints.findSome? (firstSelector ·.2) <;> dsimp only <;> infer_instance
 
 instance instClosureBatchedLookupAny [Field F] (name : String) (q : Option ComplexSelector)
     (body : VirtualCells (List (List (Expression F Query) × Expression F Query))) :
@@ -744,7 +744,7 @@ instance instClosureBatchedLookup (name : String) (q : Option ComplexSelector)
     ElaboratedConfigure (Closure.batchedLookup name q body) := by
   unfold Closure.batchedLookup
   cases VirtualCells.record body
-  cases q <;> (try dsimp only) <;> infer_instance
+  cases q <;> dsimp only <;> infer_instance
 
 end ElaboratedConfigure
 

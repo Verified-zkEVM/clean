@@ -493,8 +493,8 @@ def toIR {n : ℕ} (program : MOver F V (VExprOver F V n)) : WitgenIROver F Env 
 form (halo2's `assignAdvice` and friends consume one scalar per cell). Irreducible so
 whnf walking an ops list does not repeatedly unfold into the (stuck) program run —
 `circuit_norm` still unfolds it via the equation, `with_unfolding_all` still sees through. -/
-@[circuit_norm]
-irreducible_def toIRScalar (program : MOver F V (FExprOver F V)) : WitgenIROver F Env V 1 :=
+@[irreducible, circuit_norm]
+def toIRScalar (program : MOver F V (FExprOver F V)) : WitgenIROver F Env V 1 :=
   toIR ((fun e => .lit #v[e]) <$> program)
 
 /-- Not tagged `@[circuit_norm]`: `toIRLiteral` must stay intact inside `.witness`

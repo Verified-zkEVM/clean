@@ -127,7 +127,7 @@ theorem mem_regionEnabledLookups_iff
   | cons operation rest ih =>
       cases operation <;>
         simp_all [regionEnabledLookups]
-      all_goals aesop
+      aesop
 
 /--
 An extracted lookup points to the exact indexed region body containing its raw
@@ -148,7 +148,7 @@ theorem mem_operationEnabledLookups_iff
       cases operation <;>
         simp_all [operationEnabledLookups, indexedRegions,
           mem_regionEnabledLookups_iff]
-      all_goals aesop
+      aesop
 
 namespace CircuitConstraintFamily
 

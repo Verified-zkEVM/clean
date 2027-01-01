@@ -28,7 +28,7 @@ def planCandidate (shapes : List RegionShape) : List ℕ × CircuitAllocations :
   (byIndex.map (·.2), colAllocs)
 /-- Apply the proven-safe V1 planner to the regions measured from an operation stream.
 Keep the planner opaque to type-class inference and expose its behavior propositionally. -/
-irreducible_def planOperations
+@[no_expose] def planOperations
     (operations : Operations F) : List ℕ × CircuitAllocations :=
   planCandidate (measureRegions operations)
 

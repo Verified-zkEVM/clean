@@ -102,7 +102,7 @@ theorem selReplacement_eval (d : SelCompress) (v : Query → F) :
   congr 1
   rw [List.map_filterMap]
   congr 1
-  refine List.filterMap_congr fun j _ => ?_
+  refine List.filterMap_congr rfl fun j _ => ?_
   by_cases hcase : j + 1 = d.assignedRoot
   · simp [hcase]
   · simp only [hcase, ite_false, Option.map_some]

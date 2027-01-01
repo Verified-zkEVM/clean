@@ -163,6 +163,13 @@ theorem KeySorted.singleton (key : T → ℕ) (item : T) :
   exact List.Pairwise.cons (by simp) List.Pairwise.nil
 
 omit [Inhabited T] in
+theorem KeySorted.take_one (key : T → ℕ) (items : List T) :
+    KeySorted key (items.take 1) := by
+  cases items with
+  | nil => exact KeySorted.nil key
+  | cons item _ => exact KeySorted.singleton key item
+
+omit [Inhabited T] in
 theorem KeySorted.append
     (key : T → ℕ) (left right : List T)
     (hleft : KeySorted key left) (hright : KeySorted key right)
@@ -665,14 +672,8 @@ theorem shiftTail_sorted
   simp only [shiftTail]
   split
   · have hsize : array.size ≤ 1 := by omega
-    have hsmall : KeySorted key array.toList := by
-      rw [KeySorted, List.sortedLE_iff_pairwise,
-        List.pairwise_map, List.pairwise_iff_get]
-      intro left right horder
-      have hleft := left.isLt
-      have hright := right.isLt
-      simp only [Array.length_toList] at hleft hright
-      omega
+    have hsmall := KeySorted.take_one key array.toList
+    rw [List.take_of_length_le (by simpa using hsize : array.toList.length ≤ 1)] at hsmall
     simpa using hsmall
   split
   · have hsize : 2 ≤ array.size := by omega
@@ -2885,7 +2886,7 @@ private theorem blockMutateArray_size
     (startL endL startR endR : ℕ) :
     (blockMutateArray a pivot isLess l r blockL blockR
       offsetsL offsetsR startL endL startR endR).size = a.size := by
-  rw [blockMutateArray]
+  dsimp only [blockMutateArray]
   split
   · exact blockCycleOutput_size a l r _ _ _ _ _
   · rfl

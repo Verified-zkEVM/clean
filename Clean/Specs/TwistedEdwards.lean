@@ -629,7 +629,7 @@ private lemma CompleteCurveParams.toWeierstrass_injective [DecidableEq F] (c : C
       exact absurd hu0 (div_ne_zero hy2 hy1)
   · simp only [toWeierstrass, hxP, hxQ, ↓reduceDIte, Point.some.injEq] at h
     have hM : edwards2Montgomery P = edwards2Montgomery Q :=
-      Prod.ext ((div_left_inj' hB).mp h.1) ((div_left_inj' hB).mp h.2)
+      Prod.ext ((div_left_inj₀ hB).mp h.1) ((div_left_inj₀ hB).mp h.2)
     have hyP1 : 1 - P.2 ≠ 0 := fun h1 => hxP ((c.x_eq_zero_iff hP).mpr (Or.inl (sub_eq_zero.mp h1).symm))
     have hyP2 : 1 + P.2 ≠ 0 := fun h1 => hxP ((c.x_eq_zero_iff hP).mpr (Or.inr (eq_neg_of_add_eq_zero_right h1)))
     have hyQ1 : 1 - Q.2 ≠ 0 := fun h1 => hxQ ((c.x_eq_zero_iff hQ).mpr (Or.inl (sub_eq_zero.mp h1).symm))
@@ -884,7 +884,7 @@ private lemma CompleteCurveParams.toWeierstrass_edAdd [DecidableEq F] (c : Compl
             · have hdu : M2.1 - M1.1 ≠ 0 := sub_ne_zero.mpr (Ne.symm huEq)
               have hsl : c.weierstrassCurve.slope (M1.1 / c.montB) (M2.1 / c.montB)
                   (M1.2 / c.montB) (M2.2 / c.montB) = (M2.2 - M1.2) / (M2.1 - M1.1) := by
-                rw [WeierstrassCurve.Affine.slope_of_X_ne (fun h => huEq ((div_left_inj' hB).mp h))]
+                rw [WeierstrassCurve.Affine.slope_of_X_ne (fun h => huEq ((div_left_inj₀ hB).mp h))]
                 have hdu' : M1.1 - M2.1 ≠ 0 := sub_ne_zero.mpr huEq
                 field_simp [hB, hdu, hdu']; ring
               have hX3_eq : X3 * c.montB = (c.montAdd M1 M2).1 := by

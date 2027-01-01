@@ -1448,6 +1448,7 @@ theorem firstFit_law
   case case3 =>
     intro allocations start slack fuel column rest inductionHypothesis
       hvalid hnodup hlength
+    rw [Option.attach_map_val slack (fun s => start + length + s)] at inductionHypothesis
     have hrestNodup := List.nodup_cons.mp hnodup |>.2
     have hcolumnRest := List.nodup_cons.mp hnodup |>.1
     let initialized :=
@@ -1707,6 +1708,7 @@ theorem firstFit_effect
   case case3 =>
     intro allocations start slack fuel column rest inductionHypothesis
       hvalid hnodup hlength
+    rw [Option.attach_map_val slack (fun s => start + length + s)] at inductionHypothesis
     have hrestNodup := List.nodup_cons.mp hnodup |>.2
     have hcolumnRest := List.nodup_cons.mp hnodup |>.1
     let initialized :=
@@ -2531,6 +2533,7 @@ theorem firstFit_congruent
   case case3 =>
     intro allocations start slack fuel column rest inductionHypothesis
       other hvalidLeft hvalidRight hnodup hlength hagree
+    rw [Option.attach_map_val slack (fun s => start + length + s)] at inductionHypothesis
     have hrestNodup := List.nodup_cons.mp hnodup |>.2
     have hcolumnRest := List.nodup_cons.mp hnodup |>.1
     have hcolumn := hagree column (by simp)
